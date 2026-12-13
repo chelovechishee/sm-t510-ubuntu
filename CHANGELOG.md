@@ -10,6 +10,39 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
+## 0.14.1 — a quicker shell, memory, trim and power settings (build #98)
+
+Not published yet: a test build for the owner's tablet, on top of 0.14.0.
+
+- GNOME Shell gets the phone port's CPU floor: whenever it draws it runs
+  on a big core (half of its capacity at least, all of it while a finger
+  is down), and it gets four times the CPU share of the session's other
+  services. Before, the extension's touch boost switched itself off: the
+  shell's cgroup had no CPU controller.
+- The shell's memory is protected up to 512 MB (its GPU buffers alone are
+  ~380 MB): under memory pressure the kernel takes apps' memory and caches
+  first, so the shell's menus do not come back from zram slowly.
+- systemd-oomd, Ubuntu's own out-of-memory handler with Ubuntu's settings,
+  is installed: an app that keeps the system waiting for memory for 20 s
+  is stopped instead of the tablet freezing. The shell, the sound and the
+  session bus are stopped last.
+- Memory is freed earlier and in the background (`vm.watermark_scale_factor`
+  125, `vm.min_free_kbytes` 8192), so apps and the shell wait less for it.
+- Real-time threads (sound, the display, the touch screen) no longer run
+  the CPU at its top clock each time they wake
+  (`kernel.sched_util_clamp_min_rt_default` 0, as Android does).
+- The weekly trim now trims the system's partition: `/` is not in
+  `/etc/fstab`, so it was never trimmed.
+- power-profiles-daemon is installed: the Balanced and Power Saver modes
+  of the quick settings, and the power saver at low battery, work.
+- "Preserve Battery Health" in Settings, Power, holds the battery between
+  80 and 85 % once the kernel offers the charge thresholds; off by default.
+- The Wi-Fi country (`/etc/default/t510-wifi`, else the time zone's) is
+  set each time Wi-Fi connects, once the kernel passes it to the Wi-Fi
+  driver; until then the firmware keeps its world setting.
+- All of it takes effect with the update, without a restart, except the
+  touch boost, which comes with the next start of the session.
+
 ## 0.14.0 — GNOME in place of Xfce (build #97)
 
 Not published yet: a test build for the owner's tablet.

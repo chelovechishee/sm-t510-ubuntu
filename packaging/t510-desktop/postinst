@@ -10,6 +10,33 @@ configure)
 		/usr/sbin/t510-desktop gnome || echo "t510-desktop: could not switch to GNOME; run: sudo t510-desktop gnome"
 		echo "t510-desktop: GNOME starts at the next restart of the tablet; the way back is: sudo t510-desktop xfce"
 	fi
+	# the shell's CPU floor and memory protection (0.14.1) in the running
+	# session too, as far as they can be: the system's and the user's
+	# managers re-read their drop-ins and apply MemoryLow and CPUWeight
+	# to the running cgroups, and the uclamp minimums are written as the
+	# drop-ins' ExecStartPre would. Only the touch boost waits for the
+	# next session: the extension looks for its cgroup's cpu.uclamp.min
+	# once, when it starts
+	if [ -d /run/systemd/system ]; then
+		systemctl --system daemon-reload >/dev/null || true
+		for r in /run/user/[0-9]*; do
+			uid=${r##*/}
+			[ -S "$r/bus" ] && systemctl --quiet is-active "user@$uid.service" || continue
+			c=/sys/fs/cgroup/user.slice/user-$uid.slice/user@$uid.service
+			for d in /sys/fs/cgroup/user.slice /sys/fs/cgroup/user.slice/user-$uid.slice "$c"; do
+				{ echo 100 > "$d/cpu.uclamp.min"; } 2>/dev/null || true
+			done
+			name=$(id -nu "$uid" 2>/dev/null) || continue
+			timeout 20 runuser -u "$name" -- env XDG_RUNTIME_DIR="$r" \
+				DBUS_SESSION_BUS_ADDRESS="unix:path=$r/bus" \
+				systemctl --user daemon-reload >/dev/null 2>&1 || true
+			for s in "$c"/session.slice/org.gnome.Shell@*.service; do
+				[ -e "$s/cpu.uclamp.min" ] || continue
+				{ echo 100 > "$c/session.slice/cpu.uclamp.min" &&
+					echo 50 > "$s/cpu.uclamp.min"; } 2>/dev/null || true
+			done
+		done
+	fi
 	;;
 esac
 exit 0

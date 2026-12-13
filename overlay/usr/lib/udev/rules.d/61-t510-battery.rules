@@ -1,0 +1,14 @@
+# The charge limit behind "Preserve Battery Health" (GNOME Settings, Power):
+# with it on, UPower holds the battery between 80 and 85 % (charging stops
+# at 85 and starts again below 80), for days spent on the charger. It is
+# off until the owner turns it on; UPower remembers the choice. UPower
+# reads CHARGE_LIMIT ("start,end" in per cent) from the battery's udev
+# properties; its own rule (60-upower-battery.rules) sets it only from a
+# DMI match, which an ARM tablet has none of. The kernel offers the
+# thresholds as the fuel gauge's charge_control_*_threshold files; without
+# them there is nothing to set.
+ACTION=="remove", GOTO="t510_battery_end"
+SUBSYSTEM=="power_supply", KERNEL=="s2mu005-fuel-gauge", \
+  ATTR{charge_control_start_threshold}!="", ATTR{charge_control_end_threshold}!="", \
+  ENV{CHARGE_LIMIT}="80,85"
+LABEL="t510_battery_end"

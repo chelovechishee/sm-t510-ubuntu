@@ -1,0 +1,5 @@
+#!/bin/sh
+# The Wi-Fi country (/etc/default/t510-wifi) before each Wi-Fi connection
+# completes: the SCSC firmware forgets it whenever Wi-Fi goes off
+[ "$2" = pre-up ] && [ "$DEVICE_IFACE" = wlan0 ] || exit 0
+exec /usr/libexec/t510/wifi-country "$DEVICE_IFACE"

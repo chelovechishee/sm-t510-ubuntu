@@ -1,0 +1,7 @@
+# The Wi-Fi country (two letters, ISO 3166, e.g. RU or DE): which channels
+# and transmit powers the Wi-Fi may use. Empty: the country of the time zone
+# (/etc/timezone, through /usr/share/zoneinfo/zone.tab), if it has one;
+# otherwise the firmware's own setting, the "world" one, which only listens
+# on channels 12 and 13. Applied each time Wi-Fi connects
+# (/usr/libexec/t510/wifi-country).
+COUNTRY=

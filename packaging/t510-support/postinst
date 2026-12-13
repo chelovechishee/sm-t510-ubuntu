@@ -40,6 +40,19 @@ configure | abort-upgrade | abort-deconfigure | abort-remove)
 	# audio under a running session would cut it off
 	if [ -d /run/systemd/system ]; then
 		systemctl --system daemon-reload >/dev/null || true
+		# sysctl.d (reclaim marks, the RT clamp) at once, in sysctl.d's
+		# order, so an owner's file in /etc/sysctl.d still wins
+		systemctl restart systemd-sysctl.service >/dev/null 2>&1 || true
+		# the user units' drop-ins (oomd avoids the session plumbing) in
+		# the running sessions too
+		for r in /run/user/[0-9]*; do
+			uid=${r##*/}
+			[ -S "$r/bus" ] && systemctl --quiet is-active "user@$uid.service" || continue
+			name=$(id -nu "$uid" 2>/dev/null) || continue
+			timeout 20 runuser -u "$name" -- env XDG_RUNTIME_DIR="$r" \
+				DBUS_SESSION_BUS_ADDRESS="unix:path=$r/bus" \
+				systemctl --user daemon-reload >/dev/null 2>&1 || true
+		done
 		udevadm control --reload-rules >/dev/null 2>&1 || true
 		# sshd_config.d: a reload keeps the open sessions
 		systemctl try-reload-or-restart ssh.service >/dev/null 2>&1 || true

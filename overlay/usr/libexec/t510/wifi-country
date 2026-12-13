@@ -1,0 +1,92 @@
+#!/usr/bin/python3
+# The Wi-Fi country for the SCSC firmware: wifi-country IFACE.
+# Run by NetworkManager before each Wi-Fi connection completes (its
+# dispatcher's pre-up.d): the firmware starts in its "world" setting every
+# time Wi-Fi comes up. The country is COUNTRY= of /etc/default/t510-wifi,
+# else the one of the time zone. The SCSC driver ignores the kernel's
+# regulatory hints ("iw reg set": its wiphy is REGULATORY_STRICT_REG |
+# CUSTOM_REG, with no reg_notifier); it takes Android's private command
+# "COUNTRY XX" (SIOCDEVPRIVATE + 2), which sets the firmware's
+# unifiDefaultCountry and then the kernel's channel list from it.
+# The kernel must route that ioctl to the driver (.ndo_siocdevprivate);
+# until it does, this says so once per call and changes nothing.
+import ctypes
+import errno
+import fcntl
+import os
+import socket
+import struct
+import sys
+
+SIOCDEVPRIVATE = 0x89F0
+
+
+def setting():
+    try:
+        with open('/etc/default/t510-wifi') as f:
+            for line in f:
+                key, _, value = line.strip().partition('=')
+                if key == 'COUNTRY':
+                    value = value.strip().strip('"\'').upper()
+                    if value:
+                        return value
+    except OSError:
+        pass
+    return None
+
+
+def from_timezone():
+    try:
+        with open('/etc/timezone') as f:
+            zone = f.read().strip()
+    except OSError:
+        zone = os.path.realpath('/etc/localtime').partition('/zoneinfo/')[2]
+    if not zone:
+        return None
+    try:
+        with open('/usr/share/zoneinfo/zone.tab') as f:
+            for line in f:
+                fields = line.split('\t')
+                if len(fields) >= 3 and not line.startswith('#') and fields[2].strip() == zone:
+                    return fields[0].upper()
+    except OSError:
+        pass
+    return None
+
+
+class PrivCmd(ctypes.Structure):
+    # struct android_wifi_priv_cmd { char *buf; int used_len; int total_len; }
+    _fields_ = [('buf', ctypes.c_void_p), ('used_len', ctypes.c_int), ('total_len', ctypes.c_int)]
+
+
+def send(iface, country):
+    text = f'COUNTRY {country}'.encode() + b'\0'
+    buf = ctypes.create_string_buffer(text, len(text))
+    cmd = PrivCmd(ctypes.addressof(buf), 0, len(text))
+    # struct ifreq: the name, then ifr_data; 40 bytes on a 64-bit kernel
+    ifreq = struct.pack('16sP', iface.encode(), ctypes.addressof(cmd)).ljust(40, b'\0')
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        fcntl.ioctl(s.fileno(), SIOCDEVPRIVATE + 2, ifreq)
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.exit('usage: wifi-country IFACE')
+    iface = sys.argv[1]
+    country = setting() or from_timezone()
+    if not country:
+        return
+    if len(country) != 2 or not country.isalpha():
+        print(f'wifi-country: "{country}" is not a country code', file=sys.stderr)
+        return
+    try:
+        send(iface, country)
+    except OSError as e:
+        if e.errno == errno.EOPNOTSUPP:
+            print('wifi-country: this kernel does not pass the country to the Wi-Fi driver yet', file=sys.stderr)
+        else:
+            print(f'wifi-country: {iface} {country}: {e.strerror}', file=sys.stderr)
+
+
+if __name__ == '__main__':
+    main()
