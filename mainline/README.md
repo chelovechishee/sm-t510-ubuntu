@@ -494,7 +494,11 @@ ABOX DSP, whose Bluetooth side is not ported.
   +0x2008, HSI2C with 8895 timings). Axes: portrait — gravity along −x, upside
   down +x, on the right side −y (`landscape-ccw`). `t510-rotate auto` takes
   any of the four from the sensor (lying flat: no change), `portrait` and
-  `landscape` pick only the side, upside down selects `portrait-inverted`, `t510-rotate status` prints the position. A
+  `landscape` pick only the side, upside down selects `portrait-inverted`, `t510-rotate status` prints the position.
+  From build #98 the device tree gives the sensor's `mount-matrix`
+  (`0 -1 0; 1 0 0; 0 0 1`, from these axes), which iio-sensor-proxy (GNOME's
+  automatic rotation) applies; the raw values `t510-rotate` reads stay as
+  they are. A
   rotation hint icon for the tray (`t510-rotate-hint`) exists but is off; its
   autostart file is in `/usr/share/t510/`.
 - **Applications hanging for minutes** — PipeWire crashed in a loop: the
@@ -619,11 +623,37 @@ tablet needs (the fragment has them from #96 on):
 
 Build #97 adds `SCHED_MC` (a domain per cluster under the one over all 8
 cores) and `STACKPROTECTOR_STRONG`. Still off: `BLK_DEV_WRITE_MOUNTED`
-(hence `t510-resize-rootfs`), and energy-aware scheduling: it needs an
-energy model, and the OPP tables have no voltages (ACPM picks them) for one
-from `dynamic-power-coefficient`; without measured power per frequency there
-is nothing honest to put in `opp-microwatt`. To
-see what a new kernel line turns on by default that the fragment does not
+(hence `t510-resize-rootfs`).
+
+Build #98 adds energy-aware scheduling, utilization clamping and the LSMs
+of Ubuntu's kernels:
+
+- `ENERGY_MODEL`, `UCLAMP_TASK`, `UCLAMP_TASK_GROUP` (cgroup v2
+  `cpu.uclamp.min`/`max`; schedutil stays the governor). EAS starts when the
+  clusters differ in capacity (`capacity-dmips-mhz`, 1024 for the A73, 485
+  for the A53) and cpufreq-dt registers an energy model from each CPU's
+  `dynamic-power-coefficient` and the OPPs' `opp-microvolt`
+  (P = C · V² · f). Neither number is measured on the 7904: ACPM picks the
+  voltages at run time and Samsung's 4.4 kernel scheduled with HMP, without
+  an energy table. The coefficients are the ones published for the same
+  cores in the Kirin 960 (Hi3660: A53 110, A73 550); the voltages are a
+  straight line per cluster between ends typical of 14 nm parts (A53
+  650–1050 mV over 449–1690 MHz, A73 700–969 mV over 936–1768 MHz), on
+  the PMIC's 6.25 mV steps. The voltages feed only the energy model: no
+  regulator is named, ACPM still sets the real ones. The ratio between the
+  clusters is what EAS uses, and it gives the expected picture (an A73 at
+  its lowest OPP costs about what an A53 at its highest does, for a little
+  more capacity). The real voltages per OPP can be read from the PMIC's
+  BUCK2 (A73) and BUCK3 (A53) while each OPP is pinned, which would replace
+  the line. `sysctl kernel.sched_energy_aware=0` turns EAS off at run time.
+- `SECURITY_APPARMOR`, `SECURITY_LANDLOCK`, `SECURITY_YAMA` with
+  `LSM="landlock,yama,apparmor"`, and `AUDIT` (AppArmor's messages):
+  Ubuntu's profiles in `/etc/apparmor.d` load at boot, bubblewrap, snaps
+  and browsers get the confinement they expect. The upstream kernel has
+  no `kernel.apparmor_restrict_unprivileged_userns` (an Ubuntu patch), so
+  unprivileged user namespaces stay as they were.
+
+To see what a new kernel line turns on by default that the fragment does not
 ask for (run in the kernel tree; neither touches its `.config`):
 
 ```bash

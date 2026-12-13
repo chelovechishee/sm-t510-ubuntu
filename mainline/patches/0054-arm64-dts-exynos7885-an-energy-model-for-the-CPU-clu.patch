@@ -1,0 +1,232 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 54/55] arm64: dts: exynos7885: an energy model for the CPU
+ clusters
+
+With an energy model the scheduler places tasks by energy (EAS) on the
+asymmetric A53/A73 system, and utilization clamps (uclamp) steer a
+task to the cluster that fits its minimum.
+
+The model is P = dynamic-power-coefficient * V^2 * f per core. ACPM
+sets the real voltages, so the OPPs had none; the voltages added now
+feed only the energy model (there is no cpu-supply: the OPP core keeps
+them without a regulator). Both are estimates until the tablet's own
+are read from the PMIC:
+- coefficients of the mainline Hi3660 for the same pair of cores,
+  A53 110 and A73 550 uW/MHz/V^2;
+- voltages linear in the frequency, A53 0.65 V at 449 MHz to 1.05 V
+  at 1690 MHz, A73 0.70 V at 936 MHz to 1.10 V at the 7885's 2184 MHz
+  (0.97 V at the 7904's 1768 MHz).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/exynos/exynos7885.dtsi | 48 +++++++++++++++++++++-
+ 1 file changed, 46 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos7885.dtsi b/arch/arm64/boot/dts/exynos/exynos7885.dtsi
+index d8696f885..a92a6a10d 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7885.dtsi
++++ b/arch/arm64/boot/dts/exynos/exynos7885.dtsi
+@@ -54,6 +54,14 @@ cpus {
+ 		#address-cells = <1>;
+ 		#size-cells = <0>;
+ 
++		/*
++		 * Energy model for EAS: P = dynamic-power-coefficient * V^2 * f
++		 * per core with the OPP voltages below. The coefficients are the
++		 * mainline HiSilicon Hi3660's for the same pair of cores (A53 110,
++		 * A73 550 uW/MHz/V^2, a 16 nm part of the same year); not measured
++		 * on the 7904.
++		 */
++
+ 		cpu-map {
+ 			cluster0 {
+ 				core0 {
+@@ -96,6 +104,7 @@ cpu0: cpu@100 {
+ 			device_type = "cpu";
+ 			compatible = "arm,cortex-a53";
+ 			capacity-dmips-mhz = <485>;
++			dynamic-power-coefficient = <110>;
+ 			clocks = <&acpm_ipc 3>;	/* CPUCL1 */
+ 			operating-points-v2 = <&cpucl1_opp_table>;
+ 			#cooling-cells = <2>;
+@@ -108,6 +117,7 @@ cpu1: cpu@101 {
+ 			device_type = "cpu";
+ 			compatible = "arm,cortex-a53";
+ 			capacity-dmips-mhz = <485>;
++			dynamic-power-coefficient = <110>;
+ 			clocks = <&acpm_ipc 3>;	/* CPUCL1 */
+ 			operating-points-v2 = <&cpucl1_opp_table>;
+ 			#cooling-cells = <2>;
+@@ -120,6 +130,7 @@ cpu2: cpu@102 {
+ 			device_type = "cpu";
+ 			compatible = "arm,cortex-a53";
+ 			capacity-dmips-mhz = <485>;
++			dynamic-power-coefficient = <110>;
+ 			clocks = <&acpm_ipc 3>;	/* CPUCL1 */
+ 			operating-points-v2 = <&cpucl1_opp_table>;
+ 			#cooling-cells = <2>;
+@@ -132,6 +143,7 @@ cpu3: cpu@103 {
+ 			device_type = "cpu";
+ 			compatible = "arm,cortex-a53";
+ 			capacity-dmips-mhz = <485>;
++			dynamic-power-coefficient = <110>;
+ 			clocks = <&acpm_ipc 3>;	/* CPUCL1 */
+ 			operating-points-v2 = <&cpucl1_opp_table>;
+ 			#cooling-cells = <2>;
+@@ -144,6 +156,7 @@ cpu4: cpu@200 {
+ 			device_type = "cpu";
+ 			compatible = "arm,cortex-a53";
+ 			capacity-dmips-mhz = <485>;
++			dynamic-power-coefficient = <110>;
+ 			clocks = <&acpm_ipc 3>;	/* CPUCL1 */
+ 			operating-points-v2 = <&cpucl1_opp_table>;
+ 			#cooling-cells = <2>;
+@@ -156,6 +169,7 @@ cpu5: cpu@201 {
+ 			device_type = "cpu";
+ 			compatible = "arm,cortex-a53";
+ 			capacity-dmips-mhz = <485>;
++			dynamic-power-coefficient = <110>;
+ 			clocks = <&acpm_ipc 3>;	/* CPUCL1 */
+ 			operating-points-v2 = <&cpucl1_opp_table>;
+ 			#cooling-cells = <2>;
+@@ -168,6 +182,7 @@ cpu6: cpu@0 {
+ 			device_type = "cpu";
+ 			compatible = "arm,cortex-a73";
+ 			capacity-dmips-mhz = <1024>;
++			dynamic-power-coefficient = <550>;
+ 			clocks = <&acpm_ipc 2>;	/* CPUCL0 */
+ 			operating-points-v2 = <&cpucl0_opp_table>;
+ 			#cooling-cells = <2>;
+@@ -180,6 +195,7 @@ cpu7: cpu@1 {
+ 			device_type = "cpu";
+ 			compatible = "arm,cortex-a73";
+ 			capacity-dmips-mhz = <1024>;
++			dynamic-power-coefficient = <550>;
+ 			clocks = <&acpm_ipc 2>;	/* CPUCL0 */
+ 			operating-points-v2 = <&cpucl0_opp_table>;
+ 			#cooling-cells = <2>;
+@@ -253,90 +269,118 @@ acpm_ipc: power-management {
+ 	};
+ 
+ 	cpucl0_opp_table: opp-table-cpucl0 {
+-		/* Cortex-A73; levels and minimum from the Samsung cpufreq DT, voltages are ACPM's */
++		/*
++		 * Cortex-A73; levels and minimum from the Samsung cpufreq DT. ACPM
++		 * sets the real voltages (no cpu-supply here): opp-microvolt only
++		 * feeds the energy model, an estimate (0.70 V at 936 MHz, linear to
++		 * 1.10 V at the 7885's 2184 MHz), until the tablet's own are read
++		 */
+ 		compatible = "operating-points-v2";
+ 		opp-shared;
+ 
+ 		opp-936000000 {
+ 			opp-hz = /bits/ 64 <936000000>;
++			opp-microvolt = <700000>;
+ 		};
+ 
+ 		opp-1144000000 {
+ 			opp-hz = /bits/ 64 <1144000000>;
++			opp-microvolt = <768750>;
+ 		};
+ 
+ 		opp-1352000000 {
+ 			opp-hz = /bits/ 64 <1352000000>;
++			opp-microvolt = <831250>;
+ 		};
+ 
+ 		opp-1560000000 {
+ 			opp-hz = /bits/ 64 <1560000000>;
++			opp-microvolt = <900000>;
+ 		};
+ 
+ 		opp-1664000000 {
+ 			opp-hz = /bits/ 64 <1664000000>;
++			opp-microvolt = <931250>;
+ 		};
+ 
+ 		opp-1768000000 {
+ 			opp-hz = /bits/ 64 <1768000000>;
++			opp-microvolt = <968750>;
+ 		};
+ 	};
+ 
+ 	cpucl1_opp_table: opp-table-cpucl1 {
+-		/* Cortex-A53; levels and minimum from the Samsung cpufreq DT, voltages are ACPM's */
++		/*
++		 * Cortex-A53; levels and minimum from the Samsung cpufreq DT. ACPM
++		 * sets the real voltages: opp-microvolt only feeds the energy model,
++		 * an estimate (0.65 V at 449 MHz, linear to 1.05 V at 1690 MHz)
++		 */
+ 		compatible = "operating-points-v2";
+ 		opp-shared;
+ 
+ 		opp-449000000 {
+ 			opp-hz = /bits/ 64 <449000000>;
++			opp-microvolt = <650000>;
+ 		};
+ 
+ 		opp-546000000 {
+ 			opp-hz = /bits/ 64 <546000000>;
++			opp-microvolt = <681250>;
+ 		};
+ 
+ 		opp-676000000 {
+ 			opp-hz = /bits/ 64 <676000000>;
++			opp-microvolt = <725000>;
+ 		};
+ 
+ 		opp-757000000 {
+ 			opp-hz = /bits/ 64 <757000000>;
++			opp-microvolt = <750000>;
+ 		};
+ 
+ 		opp-839000000 {
+ 			opp-hz = /bits/ 64 <839000000>;
++			opp-microvolt = <775000>;
+ 		};
+ 
+ 		opp-902000000 {
+ 			opp-hz = /bits/ 64 <902000000>;
++			opp-microvolt = <793750>;
+ 		};
+ 
+ 		opp-1014000000 {
+ 			opp-hz = /bits/ 64 <1014000000>;
++			opp-microvolt = <831250>;
+ 		};
+ 
+ 		opp-1144000000 {
+ 			opp-hz = /bits/ 64 <1144000000>;
++			opp-microvolt = <875000>;
+ 		};
+ 
+ 		opp-1248000000 {
+ 			opp-hz = /bits/ 64 <1248000000>;
++			opp-microvolt = <906250>;
+ 		};
+ 
+ 		opp-1352000000 {
+ 			opp-hz = /bits/ 64 <1352000000>;
++			opp-microvolt = <943750>;
+ 		};
+ 
+ 		opp-1482000000 {
+ 			opp-hz = /bits/ 64 <1482000000>;
++			opp-microvolt = <981250>;
+ 		};
+ 
+ 		opp-1586000000 {
+ 			opp-hz = /bits/ 64 <1586000000>;
++			opp-microvolt = <1018750>;
+ 		};
+ 
+ 		opp-1690000000 {
+ 			opp-hz = /bits/ 64 <1690000000>;
++			opp-microvolt = <1050000>;
+ 		};
+ 	};
+ 
+-- 
+2.53.0
+
