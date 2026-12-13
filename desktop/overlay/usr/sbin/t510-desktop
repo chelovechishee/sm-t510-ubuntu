@@ -3,7 +3,11 @@
 #
 #   t510-desktop status   the display manager and each account's session
 #   t510-desktop gnome    GDM and GNOME (t510-desktop's postinst does this
-#                         when the package comes)
+#                         when the package comes); with one account, also
+#                         its automatic login: the tablet starts on the lock
+#                         screen, which asks for the PIN, as the phone port
+#                         does (the session locks itself before its first
+#                         frame, a13-phone@a13)
 #   t510-desktop xfce     LightDM and Xfce, as before 0.14.0 (the way back;
 #                         GNOME stays installed: "t510-desktop gnome" again)
 #
@@ -45,6 +49,19 @@ set_session() {
 	mv "$f.new" "$f"
 }
 
+# the one account (and only one) logs in by itself; not before it has a
+# password, or the lock screen it starts on could not be opened
+set_autologin() {
+	u=$1 on=$2
+	[ "$on" = false ] || [ "$(passwd -S "$u" | awk '{ print $2 }')" = P ] || return 0
+	A=org.freedesktop.Accounts
+	obj=$(busctl --timeout=20 call $A /org/freedesktop/Accounts $A FindUserByName s "$u" 2>/dev/null |
+		awk '{ print $2 }' | tr -d '"') || obj=
+	[ -n "$obj" ] || { echo "t510-desktop: no AccountsService user for $u: automatic login not set" >&2; return 0; }
+	busctl --timeout=20 call $A "$obj" $A.User SetAutomaticLogin b "$on" &&
+		echo "t510-desktop: automatic login of $u: $on"
+}
+
 session_of() {
 	f=/var/lib/AccountsService/users/$1
 	[ -f "$f" ] && sed -n 's/^Session=//p' "$f" | head -n1
@@ -75,12 +92,18 @@ gnome)
 	[ -f /usr/share/wayland-sessions/gnome.desktop ] || die "GNOME's session is not installed (t510-desktop)"
 	set_dm gdm3 /usr/sbin/gdm3 gdm3.service
 	for u in $(accounts); do set_session "$u" gnome; done
+	# the camera's devices are the account's from the session's first
+	# moment (logind's ACL comes later, and WirePlumber does not look again)
+	for u in $(accounts); do usermod -a -G video "$u"; done
+	[ "$(accounts | grep -c .)" = 1 ] && set_autologin "$(accounts)" true
 	;;
 xfce)
 	[ "$(id -u)" = 0 ] || die "run it with sudo"
 	[ -f /usr/share/xsessions/xfce.desktop ] || die "Xfce is not installed"
 	set_dm lightdm /usr/sbin/lightdm lightdm.service
 	for u in $(accounts); do set_session "$u" xfce; done
+	# GDM's automatic login (LightDM keeps its own setting)
+	for u in $(accounts); do set_autologin "$u" false; done
 	;;
 *)
 	die "usage: t510-desktop status | gnome | xfce"
