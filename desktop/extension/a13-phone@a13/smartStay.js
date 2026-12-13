@@ -56,14 +56,16 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Calls from './calls.js';
 import {StayPolicy} from './stayLogic.js';
 import {StillDetector} from './stillness.js';
+import {has, HW} from './device.js';
 
 const CONF = '/etc/a13-stay.conf';
 const SCHEMA = 'org.a13.phone';
 const KEY = 'stay-while-looking';
 const IIO_DIR = '/sys/bus/iio/devices';
-const IIO_NAME = 'lis2ds12';
+const IIO_NAME = HW.accel;
 const STANDARD_G = 9.80665;
-const CAMERA_APPS = ['org.gnome.Snapshot'];
+// (and the tablet's own camera app: device.js)
+const CAMERA_APPS = [...new Set(['org.gnome.Snapshot', HW.cameraApp.replace(/\.desktop$/, '')])];
 const INHIBIT_IDLE = 8;
 const REASON = 'someone looks at the screen';
 const POWER_SAVE_OFF = 3;
@@ -166,7 +168,9 @@ class Accel {
 export class SmartStay {
     constructor() {
         this._cancel = new Gio.Cancellable();
-        this._accel = new Accel();
+        // (the tablet: no "lying still = off sooner", a tablet is read lying
+        // on a table; its idle time is the image's idle-delay: device.js)
+        this._accel = has('stillOff') ? new Accel() : {dir: null};
         this._sampling = false;
         this._sampleTimer = 0;
         this._stats = null;

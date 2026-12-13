@@ -46,6 +46,8 @@ import * as WorkspaceThumbnail from 'resource:///org/gnome/shell/ui/workspaceThu
 import * as WorkspaceAnimation from 'resource:///org/gnome/shell/ui/workspaceAnimation.js';
 import {InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
 
+import {has} from './device.js';
+
 // an Android window that comes this soon after one went: an activity switch
 export const SWITCH_MS = 1500;
 // a launch from the app grid counts this long (a cold Waydroid start is slow)
@@ -516,12 +518,34 @@ class Tracker extends Signals.EventEmitter {
     }
 }
 
+// a device without Waydroid (the tablet: device.js): nothing to follow,
+// the same answers as a tracker that never saw an Android window
+class NoTracker extends Signals.EventEmitter {
+    screenFor() {
+        return null;
+    }
+
+    arrivedSince() {
+        return false;
+    }
+
+    switching() {
+        return false;
+    }
+
+    launched() {
+    }
+
+    destroy() {
+    }
+}
+
 let tracker = null;
 let users = 0;
 
 export function acquire() {
     if (!tracker)
-        tracker = new Tracker();
+        tracker = has('android') ? new Tracker() : new NoTracker();
     users++;
     return tracker;
 }

@@ -67,6 +67,7 @@ import {withdrawals} from './notifications.js';
 import {AndroidCalls} from './androidCalls.js';
 import {CallKeys} from './callKeys.js';
 import {EarScreen} from './proximity.js';
+import {has} from './device.js';
 
 const CALLS_NAME = 'org.gnome.Calls';
 const CALLS_PATH = '/org/gnome/Calls';
@@ -174,15 +175,19 @@ class Watch extends Signals.EventEmitter {
         for (const source of Main.messageTray.getSources())
             this._source(source);
         withdrawals.connectObject('withdrawn', (w, n) => this._alarmOver(n), this);
+        // (a device without calls, the tablet: Clocks' alarms only)
+        this._android = null;
         try {
-            this._android = new AndroidCalls();
-            this._android.connectObject('changed', () => this._changed(), this);
+            if (has('calls')) {
+                this._android = new AndroidCalls();
+                this._android.connectObject('changed', () => this._changed(), this);
+            }
         } catch (e) {
             this._android = null;
             console.error(`a13-phone: calls: android calls: ${e.message}\n${e.stack}`);
         }
         this._helpers = [];
-        for (const Helper of [EarScreen, CallKeys]) {
+        for (const Helper of has('calls') ? [EarScreen, CallKeys] : []) {
             try {
                 this._helpers.push(new Helper(this));
             } catch (e) {

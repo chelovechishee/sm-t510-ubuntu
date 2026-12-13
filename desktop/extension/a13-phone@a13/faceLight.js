@@ -43,6 +43,8 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {pick} from './device.js';
+
 
 const FILL_PEAK = 1.0;          // the fill's light at the edges
 const FILL_DEPTH = 0.50;        // the fill reaches this share of the short side in
@@ -58,7 +60,7 @@ const GLIDE_MIN = 0.55;         // a glide's time: (GLIDE_MIN + the rest x its s
                                 // of half the way round) x plan.glide
 // the band's numbers when the plan has none (light.py's)
 const BAND = {len: 115, core: 1.2, soft: 2.0, taper: 12, depth: 30, halo: 0.65, round: 24, ends: 18, corner: 6.0,
-    screen: [68.6, 152.9]};
+    screen: pick([68.6, 152.9], [136, 217])};
 
 const STOPS = {
     T: [0.5, 0.0], B: [0.5, 1.0], L: [0.0, 0.5], R: [1.0, 0.5],

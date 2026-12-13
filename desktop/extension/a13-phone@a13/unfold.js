@@ -90,12 +90,14 @@ import * as Calendar from 'resource:///org/gnome/shell/ui/calendar.js';
 import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 import {InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
 
+import {PT_PER_MM} from './device.js';
 import * as Frames from './frames.js';
 import * as Timings from './timings.js';
 import {tick} from './haptics.js';
 
-// the phone's panel: 1080x2408 pixels on 68.6x152.9 mm, at scale 2
-export const PT_PER_MM = 7.9;
+// real millimetres of the glass in points: the device's own (device.js;
+// the phone's panel: 1080x2408 pixels on 68.6x152.9 mm, at scale 2)
+export {PT_PER_MM};
 export const mm = n => Math.round(n * PT_PER_MM);
 
 export const OPEN = {omega: 19, zeta: 0.66};

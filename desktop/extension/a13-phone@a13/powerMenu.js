@@ -37,6 +37,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 import {_, pgettext} from './i18n.js';
+import {pick} from './device.js';
+import {mm} from './unfold.js';
 
 const T = {
     title: _('Power'),
@@ -45,9 +47,12 @@ const T = {
     cancel: _('Cancel'),
 };
 
-// big buttons: 72 points tall, the action red (GNOME's destructive
-// #e01b24, as the power-off dialog's in stylesheet.css)
-const BUTTON_STYLE = 'min-height: 72px; border-radius: 16px; font-size: 1.25em; ' +
+// big buttons: 72 points tall on the phone (9 mm), the same 9 mm on the
+// tablet; the action red (GNOME's destructive #e01b24, as the power-off
+// dialog's in stylesheet.css)
+const BUTTON_HEIGHT = pick(72, mm(9.1));
+const MENU_WIDTH = pick(300, mm(38));
+const BUTTON_STYLE = `min-height: ${BUTTON_HEIGHT}px; border-radius: 16px; font-size: 1.25em; ` +
     'font-weight: bold; padding: 0 20px;';
 const OFF_STYLE = `${BUTTON_STYLE} color: #ffffff; background-color: #e01b24;`;
 const OFF_ACTIVE_STYLE = `${BUTTON_STYLE} color: #ffffff; background-color: #c01c28;`;
@@ -134,7 +139,7 @@ class PowerMenuDialog extends ModalDialog.ModalDialog {
             orientation: Clutter.Orientation.VERTICAL,
             x_expand: true,
             // (GNOME's dialog is ~250 points wide here: wider buttons)
-            style: 'spacing: 12px; padding-top: 6px; min-width: 300px;',
+            style: `spacing: 12px; padding-top: 6px; min-width: ${MENU_WIDTH}px;`,
         });
         this._off = this._bigButton(T.off, 'system-shutdown-symbolic', OFF_STYLE, OFF_ACTIVE_STYLE,
             () => this._act(false));

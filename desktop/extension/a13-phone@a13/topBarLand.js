@@ -27,6 +27,7 @@ import * as Mpris from 'resource:///org/gnome/shell/ui/mpris.js';
 
 import {_} from './i18n.js';
 import {isLandscape} from './landscape.js';
+import {TABLET} from './device.js';
 import {alarmText, dateText, nextAlarm, playingText} from './topBarStats.js';
 
 const PLAN = 'a13-alarm-wake.json';
@@ -276,7 +277,9 @@ export class LandscapeBar {
         if (this._date.visible)
             left -= dateWidth;
         const right = itemsWidth(Main.panel._rightBox);
-        const withDate = !!this._date.text && left + dateWidth + right + gap <= width;
+        // (the tablet's clock has its date in both orientations: GNOME's
+        // clock-show-date)
+        const withDate = !TABLET && !!this._date.text && left + dateWidth + right + gap <= width;
         if (withDate)
             left += dateWidth;
         if (this._date.visible !== withDate)

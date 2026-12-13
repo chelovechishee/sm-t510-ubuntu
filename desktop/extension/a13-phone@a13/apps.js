@@ -69,6 +69,18 @@
 // Android's keyboard window is none of this: android.js places it over its
 // app (not an app window here: no screen, no maximize, no "last window").
 //
+// The tablet (device.js; tablet council 1, #3): GNOME's windows. Nothing
+// is maximized or given a screen of its own here: mutter maximizes a window
+// that comes nearly as big as its work area (auto-maximize), smaller ones
+// float, and the header's buttons maximize and close (the tablet's gschema
+// override: one screen, edge tiling). After a turn a maximized window gets
+// its work area, a floating one is kept inside it, and dialogs are fitted
+// as on the phone. Upright, a window tiled to a half (a pair from
+// landscape, or a drag to a side edge) is maximized instead; turned back
+// to landscape, the windows that were tiled go back to their halves. When
+// the last app window closes, the overview comes (the tablet's home), as
+// it does at the start and at an unlock with no window open.
+//
 // Not done here: mutter cannot be told from JS to drop a move that a
 // client asked for (no grab-op API in mutter 50's GIR), and the crash seen
 // on 11-27 (a touch's move request whose touch mutter no longer tied to a
@@ -84,6 +96,7 @@ import * as WorkspaceAnimation from 'resource:///org/gnome/shell/ui/workspaceAni
 import {InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import * as Android from './android.js';
+import {TABLET} from './device.js';
 
 
 const REMAXIMIZE_MS = 100;
@@ -190,7 +203,14 @@ function minFrameSize(window) {
 // it, GNOME's attach-modal-dialogs): that one is left to mutter. Back
 // (Escape) closes such a dialog.
 export function fitDialog(window) {
-    if (!isDialog(window) || isMaximized(window) || !window.get_compositor_private())
+    if (!isDialog(window))
+        return false;
+    return fitWindow(window);
+}
+
+// (a dialog, or the tablet's floating window after a turn)
+function fitWindow(window) {
+    if (isMaximized(window) || !window.get_compositor_private())
         return false;
     const area = Main.layoutManager.getWorkAreaForMonitor(window.get_monitor());
     if (!area || area.width <= 0 || area.height <= 0)
@@ -227,12 +247,43 @@ export function fitDialog(window) {
         : Math.round(area.y + (area.height - height) / 2);
     if (x === frame.x && y === frame.y && !resize)
         return false;
-    console.log(`a13-phone: apps: dialog ${window.get_title()} ${frame.width}x${frame.height}+${frame.x}+${frame.y} -> ${width}x${height}+${x}+${y}${fits ? '' : ` (its minimum ${minW}x${minH} does not fit: size kept)`}`);
+    console.log(`a13-phone: apps: ${isDialog(window) ? 'dialog' : 'window'} ${window.get_title()} ${frame.width}x${frame.height}+${frame.x}+${frame.y} -> ${width}x${height}+${x}+${y}${fits ? '' : ` (its minimum ${minW}x${minH} does not fit: size kept)`}`);
     if (!resize)
         window.move_frame(fits, x, y);
     else
         window.move_resize_frame(true, x, y, width, height);
     return true;
+}
+
+// the tablet: a window tiled to the left or right half of its work area
+// (mutter's edge tiling: maximized vertically only, about half as wide)
+function tiledSide(window) {
+    if (typeof window.get_maximize_flags !== 'function' ||
+        window.get_maximize_flags() !== Meta.MaximizeFlags.VERTICAL)
+        return null;
+    const area = Main.layoutManager.getWorkAreaForMonitor(window.get_monitor());
+    const frame = window.get_frame_rect();
+    if (!area || frame.width === 0 || frame.width > area.width * 0.75)
+        return null;
+    return frame.x + frame.width / 2 < area.x + area.width / 2 ? 'left' : 'right';
+}
+
+// the tablet: back to its half, as mutter's edge tiling had it
+function tileTo(window, side) {
+    const area = Main.layoutManager.getWorkAreaForMonitor(window.get_monitor());
+    if (!area || !window.can_maximize())
+        return;
+    const width = Math.floor(area.width / 2);
+    const x = side === 'left' ? area.x : area.x + area.width - width;
+    console.log(`a13-phone: apps: ${window.get_wm_class()} back to the ${side} half`);
+    window.unmaximize();
+    window.set_maximize_flags?.(Meta.MaximizeFlags.VERTICAL);
+    window.move_resize_frame(true, x, area.y, width, area.height);
+}
+
+function portrait() {
+    const monitor = Main.layoutManager.primaryMonitor;
+    return !!monitor && monitor.width <= monitor.height;
 }
 
 function inSession() {
@@ -419,6 +470,8 @@ export class Apps {
     }
 
     get oneAppPerScreen() {
+        if (TABLET)
+            return false;
         return this._mutter.get_boolean('dynamic-workspaces');
     }
 
@@ -449,6 +502,9 @@ export class Apps {
             !(window.can_maximize() || window.allows_resize?.() || isCalls(window))))
             return;
         this._watch(window);
+        // (the tablet: mutter's auto-maximize, one screen)
+        if (TABLET)
+            return;
         // once its first size is known
         if (window.get_compositor_private()?.visible) {
             if (android)
@@ -495,6 +551,20 @@ export class Apps {
                 this._adopt(window);
         }
         this._settled({unlocked: true});
+        this._homeIfEmpty();
+    }
+
+    // the tablet's home is the overview: shown at the start and at an
+    // unlock while no app window is open (GNOME's start-in-overview left
+    // the lock screen's curtain without its swipe: the overview, shown
+    // under the lock at the start, kept the touches)
+    _homeIfEmpty() {
+        if (!TABLET || !inSession() || Main.overview.visible)
+            return;
+        const any = global.display.get_tab_list(Meta.TabList.NORMAL_ALL, null)
+            .some(w => isAppWindow(w) && !w.minimized);
+        if (!any)
+            Main.overview.show();
     }
 
     _watch(window) {
@@ -528,6 +598,10 @@ export class Apps {
             if (!inSession() || this._grabbed.has(window) || !isAppWindow(window) ||
                 window.is_fullscreen() || window.minimized)
                 return GLib.SOURCE_REMOVE;
+            if (TABLET) {
+                this._keepTiles(window);
+                return GLib.SOURCE_REMOVE;
+            }
             // (an Android window: maximized and exactly its work area)
             const android = Android.isAndroid(window);
             if (android ? fillsArea(window) : isMaximized(window) || !window.can_maximize())
@@ -543,6 +617,25 @@ export class Apps {
                 maximize(window);
             return GLib.SOURCE_REMOVE;
         }));
+    }
+
+    // the tablet: upright, a tiled window is maximized (its half
+    // remembered for landscape); one the person maximizes, lets float or
+    // tiles anew in landscape forgets it
+    _keepTiles(window) {
+        if (!portrait()) {
+            // (not while a turn settles, nor its own return to the half)
+            if (!this._turnTimer && !window._a13Turning)
+                delete window._a13Tile;
+            return;
+        }
+        const side = tiledSide(window);
+        if (side) {
+            window._a13Tile = side;
+            maximize(window);
+        } else if (!isMaximized(window)) {
+            delete window._a13Tile;
+        }
     }
 
     _fitWhenShown(window) {
@@ -651,8 +744,13 @@ export class Apps {
         runTurnHooks('after', this._turnInfo ?? {});
     }
 
-    // an app window maximized again, at the size of its work area
+    // an app window maximized again, at the size of its work area (the
+    // tablet: see _refitTablet)
     _refit(window) {
+        if (TABLET) {
+            this._refitTablet(window);
+            return;
+        }
         if (Android.isAndroid(window)) {
             window._a13Remaximized = [];
             fillArea(window, true);
@@ -672,6 +770,41 @@ export class Apps {
             return;
         if (!area || (frame.x === area.x && frame.y === area.y &&
             frame.width === area.width && frame.height === area.height))
+            return;
+        console.log(`a13-phone: apps: ${window.get_wm_class()} ${frame.width}x${frame.height} -> ${area.width}x${area.height} after the turn`);
+        window.move_resize_frame(false, area.x, area.y, area.width, area.height);
+    }
+
+    _refitTablet(window) {
+        if (portrait()) {
+            const side = tiledSide(window);
+            if (side) {
+                window._a13Tile = side;
+                maximize(window);
+                return;
+            }
+        } else if (window._a13Tile && isMaximized(window)) {
+            const side = window._a13Tile;
+            delete window._a13Tile;
+            // (its own notifications are not the person's change)
+            window._a13Turning = true;
+            tileTo(window, side);
+            const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 4 * REMAXIMIZE_MS, () => {
+                this._lateTimers.delete(id);
+                delete window._a13Turning;
+                return GLib.SOURCE_REMOVE;
+            });
+            this._lateTimers.add(id);
+            return;
+        }
+        if (!isMaximized(window)) {
+            fitWindow(window);
+            return;
+        }
+        const area = Main.layoutManager.getWorkAreaForMonitor(window.get_monitor());
+        const frame = window.get_frame_rect();
+        if (!area || frame.width === 0 || frame.height === 0 || (frame.x === area.x &&
+            frame.y === area.y && frame.width === area.width && frame.height === area.height))
             return;
         console.log(`a13-phone: apps: ${window.get_wm_class()} ${frame.width}x${frame.height} -> ${area.width}x${area.height} after the turn`);
         window.move_resize_frame(false, area.x, area.y, area.width, area.height);
@@ -701,6 +834,16 @@ export class Apps {
     _showLastWindow(gone) {
         if (!inSession() || Main.overview.visible || Main.modalCount > 0)
             return;
+        // the tablet: the overview once no app window is left
+        if (TABLET) {
+            const left = global.display.get_tab_list(Meta.TabList.NORMAL_ALL, null)
+                .some(w => w !== gone && isAppWindow(w) && !w.minimized && w.get_compositor_private());
+            if (!left) {
+                console.log(`a13-phone: apps: ${gone.get_wm_class()} gone, the overview shown`);
+                Main.overview.show();
+            }
+            return;
+        }
         const focus = global.display.focus_window;
         if (focus && focus !== gone && focus.get_window_type() !== Meta.WindowType.DESKTOP)
             return;

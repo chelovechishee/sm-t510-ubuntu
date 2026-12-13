@@ -62,16 +62,17 @@ import St from 'gi://St';
 import * as AppDisplay from 'resource:///org/gnome/shell/ui/appDisplay.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {BAR_HEIGHT, MARK_WIDTH, barZones} from './gestures.js';
+import {BAR_HEIGHT, MARK_MM, MARK_WIDTH, barZones} from './gestures.js';
 import {androidInFront} from './android.js';
 import {debug, debugging} from './keyboard.js';
 import {mm, Spring, OPEN, animationsOn, rubber} from './unfold.js';
 import * as Frames from './frames.js';
+import {TABLET, HW} from './device.js';
 import {_} from './i18n.js';
 
 // the camera app's desktop id (null, or not installed: the button is
-// dimmed and says so)
-const CAMERA_APP = 'org.gnome.Snapshot.desktop';
+// dimmed and says so); the tablet's own camera app there (device.js)
+const CAMERA_APP = HW.cameraApp;
 const CAMERA_TEXT = _('The camera does not work yet');
 // (0.6: 2.9:1 on the black strip; 0.4 was 1.8:1)
 const DIMMED = 0.6;
@@ -372,9 +373,11 @@ export class BottomBar {
         const half = (centre[1] - centre[0]) / 2;
         const offset = half + (short / 2 - half) / 2;
         const y = monitor.y + monitor.height - BAR_HEIGHT;
+        // (the tablet: each mark MARK_MM in from its side edge, its button
+        // from the edge to past it: gestures.js barZones)
         for (const [button, [from, to], x] of [
-            [this._camera, left, middle - offset],
-            [this._keys, right, middle + offset],
+            [this._camera, left, TABLET ? left[0] + mm(MARK_MM) : middle - offset],
+            [this._keys, right, TABLET ? right[1] - mm(MARK_MM) : middle + offset],
         ]) {
             button.set_position(from, y);
             button.set_size(to - from, BAR_HEIGHT);

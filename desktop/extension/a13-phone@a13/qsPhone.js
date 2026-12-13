@@ -50,6 +50,7 @@ import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js'
 
 import {openPowerMenu} from './powerMenu.js';
 import {Torch} from './torch.js';
+import {has} from './device.js';
 import {_, fmt} from './i18n.js';
 
 const T = {
@@ -365,8 +366,11 @@ export class QsPhone {
         this._topBar();
         this._dnd();
         this._battery();
-        this._touchVibra();
-        this._torch = new Torch();
+        // (the tablet: no vibrator, no torch; device.js)
+        if (has('touchVibra'))
+            this._touchVibra();
+        if (has('torch'))
+            this._torch = new Torch();
         // (GNOME makes its system row after the other indicators: also
         // tried 3 s later and at every opening)
         this._powerButton();
@@ -482,7 +486,9 @@ export class QsPhone {
             return;
         const name = child.constructor?.name;
         let undo = null;
-        if (name === 'RotationToggle') {
+        // (GNOME's «Сеть» of a modem: none on a device without calls,
+        // whatever ModemManager finds there)
+        if (name === 'RotationToggle' || (name === 'NMModemToggle' && !has('cellular'))) {
             const hide = () => {
                 if (child.visible)
                     child.hide();
@@ -590,7 +596,9 @@ export class QsPhone {
     // order keeps), its "background apps" row last.
     _arrange(restore = false) {
         const monitor = Main.layoutManager.primaryMonitor;
-        const landscape = !restore && monitor && monitor.width > monitor.height;
+        // (the tablet: GNOME's order turned too, one column 400 points wide
+        // under the button, the screen 720 points tall)
+        const landscape = !restore && has('notch') && monitor && monitor.width > monitor.height;
         const grid = this._grid;
         if (!grid)
             return;
@@ -834,7 +842,9 @@ export class QsPhone {
                     percent.text = title;
             });
         }
-        // the cellular network, before the battery
+        // the cellular network, before the battery (a device with a modem)
+        if (!has('cellular'))
+            return;
         this._indicator = new CellularIndicator();
         const box = qs._indicators;
         const system = qs._system;

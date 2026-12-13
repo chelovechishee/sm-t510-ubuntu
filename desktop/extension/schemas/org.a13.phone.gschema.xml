@@ -2,6 +2,20 @@
 <!-- The phone's own settings (the a13-phone@a13 extension and the a13 apps) -->
 <schemalist gettext-domain="a13">
   <schema id="org.a13.phone" path="/org/a13/phone/">
+    <key name="device" type="s">
+      <choices>
+        <choice value="phone"/>
+        <choice value="tablet"/>
+      </choices>
+      <default>'phone'</default>
+      <summary>The device the Shell runs on</summary>
+      <description>The a13-phone@a13 extension's device profile (device.js): 'phone' (the Galaxy A13) or 'tablet' (the Galaxy Tab A 10.1, SM-T510). It sets the real millimetres of touch targets and finger travel, the parts made (no calls, torch, SOS... on the tablet) and the layout for the screen's size. Set by the image's gschema override; read when the Shell starts.</description>
+    </key>
+    <key name="keyboard-split" type="b">
+      <default>true</default>
+      <summary>Split the on-screen keyboard in landscape (tablet)</summary>
+      <description>On the tablet turned to landscape, the on-screen keyboard is two halves at the side edges, under the thumbs, with the word suggestions and the edit row in the gap between them; false: one keyboard across the whole width, for typing on a table. The keyboard's join/split key sets it, and the choice stays. Not used on the phone.</description>
+    </key>
     <key name="stay-while-looking" type="b">
       <default>true</default>
       <summary>Keep the screen on while someone looks at it</summary>

@@ -60,6 +60,7 @@ import {InjectionManager} from 'resource:///org/gnome/shell/extensions/extension
 import * as Frames from './frames.js';
 import {BAR_HEIGHT} from './gestures.js';
 import {mm, Spring, OPEN, animationsOn, rubber} from './unfold.js';
+import {pick, PT_PER_MM} from './device.js';
 import {tick} from './haptics.js';
 
 const EDGE_MM = 3;
@@ -67,7 +68,8 @@ const START_MM = 3;
 const SIDEWAYS = 1.5;            // inward at least this times the move up or down
 const COMMIT_MM = 10;
 const UNCOMMIT_MM = 8;
-const FLICK = 0.5;              // points per ms inward (64 mm/s)
+// points per ms inward (64 mm/s; the tablet's in its own millimetres)
+const FLICK = pick(0.5, 64 * PT_PER_MM / 1000);
 const FLICK_MIN_MM = 4;
 const PILL_MM = [12, 7];        // the half pill's width when taken, height
 const ARROW_FROM_MM = 3;

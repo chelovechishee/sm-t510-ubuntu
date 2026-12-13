@@ -724,6 +724,8 @@ export class EditRow {
         this._wordsOn = false;
         this._voice = null;         // the microphone key (keyboardVoice.js)
         this._voiceOn = false;
+        this._halves = null;        // the tablet turned: 'split' or 'joined' (keyboard.js)
+        this._floating = false;     // the strip in the halves' gap
 
         // the strip over the keys: the edit row, or the word suggestions
         this._strip = new St.BoxLayout({
@@ -743,10 +745,24 @@ export class EditRow {
         }));
         // (the arrows keep their width: a longer «Скопировано» takes from
         // the room the text buttons share)
-        this._row.add_child(this._button({icon: 'go-previous-symbolic', repeat: true, arrow: true},
-            () => this._send([KEY.LEFT])));
-        this._row.add_child(this._button({icon: 'go-next-symbolic', repeat: true, arrow: true},
-            () => this._send([KEY.RIGHT])));
+        this._arrows = [
+            this._button({icon: 'go-previous-symbolic', repeat: true, arrow: true},
+                () => this._send([KEY.LEFT])),
+            this._button({icon: 'go-next-symbolic', repeat: true, arrow: true},
+                () => this._send([KEY.RIGHT])),
+        ];
+        this._arrows.forEach(arrow => this._row.add_child(arrow));
+        // (in the halves' gap: the two arrows side by side under the rest)
+        this._arrowBox = new St.BoxLayout({x_expand: true, style: 'spacing: 6px;'});
+
+        // the tablet turned: the key that joins the halves (in the gap,
+        // the strip's foot) or splits the keys again (the strip's start);
+        // keyboard.js keeps the choice (setHalves)
+        this._halvesKey = this._button({label: ''}, () => this._onHalves?.());
+        this._halvesKey.x_expand = false;
+        this._halvesKey.add_style_class_name('a13-halves-key');
+        this._halvesKey.visible = false;
+        this._strip.insert_child_at_index(this._halvesKey, 0);
 
         Main.keyboard.connectObject('visibility-changed', () => {
             if (!Main.keyboard.visible)
@@ -764,6 +780,8 @@ export class EditRow {
         this._spaceId = this._closeId = 0;
         const kb = this._keyboard;
         this._detach();
+        if (!this._arrowBox.get_parent())
+            this._arrowBox.destroy();
         this._strip.destroy();
         this._strip = null;
         kb?._relayout();
@@ -787,8 +805,8 @@ export class EditRow {
         if (!kb)
             return;
         kb.disconnectObject(this);
-        if (this._strip.get_parent() === kb)
-            kb.remove_child(this._strip);
+        this._strip.get_parent()?.remove_child(this._strip);
+        this._floating = false;
         this._keyboard = null;
         this._open = false;
         this._syncStrip();
@@ -840,9 +858,68 @@ export class EditRow {
     }
 
     // the strip is there while typing (words or the key), not only for
-    // the edit row
+    // the edit row (and on the tablet turned, for the halves' key)
     get barOn() {
-        return (this._wordsOn || this._voiceOn) && !!this._strip;
+        return (this._wordsOn || this._voiceOn || !!this._halves) && !!this._strip;
+    }
+
+    // the tablet turned: 'split' (the halves' gap holds the strip, its key
+    // joins them), 'joined' (the key at the strip's start splits them),
+    // null (upright, the phone); onToggle when the key is tapped
+    setHalves(state, onToggle) {
+        this._onHalves = onToggle;
+        if (this._halves === state)
+            return;
+        this._halves = state;
+        if (state)
+            this._halvesKey.set_label(state === 'split' ? _('Join') : _('Split'));
+        this._syncStrip();
+    }
+
+    // the strip in the halves' gap (width > 0), down to the keys' foot,
+    // a column there; or back at the keyboard's top (0)
+    float(width) {
+        const kb = this._keyboard;
+        const into = width > 0 ? kb?._aspectContainer : kb;
+        if (!into || !this._strip)
+            return;
+        const vertical = Clutter.Orientation.VERTICAL, horizontal = Clutter.Orientation.HORIZONTAL;
+        if (this._strip.get_parent() !== into) {
+            this._strip.get_parent()?.remove_child(this._strip);
+            if (width > 0)
+                into.add_child(this._strip);
+            else
+                into.insert_child_at_index(this._strip, 0);
+        }
+        this._floating = width > 0;
+        if (this._floating)
+            this._strip.add_style_class_name('a13-strip-gap');
+        else
+            this._strip.remove_style_class_name('a13-strip-gap');
+        this._strip.orientation = this._floating ? vertical : horizontal;
+        this._row.orientation = this._floating ? vertical : horizontal;
+        this._strip.x_expand = !this._floating;
+        this._strip.x_align = this._floating ? Clutter.ActorAlign.CENTER : Clutter.ActorAlign.FILL;
+        this._strip.y_align = this._floating ? Clutter.ActorAlign.END : Clutter.ActorAlign.FILL;
+        this._strip.width = this._floating ? Math.round(width) : -1;
+        // (the key that joins them at the gap's foot, under the rest)
+        if (this._floating)
+            this._strip.set_child_at_index(this._halvesKey, this._strip.get_n_children() - 1);
+        else
+            this._strip.set_child_at_index(this._halvesKey, 0);
+        const arrowsIn = this._floating ? this._arrowBox : this._row;
+        if (this._arrows[0].get_parent() !== arrowsIn) {
+            for (const arrow of this._arrows) {
+                arrow.get_parent()?.remove_child(arrow);
+                arrow.x_expand = this._floating;
+                arrowsIn.add_child(arrow);
+            }
+            if (this._floating)
+                this._row.add_child(this._arrowBox);
+            else
+                this._row.remove_child(this._arrowBox);
+        }
+        this._syncStrip();
     }
 
     _syncStrip() {
@@ -856,12 +933,16 @@ export class EditRow {
             // (alone in the strip, it keeps to the right end)
             this._voice.x_expand = !this._words?.visible;
         }
-        this._strip.visible = this._open || this._wordsOn || this._voiceOn;
+        // (in the gap the edit row takes its room while it is open)
+        if (this._halvesKey)
+            this._halvesKey.visible = !!this._halves && !(this._floating && this._open);
+        this._strip.visible = this._open || this._wordsOn || this._voiceOn || !!this._halves;
     }
 
-    // the strip's height, part of the keyboard's (keyboard.js)
+    // the strip's height, part of the keyboard's (keyboard.js); in the
+    // halves' gap it takes none
     height() {
-        if (!this._strip?.visible)
+        if (!this._strip?.visible || this._floating)
             return 0;
         const [, natural] = this._strip.get_preferred_height(-1);
         return natural;

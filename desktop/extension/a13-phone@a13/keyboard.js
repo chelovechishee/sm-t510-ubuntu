@@ -90,15 +90,25 @@ import * as Frames from './frames.js';
 import {FieldWatch, EditRow} from './keyboardText.js';
 import {WordStrip} from './keyboardWords.js';
 import {VoiceInput} from './keyboardVoice.js';
+import {TABLET, has, pick} from './device.js';
 import {onShellModal, offShellModal} from './back.js';
 import {tick} from './haptics.js';
 
 const LAYOUTS_URI = 'resource:///org/gnome/shell/osk-layouts/';
 const LAYOUTS_PATH = '/org/gnome/shell/osk-layouts/';
 // the keyboard's share of a portrait screen's height, four rows and five
-const PORTRAIT_SHARE = {4: 0.3, 5: 0.34};
-// keyboard.css: #keyboard's bottom padding (the screen's rounded corners)
-const CORNER_PADDING = 14;
+// (the tablet: 21.5 %, council 1, #12)
+const PORTRAIT_SHARE = pick({4: 0.3, 5: 0.34}, {4: 0.215, 5: 0.25});
+// The tablet turned (council 1, #12): the letters in two halves at the
+// screen's sides, SPLIT_GAP keys apart, for two thumbs; the strip (words,
+// edit row) in the gap between them, with the key that joins the halves
+// (org.a13.phone keyboard-split, remembered); joined, the same key at the
+// strip's start splits them again. A key across the middle (the space
+// bar) is cut in two, one on each half. Not the number pads.
+const SPLIT_GAP = 5;
+// keyboard.css: #keyboard's bottom padding (the screen's rounded corners;
+// the tablet's are square: its sides' 3)
+const CORNER_PADDING = pick(14, 3);
 // turned: a row's height (6.8 mm), the largest share of the screen's
 // height
 const LANDSCAPE_ROW = 54;
@@ -213,6 +223,57 @@ function fillRows(model, insets) {
                     row[i].width = (row[i].width ?? 1) + 0.5;
                     i = i > 0 ? i - 1 : row.length - 1;
                 }
+            }
+        }
+    }
+    return model;
+}
+
+// The rows parted in the middle by `gap` keys (see SPLIT_GAP): the first
+// key whose centre is past the middle starts the right half; a wide key
+// across the middle (the space bar) is cut in two, in half keys. The gap
+// is a key of its own, GAP_KEY, made invisible and deaf (hideGapKeys):
+// GNOME's grid gives the columns no child stands in no width at all.
+const GAP_KEY = '\u2060';
+function hideGapKeys(layout) {
+    const visit = actor => {
+        for (const child of actor.get_children()) {
+            if (child.keyButton?.get_label?.() === GAP_KEY) {
+                child.opacity = 0;
+                child.reactive = false;
+                child.keyButton.reactive = false;
+            } else {
+                visit(child);
+            }
+        }
+    };
+    visit(layout);
+}
+
+function splitRows(model, gap) {
+    const width = row => row.reduce((w, k) => w + (k.leftOffset ?? 0) + (k.width ?? 1), 0);
+    for (const level of model?.levels ?? []) {
+        const rows = level.rows ?? [];
+        // (a pad: a key over two rows)
+        if (rows.some(row => row.some(k => (k.height ?? 1) > 1)))
+            continue;
+        const full = Math.max(0, ...rows.map(width));
+        for (const row of rows) {
+            let x = 0;
+            for (let i = 0; i < row.length; i++) {
+                const key = row[i];
+                const left = x + (key.leftOffset ?? 0);
+                const w = key.width ?? 1;
+                x = left + w;
+                if (left + w / 2 < full / 2)
+                    continue;
+                const a = Math.round((full / 2 - left) * 2) / 2;
+                const spacer = {strings: [GAP_KEY], label: GAP_KEY, width: gap};
+                if (w >= 2 && a >= 1 && w - a >= 1)
+                    row.splice(i, 1, {...key, width: a}, spacer, {...key, width: w - a});
+                else
+                    row.splice(i, 0, spacer);
+                break;
             }
         }
     }
@@ -494,7 +555,23 @@ export class PhoneKeyboard {
             });
         this._edit = new EditRow();
         this._words = new WordStrip(this._edit);
-        this._voice = new VoiceInput(this._edit, this._words);
+        // (no microphone key until the device has voice typing: device.js)
+        this._voice = has('voice') ? new VoiceInput(this._edit, this._words) : null;
+        // the tablet's halves (SPLIT_GAP): the choice, and the keys made
+        // again at a turn or a change of it
+        this._splitSettings = null;
+        if (TABLET) {
+            const schema = Gio.SettingsSchemaSource.get_default()?.lookup('org.a13.phone', true);
+            if (schema?.has_key('keyboard-split')) {
+                this._splitSettings = new Gio.Settings({schema_id: 'org.a13.phone'});
+                this._splitSettings.connectObject('changed::keyboard-split', () => this._rebuild(), this);
+            }
+            Main.layoutManager.connectObject('monitors-changed', () => {
+                const kb = Main.keyboard?._keyboard;
+                if (kb && !!kb._currentLayout?._a13Split !== this._splitWanted(kb._keyboardController?.purpose))
+                    this._rebuild();
+            }, this);
+        }
         this._injections = new InjectionManager();
         const self = this;
         const proto = OSK.Keyboard.prototype;
@@ -509,7 +586,8 @@ export class PhoneKeyboard {
                     this.remove_style_class_name('a13-pad');
                 // a set of keys made before: shown again as it was left
                 const kept = keptLayouts(this);
-                const name = layoutName(groupName, purpose);
+                const split = self._splitWanted(purpose);
+                const name = layoutName(groupName, purpose) + (split ? ' split' : '');
                 const old = this._currentLayout;
                 // (the one shown before: kept hidden, or gone if it is not
                 // one of the kept)
@@ -529,7 +607,7 @@ export class PhoneKeyboard {
                     entry.layout.show();
                     self._edit.attach(this);
                     self._words.attach(this);
-                    self._voice.attach(this);
+                    self._voice?.attach(this);
                     return;
                 }
                 kept.delete(name);
@@ -540,7 +618,10 @@ export class PhoneKeyboard {
                 Gio.File.new_for_uri = uri => self._layoutFile(uri, newForUri);
                 // (GNOME's KeyboardModel parses the layout it has read)
                 self._insets.clear();
-                JSON.parse = (...args) => fillRows(parse(...args), self._insets);
+                JSON.parse = (...args) => {
+                    const model = fillRows(parse(...args), self._insets);
+                    return split ? splitRows(model, SPLIT_GAP) : model;
+                };
                 try {
                     updateLayout.call(this, groupName, purpose);
                 } finally {
@@ -552,6 +633,9 @@ export class PhoneKeyboard {
                     this._currentLayout = old;
                 } else {
                     const layout = this._currentLayout;
+                    layout._a13Split = split;
+                    if (split)
+                        hideGapKeys(layout);
                     kept.set(name, {layout, layers: this._layers});
                     layout.connect('destroy', () => {
                         if (kept.get(name)?.layout === layout)
@@ -562,7 +646,7 @@ export class PhoneKeyboard {
                 self._decorate(this);
                 self._edit.attach(this);
                 self._words.attach(this);
-                self._voice.attach(this);
+                self._voice?.attach(this);
             });
         this._injections.overrideMethod(proto, '_setActiveLevel',
             setActiveLevel => function (level) {
@@ -591,12 +675,23 @@ export class PhoneKeyboard {
         this._rebuild();
     }
 
+    // the halves wanted: the tablet turned, the choice on, letters
+    _splitWanted(purpose) {
+        if (!TABLET || portrait() || !(this._splitSettings?.get_boolean('keyboard-split') ?? true))
+            return false;
+        const P = Clutter.InputContentPurpose;
+        return ![P.PHONE, P.NUMBER, P.DIGITS].includes(purpose);
+    }
+
     destroy() {
+        Main.layoutManager.disconnectObject(this);
+        this._splitSettings?.disconnectObject(this);
+        this._splitSettings = null;
         this._endSlide();
         this._holds.destroy();
         this._holds = null;
         global.stage.disconnect(this._guardId);
-        this._voice.destroy();
+        this._voice?.destroy();
         this._voice = null;
         this._words.destroy();
         this._words = null;
@@ -955,8 +1050,20 @@ export class PhoneKeyboard {
         return Clutter.EVENT_STOP;
     }
 
+    // the tablet turned: the halves' key in the strip (join or split);
+    // whether the keys shown are the halves
+    _halves(keyboard) {
+        if (!TABLET)
+            return false;
+        const split = !portrait() && !!keyboard._currentLayout?._a13Split;
+        this._edit?.setHalves(portrait() ? null : split ? 'split' : 'joined',
+            () => this._splitSettings?.set_boolean('keyboard-split', !split));
+        return split;
+    }
+
     // the keyboard's height for its rows
     _fitHeight(keyboard) {
+        this._halves(keyboard);
         const monitor = Main.layoutManager.keyboardMonitor;
         const rows = keyboard._currentPage?.getRatio()[1] ?? 4;
         if (!monitor)
@@ -982,8 +1089,8 @@ export class PhoneKeyboard {
             height = rows * LANDSCAPE_ROW + node.get_vertical_padding();
             // (the words' strip or the microphone key stays while typing:
             // added, up to the cap; the edit row alone still takes its
-            // room from the keys)
-            if (this._edit?.barOn)
+            // room from the keys; split, the strip is in the gap)
+            if (this._edit?.barOn && !keyboard._currentLayout?._a13Split)
                 height += this._edit.height();
             height = Math.min(height, monitor.height * LANDSCAPE_MAX);
         }
@@ -1008,6 +1115,10 @@ export class PhoneKeyboard {
         // wider than tall
         let [width, height] = [cols, rows];
         const monitor = Main.layoutManager.keyboardMonitor;
+        // the tablet turned: the strip in the halves' gap
+        const split = this._halves(keyboard);
+        if (TABLET && monitor)
+            this._edit?.float(split ? (monitor.width - keyboard.get_theme_node().get_horizontal_padding()) * (SPLIT_GAP - 1) / cols : 0);
         if (monitor && keyboard.height > 0) {
             const node = keyboard.get_theme_node();
             width = monitor.width - node.get_horizontal_padding();

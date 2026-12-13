@@ -49,6 +49,7 @@
 // accelerometer's "left side up" (the phone turned clockwise, the camera on
 // the right), 270 its "right side up" (the camera on the left: Android's
 // usual landscape).
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
@@ -66,6 +67,7 @@ import * as Calls from './calls.js';
 import * as Frames from './frames.js';
 import {BAR_HEIGHT} from './gestures.js';
 import {RotateSuggestion} from './rotateButton.js';
+import {TABLET, has} from './device.js';
 import {_} from './i18n.js';
 
 const PORTRAIT = 0;
@@ -163,6 +165,74 @@ export async function getTransform() {
 }
 
 const isLandscape = t => t % 2 === 1;
+
+// The tablet (council 1, #14): a turn the person did not ask for (an app
+// that wants portrait or landscape, a call) waits while a finger is on the
+// screen and until KEY_QUIET_MS after the last key (a keyboard's, or a
+// touch on the on-screen one): a tablet's screen turning under the hands
+// moves what they were about to touch. At most GUARD_MAX_MS.
+const KEY_QUIET_MS = 1000;
+const GUARD_MAX_MS = 10000;
+const GUARD_LOOK_MS = 150;
+
+class TurnGuard {
+    constructor() {
+        this._down = new Set();
+        this._lastKey = 0;
+        this._waitId = 0;
+        this._filterId = Clutter.Event.add_filter(global.stage, event => {
+            const type = event.type();
+            if (type === Clutter.EventType.KEY_PRESS) {
+                this._lastKey = GLib.get_monotonic_time();
+            } else if (type === Clutter.EventType.TOUCH_BEGIN) {
+                this._down.add(event.get_event_sequence()?.get_slot?.() ?? 0);
+            } else if (type === Clutter.EventType.TOUCH_END || type === Clutter.EventType.TOUCH_CANCEL) {
+                this._down.delete(event.get_event_sequence()?.get_slot?.() ?? 0);
+                const box = Main.layoutManager.keyboardBox;
+                const [, y] = event.get_coords();
+                if (Main.keyboard?.visible && box && y >= box.get_transformed_position()[1])
+                    this._lastKey = GLib.get_monotonic_time();
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+    }
+
+    _busy() {
+        return this._down.size > 0 ||
+            GLib.get_monotonic_time() - this._lastKey < KEY_QUIET_MS * 1000;
+    }
+
+    // resolves once no finger is down and the keys have been quiet
+    still() {
+        if (!this._busy())
+            return Promise.resolve();
+        const start = GLib.get_monotonic_time();
+        return new Promise(resolve => {
+            this._resolve?.();
+            this._resolve = resolve;
+            if (this._waitId)
+                return;
+            this._waitId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, GUARD_LOOK_MS, () => {
+                if (this._busy() && GLib.get_monotonic_time() - start < GUARD_MAX_MS * 1000)
+                    return GLib.SOURCE_CONTINUE;
+                this._waitId = 0;
+                const done = this._resolve;
+                this._resolve = null;
+                done?.();
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+    }
+
+    destroy() {
+        Clutter.Event.remove_filter(this._filterId);
+        if (this._waitId)
+            GLib.source_remove(this._waitId);
+        this._waitId = 0;
+        this._resolve?.();
+        this._resolve = null;
+    }
+}
 
 const RotateToggle = GObject.registerClass({
     Signals: {'turned-by-hand': {}},
@@ -281,6 +351,11 @@ const RotateToggle = GObject.registerClass({
     }
 
     async _turn(transform, byHand = true) {
+        if (!byHand && this._guard) {
+            await this._guard.still();
+            if (this._destroyed)
+                return;
+        }
         if (byHand)
             this.emit('turned-by-hand');
         if (isLandscape(transform))
@@ -302,6 +377,8 @@ const RotateToggle = GObject.registerClass({
 
     destroy() {
         this._destroyed = true;
+        this._guard?.destroy();
+        this._guard = null;
         Main.layoutManager.disconnectObject(this);
         this._touchscreen.disconnectObject(this);
         global.backend.get_monitor_manager().disconnectObject(this);
@@ -329,6 +406,9 @@ function matchesApp(names, window) {
 // 90 at the default text size and 140 %); the apps keep their room.
 export const BAR_SCALE = 1.5;
 export function notchStripWidth() {
+    // (a device without a notch, the tablet: no strip; device.js)
+    if (!has('notch'))
+        return 0;
     return Math.round(Main.panel.height / BAR_SCALE);
 }
 
@@ -539,6 +619,7 @@ class Rotate extends QuickSettings.SystemIndicator {
     _init() {
         super._init();
         const toggle = new RotateToggle();
+        toggle._guard = TABLET ? new TurnGuard() : null;
         this.quickSettingsItems.push(toggle);
         Main.panel.statusArea.quickSettings.addExternalIndicator(this);
         this._apps = new AppOrientation(toggle);

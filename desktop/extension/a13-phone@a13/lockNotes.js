@@ -105,12 +105,13 @@ import * as Calls from './calls.js';
 import {unlockThen} from './curtain.js';
 import {BAR_HEIGHT} from './gestures.js';
 import {Spring, OPEN, animationsOn, mm} from './unfold.js';
+import {pick} from './device.js';
 import {tick} from './haptics.js';
 import {_, fmt, ngettext, pgettext} from './i18n.js';
 
 const MAX_NOTES = 10;           // per app, the newest (GNOME keeps 10 at most)
 const BODY_CHARS = 140;         // about three lines of the card's text
-const CARDS_WIDTH = 500;        // px at most (stylesheet.css has the same)
+const CARDS_WIDTH = pick(500, 576); // px at most (stylesheet.css has the same)
 const SIDE_MARGIN = 12;         // px from the screen's sides at least
 const HINT_TEXT = Gettext.domain('gnome-shell').gettext('Swipe up to unlock');
 const T = {

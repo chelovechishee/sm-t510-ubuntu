@@ -109,6 +109,8 @@ import {TouchBoost} from './boost.js';
 import {MenuFit} from './menuFit.js';
 import {HiddenApps} from './hiddenApps.js';
 import {TopBar} from './topBar.js';
+import {TABLET, has} from './device.js';
+import {mm} from './unfold.js';
 
 const PANEL_WIDTH_PX = 1080;
 // (Android's 78 pixels, 1.25 times: the user, 12-01/12-02)
@@ -127,6 +129,11 @@ const BAR_STEPS = [[1.25, null], [1.1, 'a13-bar-snug'], [1, 'a13-bar-tight']];
 // measured)
 const LEFT_PX = 48;
 const RIGHT_PX = 68;
+// the tablet (device.js; tablet council 1, #8): no notch, no round corners,
+// a bar of 36 points (6.8 mm; its own font size: stylesheet.css,
+// .a13-tablet), its items 3 mm in from the screen's sides
+const TABLET_BAR_PT = 36;
+const TABLET_SIDE_MM = 3;
 // the top bar's indicators a phone does without (and GNOME's workspace
 // pill, 70 points at the bar's left end: it pushed the clock towards the
 // notch; the overview has its own ways)
@@ -148,6 +155,10 @@ const FOLDER_WIDE = 1120;
 // not let three columns of two-line tiles fit); the rest of the page is
 // spread between the tiles
 const FOLDER_GAP = 4;
+// the tablet's folders (council 1, #9): at most 4x3 upright, 5x2 turned,
+// as large as those take (tiles of 64-point icons and two-line names)
+const TABLET_FOLDER = {cols: 4, rows: 3, width: 640, height: 640};
+const TABLET_FOLDER_TURNED = {cols: 5, rows: 2, width: 780, height: 520};
 // the admin tools (GNOME's Utilities folder holds what is listed in its
 // apps or has its categories); Terminal itself is hidden
 // (/usr/local/share/applications)
@@ -210,6 +221,10 @@ function setVertical(box, vertical) {
 
 export default class A13Phone extends Extension {
     enable() {
+        // (the tablet's own sizes in the stylesheet: .a13-tablet; the
+        // menus, the lock screen and the overview are all under uiGroup)
+        if (TABLET)
+            Main.uiGroup.add_style_class_name('a13-tablet');
         this._place();
         this._modeId = Main.sessionMode.connect('updated', () => this._place());
         this._monitorsId = Main.layoutManager.connect('monitors-changed', () => this._style());
@@ -247,7 +262,8 @@ export default class A13Phone extends Extension {
             this._lockNotes = new LockNotes();
             this._faceUnlock = new FaceUnlock();
             this._phoneBus = new PhoneBus(this._rotate);
-            this._assistant = new Assistant(this._gestures);
+            if (has('assistant'))
+                this._assistant = new Assistant(this._gestures);
             this._back = new Back();
             this._bottomBar = new BottomBar(this._gestures, this._keyboardRoom);
             this._wallpaper = new Wallpaper();
@@ -264,7 +280,8 @@ export default class A13Phone extends Extension {
                 console.error(`a13-phone: stay: ${e.message}\n${e.stack}`);
             }
             try {
-                this._lift = new Lift(this._powerKey);
+                if (has('lift'))
+                    this._lift = new Lift(this._powerKey);
             } catch (e) {
                 console.error(`a13-phone: lift: ${e.message}\n${e.stack}`);
             }
@@ -383,6 +400,7 @@ export default class A13Phone extends Extension {
             box.insert_child_at_index(pad, 0);
             this._clockPad = null;
         }
+        Main.uiGroup.remove_style_class_name('a13-tablet');
     }
 
     // after the panel has laid out its boxes for the session mode (it
@@ -415,7 +433,12 @@ export default class A13Phone extends Extension {
         // short side: the screen may be turned)
         const unit = Math.min(monitor.width, monitor.height) / PANEL_WIDTH_PX;
         const css = unit / St.ThemeContext.get_for_stage(global.stage).scale_factor;
-        Main.panel.set_style(`min-height: ${Math.ceil(BAR_HEIGHT_PX * css)}px;`);
+        // (the tablet: points, and its sides in real millimetres)
+        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const left = TABLET ? mm(TABLET_SIDE_MM) / scale : LEFT_PX * css;
+        const right = TABLET ? mm(TABLET_SIDE_MM) / scale : RIGHT_PX * css;
+        const bar = TABLET ? TABLET_BAR_PT / scale : BAR_HEIGHT_PX * css;
+        Main.panel.set_style(`min-height: ${Math.ceil(bar)}px;`);
         // a turned screen has room for the notifications beside the
         // calendar, and too little height for them stacked
         this._stackDateMenu(monitor.width < monitor.height);
@@ -428,12 +451,12 @@ export default class A13Phone extends Extension {
         const clockBox = Main.panel.statusArea.dateMenu?._clockDisplay?.get_parent();
         if (clockBox && Main.panel.statusArea.dateMenu.container.get_parent() === Main.panel._leftBox) {
             Main.panel._leftBox.set_style(null);
-            clockBox.set_style(`padding-left: ${Math.round(LEFT_PX * css)}px;`);
+            clockBox.set_style(`padding-left: ${Math.round(left)}px;`);
             this._clockBox = clockBox;
         } else {
-            Main.panel._leftBox.set_style(`padding-left: ${Math.round(LEFT_PX * css)}px;`);
+            Main.panel._leftBox.set_style(`padding-left: ${Math.round(left)}px;`);
         }
-        Main.panel._rightBox.set_style(`padding-right: ${Math.round(RIGHT_PX * css)}px;`);
+        Main.panel._rightBox.set_style(`padding-right: ${Math.round(right)}px;`);
     }
 
     // The top bar's right-hand items (the quick settings' icons, the
@@ -472,8 +495,9 @@ export default class A13Phone extends Extension {
         if (!monitor || !box.get_stage())
             return;
         const unit = Math.min(monitor.width, monitor.height) / PANEL_WIDTH_PX;
-        // turned, the notch is at a side: GNOME's half of the bar is the limit
-        const room = monitor.width > monitor.height
+        // turned, the notch is at a side (the tablet has none): GNOME's half
+        // of the bar is the limit
+        const room = monitor.width > monitor.height || !has('notch')
             ? monitor.width / 2
             : (monitor.width - NOTCH_WIDTH_PX * unit) / 2 - NOTCH_GAP_PX * unit;
         const node = box.get_theme_node();
@@ -675,7 +699,11 @@ export default class A13Phone extends Extension {
     // own arrow origin is not set on the way: a change of it redraws the
     // menu's frame (Cairo, on the CPU, as large as the menu: 1000x2000
     // pixels), and the two origins took turns at every opening.
+    // (the tablet: under the clock at the left end, as GNOME has it, the
+    // mirror of the quick settings at the right one; no corner stops it)
     _centreDateMenu() {
+        if (TABLET)
+            return;
         this._centreMenu(Main.panel.statusArea.dateMenu?.menu?._boxPointer, false);
     }
 
@@ -683,7 +711,11 @@ export default class A13Phone extends Extension {
     // under their button at the right end, and the screen's edge stopped
     // them 6 points from the right edge, 44 from the left one (turned: 400
     // points from the left edge, 105 from the right one, D5#9)
+    // (the tablet: under their button at the right end, as GNOME has them,
+    // in both orientations: council 1, #10)
     _centreQuickSettings() {
+        if (TABLET)
+            return;
         this._centreMenu(Main.panel.statusArea.quickSettings?.menu?._boxPointer, false);
     }
 
@@ -794,6 +826,12 @@ export default class A13Phone extends Extension {
                     // and rows that fit (_fitFolder).
                     const landscape = monitor.width > monitor.height;
                     const area = Main.layoutManager.getWorkAreaForMonitor(monitor.index);
+                    if (TABLET) {
+                        const size = landscape ? TABLET_FOLDER_TURNED : TABLET_FOLDER;
+                        box.width = Math.min(size.width, monitor.width - 2 * FOLDER_MARGIN);
+                        box.height = Math.min(size.height, area.height - 2 * FOLDER_MARGIN);
+                        return;
+                    }
                     box.width = Math.min(landscape ? FOLDER_WIDE : FOLDER_SIZE,
                         monitor.width - 2 * FOLDER_MARGIN);
                     box.height = landscape
@@ -842,9 +880,15 @@ export default class A13Phone extends Extension {
                     Math.floor((length - padding + FOLDER_GAP) / (child + FOLDER_GAP)));
                 const monitor = Main.layoutManager.primaryMonitor;
                 let cols = count(width, pad.left + pad.right);
-                if (monitor && monitor.width <= monitor.height)
+                let rows = count(height, pad.top + pad.bottom);
+                const upright = monitor && monitor.width <= monitor.height;
+                if (TABLET) {
+                    const size = upright ? TABLET_FOLDER : TABLET_FOLDER_TURNED;
+                    cols = Math.min(cols, size.cols);
+                    rows = Math.min(rows, size.rows);
+                } else if (upright) {
                     cols = Math.min(cols, FOLDER_COLS);
-                const rows = count(height, pad.top + pad.bottom);
+                }
                 if (cols !== this._fixedCols || rows !== this._fixedRows) {
                     this._fixedCols = cols;
                     this._fixedRows = rows;

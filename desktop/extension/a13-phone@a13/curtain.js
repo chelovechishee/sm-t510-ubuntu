@@ -220,6 +220,10 @@ export class Curtain {
                     pad?.hide();
             };
         }
+        // a turn with the pad open: the curtain stays a whole screen up
+        // (it was up by the old height: turned to upright, the tablet's
+        // curtain hung 432 points into the screen over the pad)
+        Main.layoutManager.connectObject('monitors-changed', () => this._keepUp(), this);
 
         // the slide first, then GNOME's deactivate(false) as it was (its
         // own animate=true path leaves the next lock screen out of view
@@ -384,7 +388,17 @@ export class Curtain {
         const showPromptOf = dialog => proto._showPrompt.call(dialog);
     }
 
+    _keepUp() {
+        const group = curtain();
+        if (!group || !pad?.isOpen || !Main.screenShield?.locked ||
+            group.get_transition('translation-y') || group.translation_y >= 0)
+            return;
+        if (group.translation_y !== -height())
+            group.translation_y = -height();
+    }
+
     destroy() {
+        Main.layoutManager.disconnectObject(this);
         this._injections.clear();
         pad?.destroy();
         pad = null;

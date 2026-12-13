@@ -46,6 +46,7 @@ import {openPowerMenu, powerMenuOpen, closePowerMenu, destroyPowerMenu} from './
 import {startSos, sosOpen, destroySos} from './sos.js';
 import {PressCounter} from './sosPresses.js';
 import {shellExiting} from './keyboard.js';
+import {has} from './device.js';
 
 const KEY = 'XF86PowerOff';
 const LONG_PRESS_MS = 800;
@@ -101,7 +102,8 @@ export class PowerKey {
         this._panelOnAt = 0;
         this._powerSave = POWER_SAVE_ON;
         this.turned = null;
-        this._sosPresses = new PressCounter();
+        // (no SOS on a device without calls: the tablet)
+        this._sosPresses = has('sos') ? new PressCounter() : null;
 
         this._displayConfig = new DisplayConfigProxy(Gio.DBus.session,
             'org.gnome.Mutter.DisplayConfig', '/org/gnome/Mutter/DisplayConfig',
@@ -222,7 +224,7 @@ export class PowerKey {
         // the SOS: the fifth quick press does only that (every press
         // counts, the one that woke the phone too); with its dialog open a
         // press only lights the screen
-        const sos = this._sosPresses.press(now());
+        const sos = this._sosPresses?.press(now()) ?? false;
         if (sos || sosOpen()) {
             this._ignore = true;
             if (!this._screenOn)

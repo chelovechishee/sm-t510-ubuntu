@@ -449,6 +449,13 @@ msgstr "Выделить всё"
 msgid "Paste"
 msgstr "Вставить"
 
+#. the tablet's keyboard turned: its halves joined into one, or parted
+msgid "Join"
+msgstr "Соединить"
+
+msgid "Split"
+msgstr "Разделить"
+
 msgid "Copied"
 msgstr "Скопировано"
 

@@ -69,6 +69,7 @@ import * as Frames from './frames.js';
 import {tick} from './haptics.js';
 import {openEmergency, closeEmergencyUnlessCall, destroyEmergency} from './emergency.js';
 import {Spring, mm} from './unfold.js';
+import {TABLET, has, pick} from './device.js';
 import {_} from './i18n.js';
 
 const T = {
@@ -104,13 +105,18 @@ function writeInput(mode) {
 
 // sizes in points (the stage's pixels divided by the scale)
 const PITCH = mm(16.5);         // key centre to key centre
-const KEY = mm(12.6);           // a key's diameter
+const KEY = mm(pick(12.6, 13)); // a key's diameter
 const TOP = 52;                 // under the top bar
 const BOTTOM = 44;              // over the home handle's strip
 const SIDE = 24;
 const GAP = 14;
 const FACE = 52;                // the face slot's round icon
-const LEFT_SHARE = 0.46;        // turned: the left column
+const LEFT_SHARE = pick(0.46, 0.40); // turned: the left column
+// the tablet (council 1, #6): upright the pad's middle at this share of
+// the height (the thumbs of two hands round its lower half); turned its
+// right column's keys this far from the right edge (a right thumb)
+const TABLET_MIDDLE = 0.62;
+const TABLET_RIGHT_MM = 25;
 const MAX_DIGITS = 64;
 const DELETE_ALL_MS = 450;      // a long press on delete clears
 const SHAKE_PT = 18;
@@ -362,6 +368,8 @@ class A13PinScreen extends St.Widget {
             openEmergency();
         });
         this.add_child(this._emergency);
+        // (no calls on the tablet: no button)
+        this._emergency.visible = has('emergency');
         // (a long «Экстренный вызов» takes two lines beside the switch; the
         // button's label is a Clutter.Text, or an St.Label around one)
         const child = this._emergency.get_child();
@@ -602,13 +610,28 @@ class A13PinScreen extends St.Widget {
         // «Экстренный вызов», the switch («ABC», «123») and «Отмена» in a
         // row, the switch in the middle at its own width, the other two
         // centred in what is left on either side
+        // (the tablet upright: under the pad's own columns, the switch under
+        // «0», the other two under «⌫» and «OK», or as near as their width
+        // lets them; the thirds of 720 points put «Отмена» 20 mm right of
+        // the pad)
+        const columns = TABLET && !turned;
         const switchW = Math.min(natW(this._switch), Math.floor(leftW / 3));
-        const sideW = Math.floor((leftW - switchW) / 2);
-        const emergencyW = Math.min(natW(this._emergency), sideW);
+        const sideW = columns
+            ? Math.floor(leftW / 2 - switchW / 2 - u(8) - u(SIDE))
+            : Math.floor((leftW - switchW) / 2);
+        const emergencyW = this._emergency.visible ? Math.min(natW(this._emergency), sideW) : 0;
         const cancelW = Math.min(natW(this._cancel), sideW);
-        const rowH = Math.max(natH(this._cancel, cancelW), natH(this._emergency, emergencyW),
+        const rowH = Math.max(natH(this._cancel, cancelW), emergencyW ? natH(this._emergency, emergencyW) : 0,
             natH(this._switch, switchW));
         const placeRow = rowY => {
+            if (columns) {
+                const mid = leftW / 2, pitch = u(PITCH), clear = switchW / 2 + u(8);
+                place(this._emergency, Math.min(mid - clear - emergencyW, mid - pitch - emergencyW / 2),
+                    rowY, emergencyW, rowH);
+                place(this._switch, mid - switchW / 2, rowY, switchW, rowH);
+                place(this._cancel, Math.max(mid + clear, mid + pitch - cancelW / 2), rowY, cancelW, rowH);
+                return;
+            }
             place(this._emergency, (sideW - emergencyW) / 2, rowY, emergencyW, rowH);
             place(this._switch, sideW, rowY, switchW, rowH);
             place(this._cancel, sideW + switchW + (leftW - sideW - switchW - cancelW) / 2, rowY, cancelW, rowH);
@@ -626,10 +649,16 @@ class A13PinScreen extends St.Widget {
         const gridH = () => 3 * pitch + key;
         const colX = turned ? leftW : 0;
         const colW = w - colX;
-        const cancelY = h - u(turned ? 16 : BOTTOM) - rowH;
+        let cancelY = h - u(turned ? 16 : BOTTOM) - rowH;
+        let gridX = null;
 
         let gridY;
-        if (turned) {
+        if (TABLET && !turned) {
+            // its middle at TABLET_MIDDLE, the row under it (not at the
+            // screen's foot, 20 cm down a tablet)
+            gridY = Math.round(h * TABLET_MIDDLE - gridH() / 2);
+            cancelY = Math.min(cancelY, gridY + gridH() + u(24));
+        } else if (turned) {
             const room = h - u(TOP) - u(16);
             const k = Math.min(1, room / gridH());
             pitch = Math.floor(pitch * k);
@@ -638,9 +667,14 @@ class A13PinScreen extends St.Widget {
         } else {
             gridY = cancelY - u(10) - gridH();
         }
+        if (TABLET && turned) {
+            // the right column's keys TABLET_RIGHT_MM from the right edge
+            gridX = w - u(mm(TABLET_RIGHT_MM)) - (2 * pitch + key / 2);
+            gridX = Math.max(colX, gridX);
+        }
         this._grid.pitch = pitch;
         this._grid.key = key;
-        place(this._grid, colX + (colW - gridW()) / 2, gridY, gridW(), gridH());
+        place(this._grid, gridX ?? colX + (colW - gridW()) / 2, gridY, gridW(), gridH());
         placeRow(cancelY);
 
         const clockY = turned ? u(16) : u(TOP);

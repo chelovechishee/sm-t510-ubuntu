@@ -45,10 +45,20 @@
 // - in the overview one finger moves between the workspaces (GNOME: three
 //   fingers); a touch that starts on a window keeps dragging the window;
 // - in the first sessions a hint tells about the swipes.
+//
+// The tablet (device.js; tablet council 1, #6): a 32-point strip (6 mm);
+// the swipe home starts anywhere along the bottom edge between the bar's
+// two buttons (the camera at the left end, the keyboard at the right, 12
+// mm each), and goes home at 25 mm (or a flick), to the app grid from 50
+// mm; a tap goes home on the handle only. One screen: the swipe sideways
+// along the edge goes to the app used before (finger to the right) and
+// back again (to the left), through the apps in the order they were used
+// while the swipes follow each other within APP_HOLD_MS.
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Graphene from 'gi://Graphene';
+import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
@@ -59,6 +69,7 @@ import * as SwipeTracker from 'resource:///org/gnome/shell/ui/swipeTracker.js';
 
 import * as Frames from './frames.js';
 import {mm} from './unfold.js';
+import {TABLET, pick} from './device.js';
 import {tick} from './haptics.js';
 import {_} from './i18n.js';
 
@@ -66,7 +77,7 @@ import {_} from './i18n.js';
 // mm, 36 points (new13, the person's choice after review 2; was 3 mm: the
 // bar's side buttons were 3 mm tall); exact, as the keyboard's seam and
 // the overview's padding count from it
-const HANDLE_HEIGHT = 36;
+const HANDLE_HEIGHT = pick(36, 32);
 export const BAR_HEIGHT = HANDLE_HEIGHT;
 export const MARK_WIDTH = 120;  // the handle's width (stylesheet.css)
 const CENTRE_SHARE = 1.3;     // the handle's zone: this times its width
@@ -74,13 +85,19 @@ const CENTRE_SHARE = 1.3;     // the handle's zone: this times its width
 // app grid): 61 mm, 0.4 of the portrait height (GNOME's three fingers
 // take the whole height, too long a way for a thumb); at most 0.7 of a
 // turned screen's height
-const HOME_MM = 61;
+const HOME_MM = pick(61, 50);
 const HOME_MAX_SHARE = 0.7;
 const HOME_START_MM = 1.5;    // the swipe up starts after this much,
 const APP_START_MM = 2;       // the sideways one after this much: a
                               // diagonal start goes home
 const APP_STEP_MM = 41;       // the way to the neighbouring screen
 const RUBBER_MM = 4;          // past the first or the last screen
+// the tablet: the bar's buttons at its ends, their marks' centres MARK_MM
+// in from the side edges (the owner, 12-14: 6 mm sat too close to the
+// edge), each button from the edge to 6 mm past its mark
+export const MARK_MM = 10;
+const SIDE_MM = MARK_MM + 6;
+const APP_HOLD_MS = 2500;     // the tablet: the apps' order kept between swipes
 const HANDLE_SHIFT_MM = 6;    // the handle follows a quarter of the finger
 const PRESS_MS = 80;          // the handle's reaction to a touch
 const RELEASE_MS = 200;
@@ -125,6 +142,13 @@ function workMiddle(monitor) {
 export function barZones(monitor) {
     const centre = Math.round(MARK_WIDTH * CENTRE_SHARE);
     const left = Math.round(workMiddle(monitor) - centre / 2);
+    // (the tablet: the buttons at the ends, the handle's tap zone in the
+    // middle, the edge between them the swipe's: homeZone())
+    if (TABLET) {
+        const side = mm(SIDE_MM);
+        const end = monitor.x + monitor.width;
+        return [[monitor.x, monitor.x + side], [left, left + centre], [end - side, end]];
+    }
     return [[monitor.x, left], [left, left + centre], [left + centre, monitor.x + monitor.width]];
 }
 
@@ -133,8 +157,15 @@ function inBottomZone(x, y, centre = false) {
     const monitor = Main.layoutManager.bottomMonitor;
     if (!monitor || y < monitor.y + monitor.height - HANDLE_HEIGHT)
         return false;
-    const [from, to] = centre ? barZones(monitor)[1] : [monitor.x, monitor.x + monitor.width];
+    const [from, to] = centre ? homeZone(monitor) : [monitor.x, monitor.x + monitor.width];
     return x >= from && x < to;
+}
+
+// where the swipe home starts: the handle's zone (the phone), the edge
+// between the bar's buttons (the tablet)
+function homeZone(monitor) {
+    const [left, centre, right] = barZones(monitor);
+    return TABLET ? [left[1], right[0]] : centre;
 }
 
 // the bar's side buttons (bottomBar.js) are no overview background
@@ -448,6 +479,7 @@ export class Gestures {
             if (this._downOnly)
                 progress = Math.min(progress, this._startProgress);
             Main.overview._gestureUpdate(tracker, progress);
+            this._lastProgress = progress;
             this._handle.opacity = 255 * Math.clamp(1 - progress, 0, 1);
             // a tick when a release here would land on another state than
             // the start's (the nearest snap point), once per new target
@@ -462,6 +494,11 @@ export class Gestures {
             this._swiping = false;
             if (this._downOnly)
                 endProgress = Math.min(endProgress, this._startProgress);
+            // the tablet: let go past a whole way (50 mm) from the app,
+            // the app grid
+            else if (TABLET && this._startProgress < 0.5 && this._lastProgress >= 1 &&
+                     endProgress >= 1)
+                endProgress = OverviewControls.ControlsState.APP_GRID;
             Main.overview._gestureEnd(tracker, duration, endProgress);
             this._settleLater(endProgress === 0 ? 'HIDING' : 'SHOWING');
             Frames.end(this._frameLabel);
@@ -550,6 +587,7 @@ export class Gestures {
         Frames.begin(this._frameLabel);
         Main.overview._gestureBegin(tracker);
         this._startProgress = adjustment?.value ?? 0;
+        this._lastProgress = this._startProgress;
         this._snapTarget = Math.round(this._startProgress);
         // GNOME's whole height is too long a way for one thumb
         tracker.distance = Math.min(mm(HOME_MM), global.screen_height * HOME_MAX_SHARE);
@@ -587,7 +625,11 @@ export class Gestures {
             if (Main.keyboard.visible)
                 Main.keyboard._keyboard?.close(true);
             Frames.begin('app switch swipe');
-            animation()._switchWorkspaceBegin(tracker, monitor);
+            // (the tablet: one screen; the switch comes at the end)
+            if (TABLET)
+                tracker.confirmSwipe(mm(APP_STEP_MM), [-1, 0, 1], 0, 0);
+            else
+                animation()._switchWorkspaceBegin(tracker, monitor);
             tracker.distance = mm(APP_STEP_MM);
         });
         this._appTracker.connect('update', (tracker, progress) => {
@@ -596,13 +638,24 @@ export class Gestures {
             const x = pan.get_centroid_abs().x;
             this._handle.translation_x = Math.clamp((x - this._app.startX) / 4,
                 -mm(HANDLE_SHIFT_MM), mm(HANDLE_SHIFT_MM));
-            animation()._switchWorkspaceUpdate(tracker, this._rubberBand(progress, x));
+            if (!TABLET)
+                animation()._switchWorkspaceUpdate(tracker, this._rubberBand(progress, x));
         });
         this._appTracker.connect('end', (tracker, duration, endProgress) => {
             if (!this._app)
                 return;
             this._app = null;
-            animation()._switchWorkspaceEnd(tracker, duration, endProgress);
+            if (TABLET) {
+                // (left to right: a finger moving right, progress -1, goes
+                // to the app used before)
+                let step = -Math.sign(endProgress);
+                if (Clutter.get_default_text_direction() === Clutter.TextDirection.RTL)
+                    step = -step;
+                if (step)
+                    this._switchApp(step);
+            } else {
+                animation()._switchWorkspaceEnd(tracker, duration, endProgress);
+            }
             Frames.end('app switch swipe');
             this._handle.ease({
                 translation_x: 0,
@@ -610,6 +663,27 @@ export class Gestures {
                 mode: Clutter.AnimationMode.EASE_OUT_BACK,
             });
         });
+    }
+
+    // the tablet: the app used before (step 1) or after (-1) the one in
+    // front, in the order the apps were used when the swipes began
+    _switchApp(step) {
+        const now = GLib.get_monotonic_time() / 1000;
+        if (!this._recent || now - this._recentAt > APP_HOLD_MS) {
+            this._recent = global.display.get_tab_list(Meta.TabList.NORMAL, null)
+                .filter(w => !w.skip_taskbar && !w.get_transient_for());
+            this._recentIndex = 0;
+        }
+        this._recentAt = now;
+        const index = this._recentIndex + step;
+        const window = this._recent[index];
+        if (!window || !window.get_compositor_private()) {
+            tick('confirm');
+            return;
+        }
+        this._recentIndex = index;
+        console.log(`a13-phone: gestures: the app ${step > 0 ? 'before' : 'after'}: ${window.get_wm_class()}`);
+        Main.activateWindow(window);
     }
 
     // past the first or the last screen the slide goes on a third of the

@@ -27,12 +27,16 @@
 import GLib from 'gi://GLib';
 
 import {pgettext} from './i18n.js';
+import {HW} from './device.js';
 
 const decoder = new TextDecoder();
 
-export const SOC_ZONE = 'soc-thermal';
-export const BATTERY_ZONE = 'battery-thermal';
-export const GPU_DEVFREQ = '13040000.gpu';
+// the device's names (device.js HW: the phone's soc-thermal,
+// battery-thermal and 13040000.gpu; the tablet's cpu-thermal, no battery
+// zone, 11500000.gpu)
+export const SOC_ZONE = HW.socZone;
+export const BATTERY_ZONE = HW.batteryZone;
+export const GPU_DEVFREQ = HW.gpuDevfreq;
 
 // the fake tree of the tests, or '' (the real one)
 export function testRoot() {
@@ -198,9 +202,9 @@ export class Sources {
             if (!name.startsWith('thermal_zone'))
                 continue;
             const type = readText(`${zones}/${name}/type`)?.trim();
-            if (type === SOC_ZONE)
+            if (type && type === SOC_ZONE)
                 this.socTemp = `${zones}/${name}/temp`;
-            else if (type === BATTERY_ZONE)
+            else if (type && type === BATTERY_ZONE)
                 this.batteryZoneTemp = `${zones}/${name}/temp`;
         }
         this.batteryTemp = null;

@@ -120,6 +120,12 @@
   padding-bottom: 3px;
 }
 
+/* The tablet (device.js) has square corners: its bottom as its sides
+ * everywhere, the lock and login screens too (keyboard.js: CORNER_PADDING) */
+.a13-tablet #keyboard {
+  padding-bottom: 3px;
+}
+
 /* Number pads (phone, number, PIN; keyboard.js): larger digits */
 .a13-pad .keyboard-key {
   font-size: 1.9em;
@@ -159,6 +165,24 @@
 
 .keyboard-key.a13-edit-key.a13-edit-arrow StIcon {
   icon-size: 1.2em;
+}
+
+/* The tablet turned (keyboard.js SPLIT_GAP): the key that joins the
+ * halves or splits them, a target of its own; in the halves' gap the
+ * strip is a column, the edit row's keys one under another. */
+.keyboard-key.default-key.a13-edit-key.a13-halves-key {
+  min-height: 44px;
+  padding: 0 16px;
+}
+.a13-strip-gap {
+  spacing: 6px;
+}
+.a13-strip-gap .a13-edit-row {
+  height: auto;
+  spacing: 6px;
+}
+.a13-strip-gap .keyboard-key.default-key.a13-edit-key {
+  min-height: 38px;
 }
 
 /* Word suggestions: three equal slots on the keyboard's own colour (no

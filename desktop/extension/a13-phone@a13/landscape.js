@@ -41,15 +41,19 @@ import * as OverviewControls from 'resource:///org/gnome/shell/ui/overviewContro
 import * as WorkspacesView from 'resource:///org/gnome/shell/ui/workspacesView.js';
 
 import {getTransform, notchStripWidth} from './rotate.js';
+import {TABLET, has} from './device.js';
 
 const STYLE = 'a13-landscape';
+const TABLET_TURNED = 'a13-tablet-turned';
 // mutter's transforms with the camera on the right (90) and on the left
 // (270), as rotate.js names them
 const CAMERA_RIGHT = 1;
 const CAMERA_LEFT = 3;
-// the quick settings' columns (GNOME's two), turned
+// the quick settings' columns (GNOME's two), turned (the tablet: two
+// either way, one column of 400 points anchored right; its screen is 720
+// points tall when turned)
 const QS_COLUMNS = 2;
-const QS_TURNED_COLUMNS = 4;
+const QS_TURNED_COLUMNS = TABLET ? QS_COLUMNS : 4;
 
 export function isLandscape() {
     const monitor = Main.layoutManager.primaryMonitor;
@@ -94,12 +98,15 @@ export class Landscape {
             };
             this._thumbnails._updateShouldShow();
         }
-        this._notch = new St.Widget({name: 'a13NotchArea', style_class: 'a13-safe-area', reactive: true});
-        Main.layoutManager.addChrome(this._notch, {affectsStruts: true, trackFullscreen: true});
-        const safeArea = Main.layoutManager.uiGroup.get_children().find(a => a.name === 'a13SafeArea');
-        safeArea?.bind_property('opacity', this._notch, 'opacity', GObject.BindingFlags.SYNC_CREATE);
+        // (the tablet has no notch: no strip, no strut, on either side)
+        if (has('notch')) {
+            this._notch = new St.Widget({name: 'a13NotchArea', style_class: 'a13-safe-area', reactive: true});
+            Main.layoutManager.addChrome(this._notch, {affectsStruts: true, trackFullscreen: true});
+            const safeArea = Main.layoutManager.uiGroup.get_children().find(a => a.name === 'a13SafeArea');
+            safeArea?.bind_property('opacity', this._notch, 'opacity', GObject.BindingFlags.SYNC_CREATE);
+            Main.panel.connectObject('notify::height', () => this._placeNotch(), this);
+        }
         Main.layoutManager.connectObject('monitors-changed', () => this._sync(), this);
-        Main.panel.connectObject('notify::height', () => this._placeNotch(), this);
         this._sync();
     }
 
@@ -117,7 +124,7 @@ export class Landscape {
         const width = notchStripWidth();
         // (no strut in portrait; its visibility is the layout manager's:
         // trackFullscreen)
-        if (transform !== CAMERA_LEFT && transform !== CAMERA_RIGHT) {
+        if (!width || (transform !== CAMERA_LEFT && transform !== CAMERA_RIGHT)) {
             this._notch.set_size(0, 0);
             return;
         }
@@ -126,7 +133,11 @@ export class Landscape {
         this._notch.set_size(width, monitor.height - top);
     }
 
+    // (the tablet turned has the room: its overview, date menu and quick
+    // settings keep their upright sizes)
     _actors() {
+        if (TABLET)
+            return [];
         return [Main.layoutManager.overviewGroup, Main.panel.statusArea.dateMenu?.menu.box,
             Main.panel.statusArea.quickSettings?.menu.box]
             .filter(Boolean);
@@ -155,10 +166,18 @@ export class Landscape {
         }
         const date = Main.panel.statusArea.dateMenu?._date;
         if (date)
-            date.visible = !landscape;
+            date.visible = TABLET || !landscape;
+        // (the tablet turned: its quick settings a little smaller, to fit
+        // the 720 points of height; stylesheet.css)
+        const qs = Main.panel.statusArea.quickSettings?.menu.box;
+        if (TABLET && landscape)
+            qs?.add_style_class_name(TABLET_TURNED);
+        else
+            qs?.remove_style_class_name(TABLET_TURNED);
         this._columns(landscape);
         Main.overview._overview.controls.layout_manager.layout_changed();
-        this._placeNotch();
+        if (this._notch)
+            this._placeNotch();
     }
 
     destroy() {
@@ -173,6 +192,7 @@ export class Landscape {
         this._notch = null;
         for (const actor of this._actors())
             actor.remove_style_class_name(STYLE);
+        Main.panel.statusArea.quickSettings?.menu.box.remove_style_class_name(TABLET_TURNED);
         this._columns(false);
         const date = Main.panel.statusArea.dateMenu?._date;
         if (date)

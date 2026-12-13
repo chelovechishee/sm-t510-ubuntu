@@ -13,6 +13,8 @@
 # slider changes it
 text-scaling-factor=1.4
 show-battery-percentage=true
+# the top bar shows the date beside the clock in both orientations
+clock-show-date=true
 
 # the extension, the phone port's interface reworked for the tablet; it
 # also runs on GDM's login screen (session-modes "gdm")

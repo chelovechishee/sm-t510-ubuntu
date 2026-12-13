@@ -68,16 +68,20 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {LaunchMotion} from './launch.js';
+import {TABLET, pick} from './device.js';
 
 const SIDE = 16;
 const GAP = 4;
 const UPRIGHT_COLS = 3;
 // the dash's icons, points: upright, turned (GNOME's Main.iconSizes has
-// 48 and 64)
+// 48 and 64); the tablet: 64 either way (12 mm; tablet council 1, #5)
 const DASH_ICON = 64;
-const DASH_ICON_TURNED = 48;
-// the grid's icons upright, points (turned: Main.defaultIconSize)
-const GRID_ICON = 84;
+const DASH_ICON_TURNED = pick(48, 64);
+// the grid's icons upright, points (turned: Main.defaultIconSize); the
+// tablet: 64 points (12 mm) either way
+const GRID_ICON = pick(84, 64);
+// the tablet's grid (council 1, #9): at most 5 x 6 upright, 8 x 3 turned
+const TABLET_GRID = {upright: [5, 6], turned: [8, 3]};
 
 function upright() {
     const monitor = Main.layoutManager.primaryMonitor;
@@ -194,7 +198,7 @@ export class AppGridFit {
         const arrows = this._arrows;
         this._align = [layout.pageHalign, layout.pageValign];
         this._fixedIconSize = layout.fixedIconSize;
-        layout.fixedIconSize = upright() ? GRID_ICON : Main.defaultIconSize;
+        layout.fixedIconSize = upright() || TABLET ? GRID_ICON : Main.defaultIconSize;
         arrows._getIndicatorsWidth = () => SIDE;
         const sync = arrows._syncPageIndicatorsVisibility;
         arrows._syncPageIndicatorsVisibility = function (...args) {
@@ -215,7 +219,7 @@ export class AppGridFit {
             // the icons' size for the orientation (the page's size
             // changes when the screen turns), then GNOME's: the icon
             // size, and its own counts
-            const size = upright() ? GRID_ICON : Main.defaultIconSize;
+            const size = upright() || TABLET ? GRID_ICON : Main.defaultIconSize;
             if (this.fixedIconSize !== size)
                 this.fixedIconSize = size;
             adapt.call(this, width, height);
@@ -224,9 +228,14 @@ export class AppGridFit {
                 return;
             const pad = this.pagePadding;
             let cols = count(width, pad.left + pad.right, child);
-            if (upright())
+            let rows = count(height, pad.top + pad.bottom, child);
+            if (TABLET) {
+                const [most, mostRows] = upright() ? TABLET_GRID.upright : TABLET_GRID.turned;
+                cols = Math.min(cols, most);
+                rows = Math.min(rows, mostRows);
+            } else if (upright()) {
                 cols = Math.min(cols, UPRIGHT_COLS);
-            const rows = count(height, pad.top + pad.bottom, child);
+            }
             // (GNOME spreads the room over n - 1 gaps: with one row or
             // column that divides by zero, NaN allocations, a crash; GNOME
             // itself never counts fewer than two)

@@ -1154,3 +1154,54 @@
   font-size: 0.9em;
   color: rgba(255, 255, 255, 0.85);
 }
+
+/* == tablet == */
+/* The tablet (device.js; extension.js sets .a13-tablet on the Shell's
+ * uiGroup): a screen of 720 x 1152 points, so the phone's widths made
+ * for 540 points give way to the tablet council's (1, #8-#11):
+ * - the quick settings one column 400 points wide (two toggles of 180),
+ *   under their button at the right end in both orientations;
+ * - the banners 480 points, top centre;
+ * - the top bar's chip at least 56 points wide (a target at the screen's
+ *   top edge, the bar's 36 points tall). */
+.a13-tablet .quick-settings-grid {
+  max-width: 372px;
+}
+.a13-tablet .quick-toggle,
+.a13-tablet .quick-toggle-has-menu {
+  min-width: 180px;
+  max-width: 180px;
+}
+.a13-tablet .quick-toggle-has-menu .quick-toggle {
+  min-width: auto;
+  max-width: auto;
+}
+.a13-tablet .notification-banner {
+  width: 480px;
+}
+.a13-tablet #panelLeft .panel-button.a13-chip {
+  min-width: 56px;
+}
+/* the lock screen's notifications and date (lockNotes.js): 576 points of
+ * the 720, 72 each side (the phone's 500 of 540 left the tablet 110 points
+ * of empty margin either side) */
+.a13-tablet .unlock-dialog-notifications-container {
+  width: 576px;
+}
+.a13-tablet .unlock-dialog-clock .unlock-dialog-clock-date.a13-lock-date {
+  max-width: 584px;
+}
+/* the date menu upright (extension.js: under the clock, as the quick
+ * settings are under their button): its notifications 540 points wide */
+.a13-tablet #calendarArea.a13-stacked .message-list {
+  width: 540px;
+}
+/* the tablet turned (landscape.js): the quick settings, one column, a
+ * little smaller to fit the 720 points of height (at 140 % text the
+ * lowest row, «Поворот», was under the bottom bar) */
+.a13-tablet-turned {
+  font-size: 0.84em;
+}
+.a13-tablet-turned .quick-settings-grid {
+  spacing-rows: 6px;
+}
