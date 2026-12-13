@@ -64,6 +64,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Frames from './frames.js';
 import {tick} from './haptics.js';
 import {mm, Spring} from './unfold.js';
+import {pick} from './device.js';
 import {_} from './i18n.js';
 
 const NAME = _('Rotate the screen');
@@ -86,14 +87,17 @@ const RETRY_MS = 400;
 // a tap on it would only close the menu)
 const WATCH_MS = 300;
 
-const DISC_MM = 6.5;
-const TARGET_MM = 9.5;
-const INSET_MM = 1.5;
+// the tablet's button is twice the phone's (the owner, 12-14: a 10" screen
+// held further away), its touch target with it
+const DISC_MM = pick(6.5, 13);
+const TARGET_MM = pick(9.5, 19);
+// the disc this far in from the corner, its touch target then reaching the edge
+const INSET_MM = pick(1.5, 3);
 // the apps' title bar (libadwaita's header bar at the phone's text size
 // 1.4: 63 points): the button comes under it, not over its first button
 // («Открыть», «Назад»), where a tap meant for the app would turn the screen
 const TITLE_BAR_PT = 63;
-const GLYPH_MM = 3.6;
+const GLYPH_MM = pick(3.6, 7.2);
 
 // out of its corner: x and y on springs of their own (y a bit softer),
 // both under-damped: a little wobble
