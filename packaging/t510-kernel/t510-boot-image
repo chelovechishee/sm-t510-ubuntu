@@ -1,0 +1,315 @@
+#!/usr/bin/python3
+"""t510-boot-image: the tablet's boot images and the way back to the last
+kernel that came up.
+
+  t510-boot-image install IMAGE   write IMAGE to BOOT (t510-kernel's postinst)
+  t510-boot-image mark-ok         this boot came up: keep BOOT's image as the
+                                  confirmed one (t510-boot-confirm.timer,
+                                  two minutes into a boot)
+  t510-boot-image rollback [good|previous]
+                                  write a kept image back to BOOT (default:
+                                  good, the last confirmed one)
+  t510-boot-image status          the running kernel, BOOT and the kept images
+
+Kept in /var/lib/t510 (root's only):
+  boot-good.img      the last image that booted and reached multi-user
+                     (mark-ok): what "rollback" writes back
+  boot-previous.img  what BOOT held before the last install (as t510-kernel
+                     kept it before)
+
+An image is recognised by the kernel's banner ("Linux version ... #N SMP
+PREEMPT date"), which the boot image carries verbatim: the running kernel
+is in BOOT when /proc/version's banner is found there. A boot counts as up
+when boot-ok.service has removed the initramfs's /.boot-attempt mark.
+
+install keeps the way back first: when the running kernel is BOOT's and the
+boot is up, BOOT becomes boot-good.img before anything is written. Every
+write is read back from the eMMC (the page cache dropped first); a write
+that does not read back puts the image BOOT held before back.
+
+Environment, for tests on a PC (never needed on the tablet):
+  T510_BOOT_DEV       BOOT (default /dev/mmcblk0p15, checked to be PARTNAME=boot)
+  T510_BOOT_STATE     the state directory (default /var/lib/t510)
+  T510_PROC_VERSION   a file read instead of /proc/version
+  T510_BOOT_ATTEMPT   the boot mark (default /.boot-attempt)
+  T510_BOOT_FAULT     readback: the first read-back of BOOT is wrong (tests
+                      the restore)
+"""
+import fcntl
+import hashlib
+import os
+import re
+import struct
+import sys
+import time
+
+DEV = os.environ.get("T510_BOOT_DEV", "/dev/mmcblk0p15")
+STATE = os.environ.get("T510_BOOT_STATE", "/var/lib/t510")
+PROC_VERSION = os.environ.get("T510_PROC_VERSION", "/proc/version")
+ATTEMPT = os.environ.get("T510_BOOT_ATTEMPT", "/.boot-attempt")
+FAULT = os.environ.get("T510_BOOT_FAULT", "")
+GOOD = os.path.join(STATE, "boot-good.img")
+PREVIOUS = os.path.join(STATE, "boot-previous.img")
+BLKFLSBUF = 0x1261
+BANNER = re.compile(rb"Linux version [ -~]+? #\d+ SMP PREEMPT [ -~]+?\n")
+
+
+class Fail(Exception):
+    pass
+
+
+def log(msg):
+    print("t510-boot-image: " + msg, flush=True)
+
+
+def header_length(data):
+    """Length of an Android boot image (header v0/v1, as make-boot.sh makes
+    it) from its header alone; Fail when data does not start with one."""
+    if len(data) < 1648 or data[:8] != b"ANDROID!":
+        raise Fail("not an Android boot image")
+    kernel, _, ramdisk, _, second = struct.unpack_from("<5I", data, 8)
+    page, version = struct.unpack_from("<2I", data, 36)
+    if page not in (2048, 4096) or version > 1:
+        raise Fail("boot image with page %d, header %d: not the tablet's" % (page, version))
+    dtbo = struct.unpack_from("<I", data, 1632)[0] if version == 1 else 0
+    return page * (1 + sum((n + page - 1) // page for n in (kernel, ramdisk, second, dtbo)))
+
+
+def image_length(data):
+    """header_length(), checked against the bytes there are."""
+    n = header_length(data)
+    if n > len(data):
+        raise Fail("boot image truncated: %d of %d bytes" % (len(data), n))
+    return n
+
+
+def banner(data):
+    """The kernel banner an image carries ("Linux version ... #N ..."), or None."""
+    m = BANNER.search(data)
+    return m.group(0).decode().strip() if m else None
+
+
+def build(text):
+    m = re.search(r"#(\d+) SMP", text or "")
+    return "#" + m.group(1) if m else "?"
+
+
+def running_banner():
+    with open(PROC_VERSION) as f:
+        return f.read().strip()
+
+
+def check_boot_partition():
+    if "T510_BOOT_DEV" in os.environ:
+        return
+    name = os.path.basename(DEV)
+    try:
+        with open("/sys/class/block/%s/uevent" % name) as f:
+            if "PARTNAME=boot\n" not in f.read():
+                raise Fail("%s is not the BOOT partition" % DEV)
+    except OSError:
+        raise Fail("no %s" % DEV)
+
+
+def device_size():
+    with open(DEV, "rb") as f:
+        return f.seek(0, os.SEEK_END)
+
+
+def read_boot(n=None):
+    """n bytes of BOOT from the eMMC, not the page cache (the whole image
+    BOOT holds when n is None)."""
+    fd = os.open(DEV, os.O_RDONLY)
+    try:
+        try:
+            fcntl.ioctl(fd, BLKFLSBUF)
+        except OSError:
+            pass  # a file (tests): nothing cached to drop
+        if n is None:
+            head = os.pread(fd, 4096, 0)
+            if head[:8] != b"ANDROID!":
+                return b""
+            n = header_length(head)
+        out = bytearray()
+        while len(out) < n:
+            b = os.pread(fd, min(4 << 20, n - len(out)), len(out))
+            if not b:
+                break
+            out += b
+        return bytes(out)
+    finally:
+        os.close(fd)
+
+
+def write_boot(data):
+    """Write data to BOOT and read it back; True when it reads back the same."""
+    fd = os.open(DEV, os.O_WRONLY)
+    try:
+        off = 0
+        while off < len(data):
+            off += os.pwrite(fd, data[off:off + (4 << 20)], off)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    back = read_boot(len(data))
+    global FAULT
+    if FAULT == "readback":
+        FAULT = ""
+        back = b"\0" + back[1:]
+    return back == data
+
+
+def keep(path, data):
+    """Write a kept image atomically (root's only)."""
+    os.makedirs(STATE, exist_ok=True)
+    tmp = path + ".new"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    dfd = os.open(STATE, os.O_RDONLY)
+    os.fsync(dfd)
+    os.close(dfd)
+
+
+def read_file(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def boot_is_up():
+    return not os.path.exists(ATTEMPT)
+
+
+def confirm():
+    """BOOT holds the running kernel and the boot is up: keep it as the
+    confirmed image. Returns a message, or None when there is nothing to
+    confirm."""
+    if not boot_is_up():
+        return None
+    cur = read_boot()
+    if not cur:
+        return None
+    if running_banner() not in (banner(cur) or "\0"):
+        return None
+    if read_file(GOOD) == cur:
+        return "BOOT's kernel %s is already the confirmed one" % build(banner(cur))
+    keep(GOOD, cur)
+    return "BOOT's kernel %s came up: kept as %s" % (build(banner(cur)), GOOD)
+
+
+def write_checked(img, what):
+    """img to BOOT, keeping what BOOT held as boot-previous.img; Fail (with
+    BOOT as it was) when the write does not read back."""
+    if len(img) > device_size():
+        raise Fail("%s (%d bytes) does not fit into BOOT (%d bytes)" % (what, len(img), device_size()))
+    old = read_boot(device_size())
+    old = old[:image_length(old)] if old[:8] == b"ANDROID!" else old
+    if old[:len(img)] == img:
+        log("BOOT already holds %s" % what)
+        return False
+    keep(PREVIOUS, old)
+    log("the image BOOT held (%s) is kept in %s" % (build(banner(old)), PREVIOUS))
+    if write_boot(img):
+        return True
+    if not write_boot(old):
+        raise Fail("BOOT did not read back %s, and not the previous image either: "
+                   "write %s back from a rescue shell or Download mode" % (what, PREVIOUS))
+    raise Fail("BOOT did not read back %s; the previous image was put back" % what)
+
+
+def cmd_install(path):
+    img = read_file(path)
+    if img is None:
+        raise Fail("no %s" % path)
+    img = img[:image_length(img)]
+    if not banner(img):
+        raise Fail("%s carries no kernel banner" % path)
+    try:
+        msg = confirm()
+        if msg:
+            log(msg)
+    except (OSError, Fail) as e:
+        log("BOOT's image not confirmed (%s)" % e)
+    if not os.path.exists(GOOD):
+        log("no confirmed image yet: rollback can only use %s" % PREVIOUS)
+    if write_checked(img, "kernel %s" % build(banner(img))):
+        log("kernel %s written to BOOT, restart the tablet to use it" % build(banner(img)))
+
+
+def cmd_mark_ok():
+    if not boot_is_up():
+        log("%s is still there: this boot has not come up, nothing confirmed" % ATTEMPT)
+        return
+    msg = confirm()
+    log(msg or "BOOT does not hold the running kernel %s: nothing confirmed"
+        % build(running_banner()))
+
+
+def cmd_rollback(which):
+    path = {"good": GOOD, "previous": PREVIOUS}.get(which)
+    if not path:
+        raise Fail("rollback good|previous, not %s" % which)
+    img = read_file(path)
+    if img is None:
+        raise Fail("no %s" % path)
+    img = img[:image_length(img)]
+    if write_checked(img, "%s kernel %s" % (which, build(banner(img)))):
+        log("%s kernel %s written to BOOT, restart the tablet to use it" % (which, build(banner(img))))
+
+
+def cmd_status():
+    run = running_banner()
+    print("running:  %s" % run)
+    print("boot:     %s" % ("up" if boot_is_up() else "not up yet (%s)" % ATTEMPT))
+    try:
+        cur = read_boot()
+        b = banner(cur)
+        print("BOOT:     %s%s" % (build(b), " (running)" if b and run in b else ""))
+    except (OSError, Fail) as e:
+        print("BOOT:     unreadable (%s)" % e)
+    for name, path in (("good", GOOD), ("previous", PREVIOUS)):
+        img = read_file(path)
+        if img is None:
+            print("%-9s none" % (name + ":"))
+            continue
+        print("%-9s %s, %s, %s" % (name + ":", build(banner(img)),
+              time.strftime("%Y-%m-%d %H:%M", time.localtime(os.stat(path).st_mtime)),
+              hashlib.sha256(img).hexdigest()[:16]))
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.split("\n\nKept")[0])
+        return 0 if argv else 2
+    cmd, args = argv[0], argv[1:]
+    if cmd == "status":
+        cmd_status()
+        return 0
+    if cmd not in ("install", "mark-ok", "rollback") or (cmd == "install" and len(args) != 1):
+        print(__doc__.split("\n\nKept")[0], file=sys.stderr)
+        return 2
+    check_boot_partition()
+    os.makedirs(STATE, exist_ok=True)
+    with open(os.path.join(STATE, "boot-image.lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if cmd == "install":
+            cmd_install(args[0])
+        elif cmd == "mark-ok":
+            cmd_mark_ok()
+        else:
+            cmd_rollback(args[0] if args else "good")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Fail as e:
+        log(str(e))
+        sys.exit(1)

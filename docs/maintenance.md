@@ -124,18 +124,43 @@ routine one.
 
 ### When a kernel does not boot
 
-The initramfs rescue mode (`/.boot-attempt`) helps only when the kernel
-itself starts. A kernel that does not get that far needs the PC:
+`t510-kernel` writes BOOT with `t510-boot-image`, which keeps two images in
+`/var/lib/t510`:
+
+- `boot-good.img`: the last kernel that booted and reached multi-user.
+  `t510-boot-confirm.timer` keeps it two minutes into a boot, once
+  `boot-ok.service` has removed the initramfs's `/.boot-attempt`; an install
+  also keeps the running kernel first when that boot came up.
+- `boot-previous.img`: what BOOT held before the last write.
+
+`t510-boot-image status` shows the running kernel, BOOT and both images.
+A kernel that starts but misbehaves (no Wi-Fi, no screen) goes back with
+
+```bash
+sudo t510-boot-image rollback        # boot-good.img; "rollback previous" for the other
+```
+
+and a restart. A kernel whose boot does not reach multi-user ends in the
+initramfs rescue mode on the next start (once; the start after that tries
+the kernel again): from its shell (telnet 172.16.42.1 over USB, Ubuntu's
+root file system is mounted at `/newroot`)
+
+```bash
+dd if=/newroot/var/lib/t510/boot-good.img of=/dev/mmcblk0p15 bs=1M conv=fsync && reboot -f
+```
+
+The rescue mode helps only when the kernel itself starts. A kernel that
+does not get that far needs the PC:
 
 ```bash
 heimdall flash --BOOT boot-mainline.img
 ```
 
-in Download mode, with the boot image of the last version that worked. Every
-release page has one, and `t510-kernel` keeps the one it replaced at
-`/var/lib/t510/boot-previous.img` on the tablet. Do not put a kernel into
-RECOVERY as a fallback: S-Boot then boots RECOVERY after every reset
-([mainline/README.md](../mainline/README.md), "Pitfalls").
+in Download mode, with the boot image of the last version that worked
+(every release page has one, or `boot-good.img` copied off the tablet).
+Do not put a kernel into RECOVERY as a fallback: S-Boot then boots
+RECOVERY after every reset ([mainline/README.md](../mainline/README.md),
+"Pitfalls").
 
 ## Checklist
 

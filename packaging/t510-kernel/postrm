@@ -1,0 +1,13 @@
+#!/bin/sh
+# t510-kernel: BOOT keeps the kernel it has, the tablet still starts. The
+# kept images go only with purge.
+set -e
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+	systemctl --system daemon-reload >/dev/null || true
+fi
+if [ "$1" = purge ]; then
+	deb-systemd-helper purge t510-boot-confirm.timer >/dev/null || true
+	rm -f /var/lib/t510/boot-good.img /var/lib/t510/boot-previous.img \
+		/var/lib/t510/boot-image.lock
+fi
+exit 0

@@ -2,8 +2,9 @@
 # Build the packages of the apt repository in out/debs/ (docs/maintenance.md):
 #   t510-support          overlay/ and the programs of tools/; the version is
 #                         the top one of CHANGELOG.md
-#   t510-kernel           mainline/out/boot-mainline.img; the version is the
-#                         kernel's and its build, 7.3.0+66
+#   t510-kernel           mainline/out/boot-mainline.img and t510-boot-image
+#                         (the way back to a kernel that came up); the
+#                         version is the kernel's and its build, 7.3.0+66
 #   t510-archive-keyring  the repository's apt source and public key
 # Install them on your own tablet to test them: scripts/publish.sh then
 # publishes exactly these files.
@@ -149,6 +150,10 @@ LC_ALL=C grep -aq "#$BUILD SMP PREEMPT" "$BOOT" || die "$BOOT does not hold buil
 S=$W/t510-kernel
 install -D -m 644 "$BOOT" "$S/usr/lib/t510/boot-mainline.img"
 install -D -m 755 "$P/t510-kernel/postinst" "$S/DEBIAN/postinst"
+install -D -m 755 "$P/t510-kernel/postrm" "$S/DEBIAN/postrm"
+install -D -m 755 "$P/t510-kernel/t510-boot-image" "$S/usr/sbin/t510-boot-image"
+install -D -m 644 -t "$S/usr/lib/systemd/system" \
+	"$P/t510-kernel/t510-boot-confirm.service" "$P/t510-kernel/t510-boot-confirm.timer"
 build "$S" "$P/t510-kernel/control" -e "s/@VERSION@/$KVER+$BUILD/" \
 	-e "s/@KERNEL@/$KVER/" -e "s/@BUILD@/$BUILD/"
 
