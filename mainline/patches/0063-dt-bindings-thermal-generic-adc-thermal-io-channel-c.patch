@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 63/65] dt-bindings: thermal: generic-adc-thermal:
+ #io-channel-cells
+
+The driver registers its own IIO device with one processed temperature
+channel, so a consumer such as a fuel gauge can take the temperature
+through io-channels; that needs #io-channel-cells on the sensor node.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../devicetree/bindings/thermal/generic-adc-thermal.yaml    | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/thermal/generic-adc-thermal.yaml b/Documentation/devicetree/bindings/thermal/generic-adc-thermal.yaml
+index 12e6418dc..47c3ceef7 100644
+--- a/Documentation/devicetree/bindings/thermal/generic-adc-thermal.yaml
++++ b/Documentation/devicetree/bindings/thermal/generic-adc-thermal.yaml
+@@ -24,6 +24,12 @@ properties:
+   '#thermal-sensor-cells':
+     const: 0
+ 
++  '#io-channel-cells':
++    description:
++      The sensor is itself an IIO provider of one temperature channel in
++      milliCelsius, for consumers such as a fuel gauge.
++    const: 0
++
+   io-channels:
+     maxItems: 1
+ 
+-- 
+2.53.0
+

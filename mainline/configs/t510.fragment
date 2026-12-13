@@ -268,6 +268,9 @@ CONFIG_RTC_CLASS=y
 CONFIG_RTC_HCTOSYS=y
 CONFIG_RTC_DRV_S5M=y
 CONFIG_RTC_INTF_DEV=y
+# /sys/class/rtc; the clock is written back from NTP time every 11 minutes
+CONFIG_RTC_INTF_SYSFS=y
+CONFIG_RTC_SYSTOHC=y
 CONFIG_REGULATOR_S2MPS11=y
 
 # CPU DVFS through the ACPM firmware + thermal throttling; the fvp plugin is
@@ -308,6 +311,15 @@ CONFIG_THERMAL_GOV_STEP_WISE=y
 CONFIG_CPU_THERMAL=y
 CONFIG_CPU_FREQ_THERMAL=y
 CONFIG_EXYNOS7885_THERMAL=y
+# The thermistors on the general purpose ADC: battery (the charger's
+# temperature policy), SoC, "PA", board
+CONFIG_EXYNOS_ADC=y
+CONFIG_GENERIC_ADC_THERMAL=y
+
+# Hardware watchdog: stopped at boot, runs only if userspace opens it
+# (systemd's RuntimeWatchdogSec/RebootWatchdogSec)
+CONFIG_WATCHDOG=y
+CONFIG_S3C2410_WATCHDOG=y
 
 # Wi-Fi/BT: Samsung SCSC Maxwell core (drivers/misc/samsung/scsc)
 CONFIG_SCSC_CORE=y

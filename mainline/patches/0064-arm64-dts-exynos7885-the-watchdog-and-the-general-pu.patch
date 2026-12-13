@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 64/65] arm64: dts: exynos7885: the watchdog and the general
+ purpose ADC
+
+The watchdog counts the oscillator and its reset is masked in the PMU.
+The 12-channel ADC is left disabled for the boards to enable.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/exynos/exynos7885.dtsi | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos7885.dtsi b/arch/arm64/boot/dts/exynos/exynos7885.dtsi
+index a92a6a10d..bc726661e 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7885.dtsi
++++ b/arch/arm64/boot/dts/exynos/exynos7885.dtsi
+@@ -520,6 +520,25 @@ tmu_g3d: tmu@10074000 {
+ 			#thermal-sensor-cells = <1>;
+ 		};
+ 
++		watchdog@10060000 {
++			compatible = "samsung,exynos7885-wdt";
++			reg = <0x10060000 0x100>;
++			interrupts = <GIC_SPI 233 IRQ_TYPE_LEVEL_HIGH>;
++			clocks = <&cmu_peri CLK_GOUT_WDT0_PCLK>, <&oscclk>;
++			clock-names = "watchdog", "watchdog_src";
++			samsung,syscon-phandle = <&pmu_system_controller>;
++		};
++
++		adc: adc@120a0000 {
++			compatible = "samsung,exynos7885-adc";
++			reg = <0x120a0000 0x100>;
++			interrupts = <GIC_SPI 60 IRQ_TYPE_LEVEL_HIGH>;
++			clocks = <&cmu_core CLK_GOUT_ADC_PCLK_S0>;
++			clock-names = "adc";
++			#io-channel-cells = <1>;
++			status = "disabled";
++		};
++
+ 		gic: interrupt-controller@12301000 {
+ 			compatible = "arm,gic-400";
+ 			#interrupt-cells = <3>;
+-- 
+2.53.0
+

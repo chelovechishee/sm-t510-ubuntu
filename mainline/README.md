@@ -73,6 +73,10 @@ only follows it:
   17/18/21 sink, 29 error recovery, 52/64 the two halves of a power role
   swap), bit 25 source, bit 26 DFP. Source states turn the VBUS supply on,
   sink states off; DFP makes dwc3 the host (USB role switch).
+- The source's Type-C current is FUNC_STATE bits 28:27 (1 default USB,
+  2 1.5 A, 3 3.0 A; also under a PD contract, whose 5 V current is not read): a power supply
+  `s2mm005` (`online`, `usb_type`, `current_max`) that supplies the charger
+  (patch 0059). A C-to-C charger reports 3.0 A, the MUIC sees it as SDP.
 - `0x10` commands: `01` clears the interrupt (after reading the status
   words at `0x30`), `0f 06` turns on the automatic low-power mode (the vendor
   kernel sends it at probe and after a controller reset, bit 31 of
@@ -107,28 +111,76 @@ firmware is not touched. Rotation: `t510-rotate` matches the touchscreen with
 
 The S2MU005 fuel gauge (`i2c_0`, `0x3b`) runs on mainline's `s2mu005-battery`
 driver: `/sys/class/power_supply/s2mu005-fuel-gauge` (charge, current,
-voltage, status). Its interrupt (`gpa2-4`) is not wired up yet. A
-`simple-battery` node (6000 mAh, Li-ion, 3.4–4.35 V) as `monitored-battery`
-lets the kernel report technology and capacity, and UPower its estimate.
+voltage, status, `temp`, `temp_ambient`). Its alert line is `gpa2-4` (both
+edges, as the vendor DT); the handler clears the alert and reports a change.
+A `simple-battery` node (6000 mAh, Li-ion, 3.4 V, charged to **4.30 V**,
+below the cell's 4.35 V for its life; end of charge 300 mA; charging only in
+0–50 °C, reduced in 15–41 °C) is the `monitored-battery` of the gauge and the
+charger.
+
+Temperatures come from the vendor's thermistors on the general purpose ADC
+(`adc@120a0000`, ADC v3 of the 7885, 12 channels, raw codes; patch 0057,
+its `CMU_CORE` gate in 0056): channel 1 battery, 0 next to the SoC, 4 "PA"
+(its code rises with temperature, unlike the others), 6 board; 2 is
+`adc-in-bat`, 3 the headset jack, 7 its ground detection. Each is a
+`generic-adc-thermal` sensor with the vendor table, in a thermal zone read
+on demand (`battery-thermal`, `ap-thermal`, `pa-thermal`, `board-thermal`,
+no trips). The battery sensor is also an IIO channel of the gauge (`temp`).
+An open thermistor reads −20 °C, a shorted one 90 °C: both stop charging.
+Without the channel the gauge's `temp_ambient` (its own die, `MONOUTSEL`
+`0x10`) stands in.
+
+The gauge also has `charge_control_start_threshold` /
+`charge_control_end_threshold` (per cent, default 0/100: off): charging stops
+at the end and starts again below the start (or 2 % below the end when the
+start is 0). UPower reads them (GNOME's battery-health switch); its udev
+property `CHARGE_LIMIT` sets the values it writes.
 
 The S2MU005 charger (`0x3d`) sits on another bus, `i2c_1` (`13840000.i2c`,
 `i2c-2` in Linux), node `pmic@3d` with interrupt `gpa2-2`. S-Boot leaves the
 input at 500 mA (`CTRL2 = 0x08`), the charge current at 450 mA (`CTRL7`) and
-4.30 V (`CTRL8`) — about 0.25 A reached the battery with any adapter.
-Mainline's `s2m-charger` waited for a MUIC extcon and set no currents; patch
-0032: without a `muic` node (the USB-C port is behind the S2MM005 CCIC) the
-driver reads VBUS (`STATUS0` bit 7) and the BC1.2 result of the MUIC (`DEV1`:
-`0x40` DCP, `0x20` CDP, `0x04` SDP) on the vbus/attach/detach interrupts and
-sets Samsung's stock currents (`cable-info`): adapter 1500/2300 mA, CDP
-1500/1500, PC and unknown 500/500, no VBUS 500; the voltage comes from
-`monitored-battery` (4.35 V). `/sys/class/power_supply/s2mu005-charger`:
-`online`, `usb_type`, `input_current_limit`, `constant_charge_*`; UPower sees
-mains power. With an adapter 1.1–1.25 A go into the battery. 5 V only: the
-SM-T510 has `max_input_voltage = 5000`, no 9 V AFC. The charging watchdog is
-off (`CTRL12 = 0x81`). USB-C PD is not supported — C-to-C charging without
-BC1.2 gets 500 mA.
+4.30 V (`CTRL8`). Mainline's `s2m-charger` waited for a MUIC extcon and set
+no currents; patches 0032 and 0060: without a `muic` node (the USB-C port is
+behind the S2MM005 CCIC) the driver reads VBUS (`STATUS0` bit 7) and the
+BC1.2 result of the MUIC (`DEV1`: `0x40` DCP, `0x20` CDP, `0x04` SDP) and the
+source's Type-C current from the S2MM005 (`power-supplies`, below), and sets
+Samsung's currents (input/charge): adapter (DCP) 1500/2300 mA, Type-C 3.0 A
+2000/2300, Type-C 1.5 A and CDP 1500/1500, PC and unknown 500/500, no VBUS
+500. 5 V only: the SM-T510 has `max_input_voltage = 5000`, no 9 V AFC, no PD
+power contract as a sink.
 
-The real-time clock is the RTC in the S2MPU08 PMIC on the SPEEDY bus (below).
+Charger settings after the vendor kernel: input voltage regulation (MIVR)
+4.4 V (`CTRL12` bit 7 on, `CTRL1` drop field 2), top-off from `charge-term-current`, the
+top-off timer 90 min (`CTRL18`), the chip's fast-charge timer off (`TEST7`
+bit 7) and the charging watchdog off; the driver keeps its own timers
+instead: 10 h at 500 mA, 5 h faster, 1.5 h for a top-up, then
+`health = Safety timer expire` until VBAT falls 100 mV.
+
+The temperature policy (vendor values, every 30 s while VBUS is there and on
+each gauge change): below 0 °C and above 50 °C charging stops
+(`health = Cold`/`Overheat`, back at 5 °C past the limit); 41–50 °C 0.3 C
+(1800 mA) to 4.15 V; 15–5 °C 0.2 C (1200 mA); 5–0 °C 0.2 C to 4.15 V. In the
+4.15 V zones a battery above 4.15 V is not charged until it is below
+4.0 V. Charging "off" is operating mode 0 (this board's vendor kernel has
+`S2MU005_DISABLE_BUCK_MODE`), with the vendor's input current dance so the
+MUIC keeps its BC1.2 result. `/sys/class/power_supply/s2mu005-charger`:
+`online`, `status`, `health`, `usb_type`, `input_current_limit`,
+`constant_charge_*`.
+
+The real-time clock is the RTC in the S2MPU08 PMIC on the SPEEDY bus (below). It
+has `/sys/class/rtc/rtc0` (`RTC_INTF_SYSFS`), and the kernel writes the
+system time back to it every 11 minutes while NTP keeps the clock in sync
+(`RTC_SYSTOHC`).
+
+The hardware watchdog (`watchdog@10060000`, `s3c2410_wdt` with an Exynos7885
+variant, patch 0061: PMU mask and auto-disable bit 24 at `0x40c`/`0x408`, the
+counter on the 26 MHz oscillator, up to about 82 s) is stopped at boot and
+runs only while userspace holds `/dev/watchdog0` open (systemd's
+`RuntimeWatchdogSec=`, off by default; its `RebootWatchdogSec=` 10 min is
+above the maximum, which the kernel refuses; the driver's shutdown stops the
+counter before power-off either way). Its restart handler
+(priority 128) stays below PSCI's (129), and the PMU reboot notifier writes
+the "reboot charge" mark before either.
 
 Samsung's DT has `/memreserve/ 0xe0000000 0xd00000` (secure world); in our DT
 that is `secure@e0000000` with `no-map`.
@@ -389,6 +441,12 @@ driver runs the DSP around the clk API), bus gates of unused UART/SPI/I2C/USI.
   - A forced reset (power + volume down) wipes ramoops — catch the log of a
     hang with netconsole.
   - Reading the CHIPID registers (0x10000000) through `/dev/mem` hangs the tablet.
+- Country code: the driver's Android private command `COUNTRY XX`
+  (`SIOCDEVPRIVATE + 2`, a `struct android_wifi_priv_cmd`) sets the
+  firmware's regulatory domain. Since 5.15 the kernel passes these ioctls to
+  `ndo_siocdevprivate` only; patch 0062 routes that one command there (root,
+  `CAP_NET_ADMIN`; the other private commands stay unreachable). Userspace
+  sends it before each connection; `iw reg get` shows the domain of `phy#0`.
 
 ## Bluetooth: SCSC BT service and the scsc_bluez driver
 
