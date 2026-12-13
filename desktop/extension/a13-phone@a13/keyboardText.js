@@ -47,6 +47,7 @@
 // row covers the words while it is open; the strip has no height while
 // neither is there.
 import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import St from 'gi://St';
@@ -710,6 +711,9 @@ const REPEAT_EVERY = 80;
 const COPIED_FOR = 700;
 // a terminal's shortcut sent with a Latin layout: the layout back after (ms)
 const LATIN_FOR = 250;
+// the tablet turned and joined: split the keys
+const SPLIT_ICON = Gio.FileIcon.new(Gio.File.new_for_uri(import.meta.url).get_parent()
+    .get_child('icons').get_child('a13-keyboard-split-symbolic.svg'));
 
 export class EditRow {
     constructor() {
@@ -755,11 +759,13 @@ export class EditRow {
         // (in the halves' gap: the two arrows side by side under the rest)
         this._arrowBox = new St.BoxLayout({x_expand: true, style: 'spacing: 6px;'});
 
-        // the tablet turned: the key that joins the halves (in the gap,
-        // the strip's foot) or splits the keys again (the strip's start);
-        // keyboard.js keeps the choice (setHalves)
-        this._halvesKey = this._button({label: ''}, () => this._onHalves?.());
+        // the tablet turned and joined: a square key at the strip's start
+        // splits the keys again (split, the key that joins them is one of
+        // the keys, in the halves' gap: keyboard.js); keyboard.js keeps
+        // the choice (setHalves)
+        this._halvesKey = this._button({gicon: SPLIT_ICON}, () => this._onHalves?.());
         this._halvesKey.x_expand = false;
+        this._halvesKey.accessible_name = _('Split');
         this._halvesKey.add_style_class_name('a13-halves-key');
         this._halvesKey.visible = false;
         this._strip.insert_child_at_index(this._halvesKey, 0);
@@ -858,27 +864,27 @@ export class EditRow {
     }
 
     // the strip is there while typing (words or the key), not only for
-    // the edit row (and on the tablet turned, for the halves' key)
+    // the edit row (and on the tablet turned and joined, for the key that
+    // splits the keys)
     get barOn() {
-        return (this._wordsOn || this._voiceOn || !!this._halves) && !!this._strip;
+        return (this._wordsOn || this._voiceOn || this._halves === 'joined') && !!this._strip;
     }
 
-    // the tablet turned: 'split' (the halves' gap holds the strip, its key
-    // joins them), 'joined' (the key at the strip's start splits them),
-    // null (upright, the phone); onToggle when the key is tapped
+    // the tablet turned: 'split' (the halves' gap holds the strip),
+    // 'joined' (the key at the strip's start splits them), null (upright,
+    // the phone); onToggle when the key is tapped
     setHalves(state, onToggle) {
         this._onHalves = onToggle;
         if (this._halves === state)
             return;
         this._halves = state;
-        if (state)
-            this._halvesKey.set_label(state === 'split' ? _('Join') : _('Split'));
         this._syncStrip();
     }
 
-    // the strip in the halves' gap (width > 0), down to the keys' foot,
-    // a column there; or back at the keyboard's top (0)
-    float(width) {
+    // the strip in the halves' gap (width > 0), a column there from the
+    // gap's top down to `bottom` above the keys' foot (the bottom row: the
+    // key that joins the halves); or back at the keyboard's top (0)
+    float(width, bottom = 0) {
         const kb = this._keyboard;
         const into = width > 0 ? kb?._aspectContainer : kb;
         if (!into || !this._strip)
@@ -900,13 +906,11 @@ export class EditRow {
         this._row.orientation = this._floating ? vertical : horizontal;
         this._strip.x_expand = !this._floating;
         this._strip.x_align = this._floating ? Clutter.ActorAlign.CENTER : Clutter.ActorAlign.FILL;
-        this._strip.y_align = this._floating ? Clutter.ActorAlign.END : Clutter.ActorAlign.FILL;
+        this._strip.y_align = this._floating ? Clutter.ActorAlign.START : Clutter.ActorAlign.FILL;
         this._strip.width = this._floating ? Math.round(width) : -1;
-        // (the key that joins them at the gap's foot, under the rest)
-        if (this._floating)
-            this._strip.set_child_at_index(this._halvesKey, this._strip.get_n_children() - 1);
-        else
-            this._strip.set_child_at_index(this._halvesKey, 0);
+        // (in its style: St sets an actor's margins from its style at
+        // every restyle)
+        this._strip.set_style(this._floating ? `margin-bottom: ${Math.round(bottom)}px;` : null);
         const arrowsIn = this._floating ? this._arrowBox : this._row;
         if (this._arrows[0].get_parent() !== arrowsIn) {
             for (const arrow of this._arrows) {
@@ -933,10 +937,10 @@ export class EditRow {
             // (alone in the strip, it keeps to the right end)
             this._voice.x_expand = !this._words?.visible;
         }
-        // (in the gap the edit row takes its room while it is open)
+        const joined = this._halves === 'joined';
         if (this._halvesKey)
-            this._halvesKey.visible = !!this._halves && !(this._floating && this._open);
-        this._strip.visible = this._open || this._wordsOn || this._voiceOn || !!this._halves;
+            this._halvesKey.visible = joined;
+        this._strip.visible = this._open || this._wordsOn || this._voiceOn || joined;
     }
 
     // the strip's height, part of the keyboard's (keyboard.js); in the
@@ -1133,13 +1137,15 @@ export class EditRow {
 
     // a button of the row: acts at the touch's start (an arrow then repeats
     // while held), as the keys do; the row's buttons never take the focus
-    _button({label, icon, repeat = false, arrow = false}, action) {
+    _button({label, icon, gicon, repeat = false, arrow = false}, action) {
         const button = new St.Button({
             style_class: `keyboard-key default-key a13-edit-key${arrow ? ' a13-edit-arrow' : ''}`,
             x_expand: !arrow,
             can_focus: false,
         });
-        if (icon)
+        if (gicon)
+            button.set_child(new St.Icon({gicon}));
+        else if (icon)
             button.set_child(new St.Icon({icon_name: icon}));
         else
             button.set_label(label);

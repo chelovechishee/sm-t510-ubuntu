@@ -14,6 +14,13 @@ y a large feature update, z security and bug fixes
 
 Not published yet: a test build for the owner's tablet, on top of 0.14.0.
 
+- The on-screen keyboard's landscape halves mirror each other: the same
+  width and margins, a space bar on each side, and a square join key in
+  the gap instead of a long bar.
+- No app turns the tablet's screen any more (Chrome turned it to portrait
+  and back): only the rotate button does.
+- Closing the last window with its title bar's × leaves the desktop, not
+  the overview with the favourites.
 - GNOME Shell gets the phone port's CPU floor: whenever it draws it runs
   on a big core (half of its capacity at least, all of it while a finger
   is down), and it gets four times the CPU share of the session's other

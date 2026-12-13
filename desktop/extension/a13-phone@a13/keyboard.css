@@ -167,22 +167,29 @@
   icon-size: 1.2em;
 }
 
-/* The tablet turned (keyboard.js SPLIT_GAP): the key that joins the
- * halves or splits them, a target of its own; in the halves' gap the
- * strip is a column, the edit row's keys one under another. */
+/* The tablet turned (keyboard.js SPLIT_COLUMNS): joined, the key that
+ * splits the keys at the strip's start, square (40 points inside its
+ * border); split, the key that joins them is a key of the bottom row
+ * (keyboard.js makes it square). In the halves' gap the strip is a column
+ * above the bottom row, the edit row's keys one under another (four in
+ * three rows' height: 28 + the border's 8, 4 apart). */
 .keyboard-key.default-key.a13-edit-key.a13-halves-key {
-  min-height: 44px;
-  padding: 0 16px;
+  width: 46px;
+  height: 48px;
+  padding: 0;
 }
 .a13-strip-gap {
-  spacing: 6px;
+  spacing: 4px;
 }
 .a13-strip-gap .a13-edit-row {
   height: auto;
-  spacing: 6px;
+  spacing: 4px;
 }
 .a13-strip-gap .keyboard-key.default-key.a13-edit-key {
-  min-height: 38px;
+  height: 28px;
+  min-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
 }
 
 /* Word suggestions: three equal slots on the keyboard's own colour (no

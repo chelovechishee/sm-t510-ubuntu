@@ -77,9 +77,11 @@
 // its work area, a floating one is kept inside it, and dialogs are fitted
 // as on the phone. Upright, a window tiled to a half (a pair from
 // landscape, or a drag to a side edge) is maximized instead; turned back
-// to landscape, the windows that were tiled go back to their halves. When
-// the last app window closes, the overview comes (the tablet's home), as
-// it does at the start and at an unlock with no window open.
+// to landscape, the windows that were tiled go back to their halves. The
+// overview comes at the start and at an unlock with no window open; when
+// the last app window closes, nothing is shown for it: closed by its
+// header's × the clean desktop stays (the wallpaper and the top bar),
+// closed in the overview the overview stays (the owner, 12-14).
 //
 // Not done here: mutter cannot be told from JS to drop a move that a
 // client asked for (no grab-op API in mutter 50's GIR), and the crash seen
@@ -832,18 +834,13 @@ export class Apps {
     }
 
     _showLastWindow(gone) {
+        // the tablet: nothing. A window closed by its header's × (or the
+        // app's own keys) leaves the clean desktop; one closed in the
+        // overview leaves the overview as it is (the owner, 12-14)
+        if (TABLET)
+            return;
         if (!inSession() || Main.overview.visible || Main.modalCount > 0)
             return;
-        // the tablet: the overview once no app window is left
-        if (TABLET) {
-            const left = global.display.get_tab_list(Meta.TabList.NORMAL_ALL, null)
-                .some(w => w !== gone && isAppWindow(w) && !w.minimized && w.get_compositor_private());
-            if (!left) {
-                console.log(`a13-phone: apps: ${gone.get_wm_class()} gone, the overview shown`);
-                Main.overview.show();
-            }
-            return;
-        }
         const focus = global.display.focus_window;
         if (focus && focus !== gone && focus.get_window_type() !== Meta.WindowType.DESKTOP)
             return;

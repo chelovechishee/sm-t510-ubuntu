@@ -93,19 +93,27 @@ import {VoiceInput} from './keyboardVoice.js';
 import {TABLET, has, pick} from './device.js';
 import {onShellModal, offShellModal} from './back.js';
 import {tick} from './haptics.js';
+import {_} from './i18n.js';
 
 const LAYOUTS_URI = 'resource:///org/gnome/shell/osk-layouts/';
 const LAYOUTS_PATH = '/org/gnome/shell/osk-layouts/';
 // the keyboard's share of a portrait screen's height, four rows and five
 // (the tablet: 21.5 %, council 1, #12)
 const PORTRAIT_SHARE = pick({4: 0.3, 5: 0.34}, {4: 0.215, 5: 0.25});
-// The tablet turned (council 1, #12): the letters in two halves at the
-// screen's sides, SPLIT_GAP keys apart, for two thumbs; the strip (words,
-// edit row) in the gap between them, with the key that joins the halves
-// (org.a13.phone keyboard-split, remembered); joined, the same key at the
-// strip's start splits them again. A key across the middle (the space
-// bar) is cut in two, one on each half. Not the number pads.
-const SPLIT_GAP = 5;
+// The tablet turned (council 1, #12; the owner, 12-14): the letters in
+// two halves at the screen's sides for two thumbs, mirror images of each
+// other: as wide, flush with the screen's sides, keys of one size, rows cut
+// as a split keyboard's (English t|y, g|h, v|b), a space bar on each half
+// (splitRows). The rows are SPLIT_COLUMNS keys wide (the halves and the
+// gap: the key size is the same for every language), the gap at least
+// SPLIT_MIN_GAP. In the gap: the strip (words, edit row) as a column, and
+// on the bottom row, in the gap's middle, a square key that joins the
+// halves (org.a13.phone keyboard-split, remembered); joined, a square key
+// at the strip's start splits them again. Not the number pads.
+const SPLIT_COLUMNS = 16;
+const SPLIT_MIN_GAP = 3;
+// a space bar of a half: at least this wide (keys)
+const SPLIT_MIN_SPACE = 2;
 // keyboard.css: #keyboard's bottom padding (the screen's rounded corners;
 // the tablet's are square: its sides' 3)
 const CORNER_PADDING = pick(14, 3);
@@ -121,6 +129,8 @@ const PREVIEW_GAP = 6;
 const VARIANTS_SLACK = 1.2;
 
 const here = Gio.File.new_for_uri(import.meta.url).get_parent();
+// the halves' key (the tablet turned, split): join them
+const JOIN_ICON = Gio.FileIcon.new(here.get_child('icons').get_child('a13-keyboard-join-symbolic.svg'));
 
 // journal lines on the keyboard (who opened or closed it, the focus, the
 // focused window's place, the room it takes): only while the file
@@ -178,10 +188,20 @@ function portrait() {
 // A layout's rows as wide as its widest, in its keys' widths; the insets
 // of a row's end keys (a share of a key, left and right) go into `insets`,
 // by level and letter.
+const rowWidth = row => row.reduce((w, k) => w + (k.leftOffset ?? 0) + (k.width ?? 1), 0);
+const isCharacter = k => !k.action && !k.keyval && k.strings?.[0] && k.strings[0] !== ' ';
+const isSpace = k => !k.action && !k.keyval && k.strings?.[0] === ' ';
+
 function fillRows(model, insets) {
-    const width = row => row.reduce((w, k) => w + (k.leftOffset ?? 0) + (k.width ?? 1), 0);
-    const character = k => !k.action && !k.keyval && k.strings?.[0] && k.strings[0] !== ' ';
-    for (const level of model?.levels ?? []) {
+    for (const level of model?.levels ?? [])
+        fillLevel(level, insets);
+    return model;
+}
+
+function fillLevel(level, insets) {
+    const width = rowWidth;
+    const character = isCharacter;
+    {
         const rows = level.rows ?? [];
         const full = Math.max(0, ...rows.map(width));
         // keys taller than a row (a number pad's Enter) at the end of the
@@ -226,56 +246,159 @@ function fillRows(model, insets) {
             }
         }
     }
-    return model;
 }
 
-// The rows parted in the middle by `gap` keys (see SPLIT_GAP): the first
-// key whose centre is past the middle starts the right half; a wide key
-// across the middle (the space bar) is cut in two, in half keys. The gap
-// is a key of its own, GAP_KEY, made invisible and deaf (hideGapKeys):
-// GNOME's grid gives the columns no child stands in no width at all.
-const GAP_KEY = '\u2060';
-function hideGapKeys(layout) {
-    const visit = actor => {
-        for (const child of actor.get_children()) {
-            if (child.keyButton?.get_label?.() === GAP_KEY) {
-                child.opacity = 0;
-                child.reactive = false;
-                child.keyButton.reactive = false;
+// The halves (SPLIT_COLUMNS). Each row of letters is cut where a split
+// keyboard cuts it: before the first key whose centre is past the row's
+// middle (a key on the middle stays left: g and v). The row with the space
+// bar is cut at the space bar, which becomes one on each half; a key next
+// to it moves across while one side is more than a key heavier (the
+// language key goes right), and a half's widest key gives up half keys
+// while its space bar is under SPLIT_MIN_SPACE, or half a key to make the
+// two space bars alike. Both halves are as wide as
+// the widest part (`half`) and flush with the screen's sides: a row set
+// in by half a key keeps that margin at its outer end, mirrored on the
+// right half (a and l, as fillRows does), the rest of a row a part lacks
+// goes to its outer function key (shift, delete), else to the gap. The
+// gap is a key of its own, GAP_KEY, made invisible and deaf
+// (finishSplit): GNOME's grid gives the columns no child stands in no
+// width at all. The bottom row's gap holds the halves' key (HALVES_KEY)
+// in its middle.
+const GAP_KEY = '⁠';
+const HALVES_KEY = '⁡';
+
+const copyKey = key => ({...key, strings: key.strings ? [...key.strings] : key.strings});
+
+// a row's two parts, before they are made as wide as a half
+function cutRow(row, full) {
+    const s = row.findIndex(isSpace);
+    if (s >= 0) {
+        const left = row.slice(0, s), right = row.slice(s + 1);
+        let wl = rowWidth(left), wr = rowWidth(right);
+        for (;;) {
+            if (wl - wr > 1 && left.length > 1) {
+                const key = left.pop();
+                delete key.leftOffset;
+                right.unshift(key);
+            } else if (wr - wl > 1 && right.length > 1) {
+                const key = right.shift();
+                delete key.leftOffset;
+                left.push(key);
             } else {
-                visit(child);
-            }
-        }
-    };
-    visit(layout);
-}
-
-function splitRows(model, gap) {
-    const width = row => row.reduce((w, k) => w + (k.leftOffset ?? 0) + (k.width ?? 1), 0);
-    for (const level of model?.levels ?? []) {
-        const rows = level.rows ?? [];
-        // (a pad: a key over two rows)
-        if (rows.some(row => row.some(k => (k.height ?? 1) > 1)))
-            continue;
-        const full = Math.max(0, ...rows.map(width));
-        for (const row of rows) {
-            let x = 0;
-            for (let i = 0; i < row.length; i++) {
-                const key = row[i];
-                const left = x + (key.leftOffset ?? 0);
-                const w = key.width ?? 1;
-                x = left + w;
-                if (left + w / 2 < full / 2)
-                    continue;
-                const a = Math.round((full / 2 - left) * 2) / 2;
-                const spacer = {strings: [GAP_KEY], label: GAP_KEY, width: gap};
-                if (w >= 2 && a >= 1 && w - a >= 1)
-                    row.splice(i, 1, {...key, width: a}, spacer, {...key, width: w - a});
-                else
-                    row.splice(i, 0, spacer);
                 break;
             }
+            wl = rowWidth(left);
+            wr = rowWidth(right);
         }
+        return {left, right, spaceL: copyKey(row[s]), spaceR: copyKey(row[s])};
+    }
+    let x = 0, cut = row.length;
+    for (let i = 0; i < row.length; i++) {
+        const left = x + (row[i].leftOffset ?? 0);
+        const w = row[i].width ?? 1;
+        x = left + w;
+        if (left + w / 2 > full / 2 + 0.01) {
+            cut = i;
+            break;
+        }
+    }
+    // (a row set in by half a key: the same margin at the right end)
+    const first = row[0], last = row[row.length - 1];
+    const inset = first?.leftOffset > 0 && isCharacter(first) ? first.leftOffset : 0;
+    const end = inset && isCharacter(last) && cut < row.length ? full - rowWidth(row) : 0;
+    return {left: row.slice(0, cut), right: row.slice(cut), inset, end};
+}
+
+// the key widest of those wider than one, or null
+function widest(keys) {
+    let best = null;
+    for (const k of keys) {
+        if ((k.width ?? 1) > 1 && (!best || (k.width ?? 1) > (best.width ?? 1)))
+            best = k;
+    }
+    return best;
+}
+
+function splitLevel(level, insets) {
+    const rows = level.rows ?? [];
+    const full = Math.max(0, ...rows.map(rowWidth));
+    const parts = rows.map(row => cutRow(row, full));
+    // the end margins as the end keys' widths (and their insets)
+    for (const part of parts) {
+        if (part.inset) {
+            const first = part.left[0];
+            first.width = (first.width ?? 1) + part.inset;
+            delete first.leftOffset;
+            insets.set(`${level.level}:${first.strings[0]}`, [part.inset, 0]);
+        }
+        if (part.end) {
+            const last = part.right[part.right.length - 1];
+            last.width = (last.width ?? 1) + part.end;
+            insets.set(`${level.level}:${last.strings[0]}`, [0, part.end]);
+        }
+    }
+    const half = Math.max(0, ...parts.filter(p => !p.spaceL)
+        .flatMap(p => [rowWidth(p.left), rowWidth(p.right)]));
+    if (half <= 0)
+        return false;
+    // the space bars' halves: the rest of their half, at least SPLIT_MIN_SPACE
+    for (const part of parts.filter(p => p.spaceL)) {
+        const sides = [[part.left, part.spaceL], [part.right, part.spaceR]];
+        for (const [keys] of sides) {
+            let key;
+            while (half - rowWidth(keys) < SPLIT_MIN_SPACE && (key = widest(keys)))
+                key.width = (key.width ?? 1) - 0.5;
+        }
+        // (half a key apart: the shorter one's widest key gives it up, if
+        // it stays wider than one and a half)
+        const [l, r] = sides.map(([keys]) => half - rowWidth(keys));
+        const [shorter] = l < r ? sides[0] : sides[1];
+        const give = widest(shorter);
+        if (Math.abs(l - r) === 0.5 && (give?.width ?? 1) > 1.5)
+            give.width -= 0.5;
+        for (const [keys, space] of sides)
+            space.width = Math.max(1, half - rowWidth(keys));
+        part.left.push(part.spaceL);
+        part.right.unshift(part.spaceR);
+    }
+    const columns = Math.max(SPLIT_COLUMNS, 2 * Math.max(half, ...parts.flatMap(p =>
+        [rowWidth(p.left), rowWidth(p.right)])) + SPLIT_MIN_GAP);
+    const gap = columns - 2 * half;
+    // the halves' key: the space bar's row, else the last
+    const spaceRow = parts.findIndex(p => p.spaceL);
+    const keyRow = spaceRow >= 0 ? spaceRow : parts.length - 1;
+    level.rows = parts.map((part, i) => {
+        // what a part lacks: its outer function key, else the gap
+        const outer = [part.left[0], part.right[part.right.length - 1]];
+        [part.left, part.right].forEach((keys, side) => {
+            const missing = half - rowWidth(keys);
+            const key = outer[side];
+            if (missing > 0.01 && key && !isCharacter(key) && !isSpace(key))
+                key.width = (key.width ?? 1) + missing;
+        });
+        const between = columns - rowWidth(part.left) - rowWidth(part.right);
+        const spacer = width => ({strings: [GAP_KEY], label: GAP_KEY, width});
+        let middle = [spacer(between)];
+        if (i === keyRow && between >= 1) {
+            const side = Math.floor(between - 1) / 2;
+            middle = [spacer(side), {action: 'a13-halves', label: HALVES_KEY},
+                spacer(between - 1 - side)].filter(k => k.width !== 0);
+        }
+        return [...part.left, ...middle, ...part.right];
+    });
+    level.a13Gap = gap;
+    return true;
+}
+
+// a layout's levels in halves (not a pad's: a key over two rows); the gap
+// of each level, by its name, into `gaps`
+function splitRows(model, insets, gaps) {
+    for (const level of model?.levels ?? []) {
+        const rows = level.rows ?? [];
+        if (rows.some(row => row.some(k => (k.height ?? 1) > 1)) || !splitLevel(level, insets))
+            fillLevel(level, insets);
+        else
+            gaps.set(level.level, level.a13Gap);
     }
     return model;
 }
@@ -557,7 +680,7 @@ export class PhoneKeyboard {
         this._words = new WordStrip(this._edit);
         // (no microphone key until the device has voice typing: device.js)
         this._voice = has('voice') ? new VoiceInput(this._edit, this._words) : null;
-        // the tablet's halves (SPLIT_GAP): the choice, and the keys made
+        // the tablet's halves (SPLIT_COLUMNS): the choice, and the keys made
         // again at a turn or a change of it
         this._splitSettings = null;
         if (TABLET) {
@@ -618,10 +741,10 @@ export class PhoneKeyboard {
                 Gio.File.new_for_uri = uri => self._layoutFile(uri, newForUri);
                 // (GNOME's KeyboardModel parses the layout it has read)
                 self._insets.clear();
-                JSON.parse = (...args) => {
-                    const model = fillRows(parse(...args), self._insets);
-                    return split ? splitRows(model, SPLIT_GAP) : model;
-                };
+                const gaps = new Map();
+                JSON.parse = (...args) => split
+                    ? splitRows(parse(...args), self._insets, gaps)
+                    : fillRows(parse(...args), self._insets);
                 try {
                     updateLayout.call(this, groupName, purpose);
                 } finally {
@@ -635,7 +758,7 @@ export class PhoneKeyboard {
                     const layout = this._currentLayout;
                     layout._a13Split = split;
                     if (split)
-                        hideGapKeys(layout);
+                        self._finishSplit(this, gaps);
                     kept.set(name, {layout, layers: this._layers});
                     layout.connect('destroy', () => {
                         if (kept.get(name)?.layout === layout)
@@ -1050,6 +1173,61 @@ export class PhoneKeyboard {
         return Clutter.EVENT_STOP;
     }
 
+    // the halves just made (splitRows): each level's gap on its page, the
+    // gap's keys invisible and deaf, the halves' key a square key with an
+    // icon that joins them
+    _finishSplit(keyboard, gaps) {
+        for (const [levelName, page] of Object.entries(keyboard._layers ?? {}))
+            page._a13Gap = gaps.get(levelName) ?? 0;
+        for (const page of Object.values(keyboard._layers ?? {})) {
+            for (const key of page.get_children()) {
+                const label = key.keyButton?.get_label?.();
+                if (label === GAP_KEY) {
+                    key.opacity = 0;
+                    key.reactive = false;
+                    key.keyButton.reactive = false;
+                } else if (label === HALVES_KEY) {
+                    key.keyButton.set_child(new St.Icon({gicon: JOIN_ICON}));
+                    key.keyButton.accessible_name = _('Join');
+                    key.keyButton.add_style_class_name('a13-halves-key');
+                    // (the keys are made anew: after the release is over)
+                    key.connect('released', () => GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                        this._splitSettings?.set_boolean('keyboard-split', false);
+                        return GLib.SOURCE_REMOVE;
+                    }));
+                    this._square(key);
+                }
+            }
+        }
+    }
+
+    // a key's visible part square, in the middle of its place (the rest
+    // of its place is the gap's: no touch there)
+    _square(key) {
+        const button = key.keyButton;
+        let id = 0, gone = false;
+        key.connect('destroy', () => {
+            gone = true;
+            if (id)
+                global.compositor.get_laters().remove(id);
+            id = 0;
+        });
+        const fit = () => {
+            if (id || gone || !key.width || !key.height)
+                return;
+            id = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+                id = 0;
+                if (gone)
+                    return GLib.SOURCE_REMOVE;
+                // (keyboard.css: the key's border, 3 at the sides, 4 above and under)
+                const side = Math.max(0, Math.round((key.width - key.height + 2) / 2));
+                button.set_style(`margin-left: ${side}px; margin-right: ${side}px;`);
+                return GLib.SOURCE_REMOVE;
+            });
+        };
+        key.connectObject('notify::width', fit, 'notify::height', fit, key);
+    }
+
     // the tablet turned: the halves' key in the strip (join or split);
     // whether the keys shown are the halves
     _halves(keyboard) {
@@ -1117,8 +1295,15 @@ export class PhoneKeyboard {
         const monitor = Main.layoutManager.keyboardMonitor;
         // the tablet turned: the strip in the halves' gap
         const split = this._halves(keyboard);
-        if (TABLET && monitor)
-            this._edit?.float(split ? (monitor.width - keyboard.get_theme_node().get_horizontal_padding()) * (SPLIT_GAP - 1) / cols : 0);
+        if (TABLET && monitor) {
+            // (the gap less half a key at each side; above the bottom row,
+            // where the halves' key is)
+            const node = keyboard.get_theme_node();
+            const gap = split ? page._a13Gap ?? 0 : 0;
+            const unit = (monitor.width - node.get_horizontal_padding()) / cols;
+            const row = (keyboard.height - node.get_vertical_padding()) / rows;
+            this._edit?.float(gap > 1 ? unit * (gap - 1) : 0, Math.max(0, row));
+        }
         if (monitor && keyboard.height > 0) {
             const node = keyboard.get_theme_node();
             width = monitor.width - node.get_horizontal_padding();

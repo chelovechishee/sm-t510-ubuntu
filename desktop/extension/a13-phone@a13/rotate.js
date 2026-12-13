@@ -44,12 +44,14 @@
 // turning the phone does not undo it. A turn the person makes by hand
 // (this toggle, the «Поворот» menu) meanwhile wins: nothing is turned back
 // after it while the same app (or the same call) is in front.
+// The tablet (device.js) has none of these turns: its apps are windows
+// that fit either way, and it has no calls; its screen turns only by the
+// person's button or tile (the owner, 12-14).
 //
 // Mutter's transforms turn the picture counter-clockwise: 90 is the
 // accelerometer's "left side up" (the phone turned clockwise, the camera on
 // the right), 270 its "right side up" (the camera on the left: Android's
 // usual landscape).
-import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
@@ -165,74 +167,6 @@ export async function getTransform() {
 }
 
 const isLandscape = t => t % 2 === 1;
-
-// The tablet (council 1, #14): a turn the person did not ask for (an app
-// that wants portrait or landscape, a call) waits while a finger is on the
-// screen and until KEY_QUIET_MS after the last key (a keyboard's, or a
-// touch on the on-screen one): a tablet's screen turning under the hands
-// moves what they were about to touch. At most GUARD_MAX_MS.
-const KEY_QUIET_MS = 1000;
-const GUARD_MAX_MS = 10000;
-const GUARD_LOOK_MS = 150;
-
-class TurnGuard {
-    constructor() {
-        this._down = new Set();
-        this._lastKey = 0;
-        this._waitId = 0;
-        this._filterId = Clutter.Event.add_filter(global.stage, event => {
-            const type = event.type();
-            if (type === Clutter.EventType.KEY_PRESS) {
-                this._lastKey = GLib.get_monotonic_time();
-            } else if (type === Clutter.EventType.TOUCH_BEGIN) {
-                this._down.add(event.get_event_sequence()?.get_slot?.() ?? 0);
-            } else if (type === Clutter.EventType.TOUCH_END || type === Clutter.EventType.TOUCH_CANCEL) {
-                this._down.delete(event.get_event_sequence()?.get_slot?.() ?? 0);
-                const box = Main.layoutManager.keyboardBox;
-                const [, y] = event.get_coords();
-                if (Main.keyboard?.visible && box && y >= box.get_transformed_position()[1])
-                    this._lastKey = GLib.get_monotonic_time();
-            }
-            return Clutter.EVENT_PROPAGATE;
-        });
-    }
-
-    _busy() {
-        return this._down.size > 0 ||
-            GLib.get_monotonic_time() - this._lastKey < KEY_QUIET_MS * 1000;
-    }
-
-    // resolves once no finger is down and the keys have been quiet
-    still() {
-        if (!this._busy())
-            return Promise.resolve();
-        const start = GLib.get_monotonic_time();
-        return new Promise(resolve => {
-            this._resolve?.();
-            this._resolve = resolve;
-            if (this._waitId)
-                return;
-            this._waitId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, GUARD_LOOK_MS, () => {
-                if (this._busy() && GLib.get_monotonic_time() - start < GUARD_MAX_MS * 1000)
-                    return GLib.SOURCE_CONTINUE;
-                this._waitId = 0;
-                const done = this._resolve;
-                this._resolve = null;
-                done?.();
-                return GLib.SOURCE_REMOVE;
-            });
-        });
-    }
-
-    destroy() {
-        Clutter.Event.remove_filter(this._filterId);
-        if (this._waitId)
-            GLib.source_remove(this._waitId);
-        this._waitId = 0;
-        this._resolve?.();
-        this._resolve = null;
-    }
-}
 
 const RotateToggle = GObject.registerClass({
     Signals: {'turned-by-hand': {}},
@@ -351,11 +285,6 @@ const RotateToggle = GObject.registerClass({
     }
 
     async _turn(transform, byHand = true) {
-        if (!byHand && this._guard) {
-            await this._guard.still();
-            if (this._destroyed)
-                return;
-        }
         if (byHand)
             this.emit('turned-by-hand');
         if (isLandscape(transform))
@@ -377,8 +306,6 @@ const RotateToggle = GObject.registerClass({
 
     destroy() {
         this._destroyed = true;
-        this._guard?.destroy();
-        this._guard = null;
         Main.layoutManager.disconnectObject(this);
         this._touchscreen.disconnectObject(this);
         global.backend.get_monitor_manager().disconnectObject(this);
@@ -525,6 +452,11 @@ class AppOrientation {
 
     // the turn wanted now and why ({transform, key}), or null
     _wanted() {
+        // the tablet: apps are windows that fit either way and it has no
+        // calls: the screen turns only when the person asks (the button,
+        // the «Поворот» tile; the owner, 12-14: Chrome turned it upright)
+        if (TABLET)
+            return null;
         // a call: portrait, whatever is in front; an alarm ringing on the
         // lock screen too (its card's large time and two buttons are made
         // for portrait)
@@ -619,7 +551,6 @@ class Rotate extends QuickSettings.SystemIndicator {
     _init() {
         super._init();
         const toggle = new RotateToggle();
-        toggle._guard = TABLET ? new TurnGuard() : null;
         this.quickSettingsItems.push(toggle);
         Main.panel.statusArea.quickSettings.addExternalIndicator(this);
         this._apps = new AppOrientation(toggle);
