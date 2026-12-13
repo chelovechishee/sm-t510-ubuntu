@@ -1,0 +1,15 @@
+#!/bin/sh
+# t510-desktop: before its files go
+set -e
+
+# removed (not upgraded): LightDM and Xfce from the next start, as before
+# the package; GDM would start a GNOME without the tablet's settings
+case $1 in
+remove)
+	if [ "$(cat /etc/X11/default-display-manager 2>/dev/null)" = /usr/sbin/gdm3 ] &&
+	   [ -x /usr/sbin/lightdm ]; then
+		/usr/sbin/t510-desktop xfce || true
+	fi
+	;;
+esac
+exit 0

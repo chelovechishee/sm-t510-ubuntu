@@ -1,0 +1,108 @@
+# SM-T510 with GNOME (t510-desktop): the defaults of a 10.1" touch tablet,
+# 1200x1920 at ~224 ppi, portrait by default, no keyboard. Only defaults:
+# what a person changes in Settings stays theirs. The extension's own keys
+# (org.a13.phone) are in 91-t510-a13-phone.gschema.override.
+#
+# There is no [SCHEMA:ubuntu] section: Ubuntu's session (ubuntu-session) is
+# not installable here (preferences.d/t510-gnome); the tablet runs GNOME's
+# own session, which GDM is told to start (t510-desktop gnome).
+
+[org.gnome.desktop.interface]
+# the scale is 5/3 (/etc/xdg/monitors.xml), so 1 pt = 0.19 mm; the text
+# default is the phone port's (the owner, 12-13): the quick settings'
+# slider changes it
+text-scaling-factor=1.4
+show-battery-percentage=true
+
+# the extension, the phone port's interface reworked for the tablet; it
+# also runs on GDM's login screen (session-modes "gdm")
+[org.gnome.shell]
+enabled-extensions=['a13-phone@a13']
+# the dash: a browser (Chrome, when its owner installed it), files, the
+# camera, settings; the Shell leaves out what is not installed
+favorite-apps=['google-chrome.desktop', 'org.gnome.Nautilus.desktop', 't510-camera.desktop', 'org.gnome.Settings.desktop']
+
+# GNOME's on-screen keyboard (the extension's layouts): the tablet has no
+# keyboard. Onboard (Xfce) keeps to Xfce: its autostart is for Unity and
+# MATE only
+[org.gnome.desktop.a11y.applications]
+screen-keyboard-enabled=true
+
+# 5/3 is a fractional scale: mutter draws each monitor at its own scale
+# only with scale-monitor-framebuffer; X11 programs (Xwayland) are drawn at
+# the scale too, not blurred up from 1, with xwayland-native-scaling
+[org.gnome.mutter]
+experimental-features=['scale-monitor-framebuffer', 'xwayland-native-scaling']
+# ordinary windows (COUNCIL-T1 3): big ones maximized by mutter, small ones
+# float in the middle, edge tiling to halves in landscape, ONE workspace so
+# that no window gets lost on another
+auto-maximize=true
+center-new-windows=true
+edge-tiling=true
+dynamic-workspaces=false
+
+[org.gnome.desktop.wm.preferences]
+num-workspaces=1
+# maximize and close on the right; a double tap on a header maximizes
+button-layout='appmenu:maximize,close'
+action-double-click-titlebar='toggle-maximize'
+action-middle-click-titlebar='none'
+
+# the screen goes off after 3 minutes without a touch
+[org.gnome.desktop.session]
+idle-delay=180
+
+# The power key is the Shell's (the extension): a short press locks and
+# turns the screen off, a press on a dark screen lights it, a long one asks
+# to power off; logind leaves the key alone (t510-support). On battery the
+# tablet suspends after 5 minutes without a touch (2 after the screen went
+# off); on the charger it stays awake, as in Xfce.
+[org.gnome.settings-daemon.plugins.media-keys]
+power-static=['']
+
+[org.gnome.settings-daemon.plugins.power]
+power-button-action='nothing'
+sleep-inactive-battery-type='suspend'
+sleep-inactive-battery-timeout=300
+sleep-inactive-ac-type='nothing'
+
+# turning the tablet offers a button that turns the screen (the extension);
+# «Поворот» > «Авто» turns it by itself (the owner, 12-13: as on the phone)
+[org.gnome.settings-daemon.peripherals.touchscreen]
+orientation-lock=true
+
+# the lock screen shows what notifications say, for every app unless
+# turned off per app in Settings
+[org.gnome.desktop.notifications]
+show-in-lock-screen=true
+show-banners=true
+
+[org.gnome.desktop.notifications.application]
+show-in-lock-screen=true
+details-in-lock-screen=true
+
+# Xfce's wallpaper on the desktop; GNOME's own (gnome-backgrounds) is not
+# installed. The lock screen's picture is a still one (the extension)
+[org.gnome.desktop.background]
+picture-uri='file:///usr/share/backgrounds/xfce/xfce-leaves.svg'
+picture-uri-dark='file:///usr/share/backgrounds/xfce/xfce-leaves.svg'
+
+# no reminders to donate to GNOME
+[org.gnome.settings-daemon.plugins.housekeeping]
+donation-reminder-enabled=false
+
+# Files and the file chooser: a tap opens a folder or picks a file; the
+# newest first, so the photo just taken is at the top
+[org.gnome.nautilus.preferences]
+click-policy='single'
+default-sort-order='mtime'
+default-sort-in-reverse-order=true
+
+[org.gtk.gtk4.Settings.FileChooser]
+sort-column='modified'
+sort-order='descending'
+
+# the file indexer (localsearch) works on the charger only
+[org.freedesktop.Tracker3.Miner.Files]
+index-on-battery=false
+index-on-battery-first-time=false

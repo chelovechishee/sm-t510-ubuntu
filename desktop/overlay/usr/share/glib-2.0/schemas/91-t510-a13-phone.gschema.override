@@ -1,0 +1,14 @@
+# SM-T510 (t510-desktop): the extension a13-phone@a13 as a tablet. Its
+# schemas come with it (desktop/extension/schemas). A key the copied
+# schemas do not have yet is skipped by glib-compile-schemas with a warning,
+# so this file may run ahead of the copy.
+
+[org.a13.phone]
+# the device profile: the tablet's sizes, modules and window rules
+# (the phone port's branch claude/tablet-shell)
+device='tablet'
+
+[org.a13.phone.lock-screen]
+# a still picture, never the moving loop: its textures (39 MB) do not fit
+# the tablet's CMA, which had 1 of 256 MB free under load (COUNCIL-T1 12)
+background='still'

@@ -1,0 +1,89 @@
+#!/bin/sh
+# t510-desktop: which desktop the SM-T510 starts, GNOME or Xfce.
+#
+#   t510-desktop status   the display manager and each account's session
+#   t510-desktop gnome    GDM and GNOME (t510-desktop's postinst does this
+#                         when the package comes)
+#   t510-desktop xfce     LightDM and Xfce, as before 0.14.0 (the way back;
+#                         GNOME stays installed: "t510-desktop gnome" again)
+#
+# Both take effect at the next start of the tablet: the desktop that runs
+# now is left alone. For every account (uid 1000 and up, with a login
+# shell) the session is set in AccountsService, which both GDM (Session)
+# and LightDM (XSession) read. The display manager: debconf's
+# shared/default-x-display-manager, /etc/X11/default-display-manager and
+# systemd's display-manager.service, the three places Debian's display
+# managers keep in step.
+set -eu
+
+die() { echo "t510-desktop: $*" >&2; exit 1; }
+
+accounts() {
+	getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 && $7 !~ /(nologin|false)$/ { print $1 }'
+}
+
+# account session: through accounts-daemon when it runs, else its file
+set_session() {
+	u=$1 s=$2
+	A=org.freedesktop.Accounts
+	obj=$(busctl --timeout=20 call $A /org/freedesktop/Accounts $A FindUserByName s "$u" 2>/dev/null |
+		awk '{ print $2 }' | tr -d '"') || obj=
+	if [ -n "$obj" ]; then
+		busctl --timeout=20 call $A "$obj" $A.User SetSession s "$s" &&
+		busctl --timeout=20 call $A "$obj" $A.User SetXSession s "$s" && return 0
+	fi
+	f=/var/lib/AccountsService/users/$u
+	mkdir -p /var/lib/AccountsService/users
+	[ -f "$f" ] || : > "$f"
+	# the two keys right under [User] (a new [User] group if there is none)
+	awk -v s="$s" '
+		/^Session=/ || /^XSession=/ { next }
+		{ print }
+		$0 == "[User]" && !done { print "Session=" s; print "XSession=" s; done = 1 }
+		END { if (!done) { print "[User]"; print "Session=" s; print "XSession=" s } }' "$f" > "$f.new"
+	chmod 600 "$f.new"
+	mv "$f.new" "$f"
+}
+
+session_of() {
+	f=/var/lib/AccountsService/users/$1
+	[ -f "$f" ] && sed -n 's/^Session=//p' "$f" | head -n1
+}
+
+# display manager: package name (gdm3, lightdm), its program, its unit
+set_dm() {
+	pkg=$1 prog=$2 unit=$3
+	[ -x "$prog" ] || die "$pkg is not installed"
+	[ -f "/usr/lib/systemd/system/$unit" ] || die "no $unit"
+	if command -v debconf-set-selections >/dev/null; then
+		echo "$pkg shared/default-x-display-manager select $pkg" | debconf-set-selections
+	fi
+	echo "$prog" > /etc/X11/default-display-manager
+	ln -sf "/usr/lib/systemd/system/$unit" /etc/systemd/system/display-manager.service
+}
+
+[ $# = 1 ] || { sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 1; }
+case $1 in
+status)
+	echo "display manager: $(cat /etc/X11/default-display-manager 2>/dev/null || echo none)" \
+		"(display-manager.service -> $(readlink /etc/systemd/system/display-manager.service 2>/dev/null || echo none))"
+	for u in $(accounts); do echo "$u: $(session_of "$u")"; done
+	exit 0
+	;;
+gnome)
+	[ "$(id -u)" = 0 ] || die "run it with sudo"
+	[ -f /usr/share/wayland-sessions/gnome.desktop ] || die "GNOME's session is not installed (t510-desktop)"
+	set_dm gdm3 /usr/sbin/gdm3 gdm3.service
+	for u in $(accounts); do set_session "$u" gnome; done
+	;;
+xfce)
+	[ "$(id -u)" = 0 ] || die "run it with sudo"
+	[ -f /usr/share/xsessions/xfce.desktop ] || die "Xfce is not installed"
+	set_dm lightdm /usr/sbin/lightdm lightdm.service
+	for u in $(accounts); do set_session "$u" xfce; done
+	;;
+*)
+	die "usage: t510-desktop status | gnome | xfce"
+	;;
+esac
+echo "t510-desktop: $1 from the next start of the tablet"

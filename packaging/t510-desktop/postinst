@@ -1,0 +1,15 @@
+#!/bin/sh
+# t510-desktop: after its files are in place
+set -e
+
+case $1 in
+configure)
+	# the first install: GDM and GNOME from the next start (an upgrade
+	# keeps what its owner chose with t510-desktop gnome|xfce)
+	if [ -z "$2" ]; then
+		/usr/sbin/t510-desktop gnome || echo "t510-desktop: could not switch to GNOME; run: sudo t510-desktop gnome"
+		echo "t510-desktop: GNOME starts at the next restart of the tablet; the way back is: sudo t510-desktop xfce"
+	fi
+	;;
+esac
+exit 0

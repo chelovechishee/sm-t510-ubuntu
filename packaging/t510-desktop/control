@@ -1,0 +1,17 @@
+Package: t510-desktop
+Version: @VERSION@
+Architecture: all
+Maintainer: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: t510-support (>= @VERSION@), gdm3, gnome-shell, gnome-session, gnome-settings-daemon, gnome-control-center, gnome-keyring, libpam-gnome-keyring, iio-sensor-proxy, xdg-desktop-portal-gnome, nautilus, gnome-shell-extension-prefs, fonts-cantarell, adwaita-icon-theme, dconf-cli, libmutter-18-0 (>= @MUTTER@), gir1.2-mutter-18 (>= @MUTTER@)
+Section: misc
+Priority: optional
+Homepage: https://github.com/chelovechishee/sm-t510-ubuntu
+Description: GNOME on the Samsung Galaxy Tab A 10.1 (2019, SM-T510)
+ GNOME Shell on Wayland with GDM, in place of Xfce with LightDM, and the
+ tablet's interface on top of it: the extension a13-phone@a13 of the
+ Galaxy A13 port, set up for a 10" screen in portrait and landscape
+ (swipes, a lock screen with a PIN pad, the power key, ordinary windows).
+ Its defaults: scale 5/3, the screen off after 3 minutes, rotation by a
+ button. Xfce stays installed: "sudo t510-desktop xfce" starts it again
+ from the next start of the tablet.
