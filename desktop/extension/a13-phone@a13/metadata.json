@@ -1,0 +1,14 @@
+{
+  "uuid": "a13-phone@a13",
+  "name": "A13 tablet",
+  "description": "The Galaxy Tab A 10.1 (SM-T510) as a touch tablet: the phone port's interface (swipes, the curtain and PIN pad on the lock screen, the power key, the quick settings) on a 10-inch screen in portrait and landscape, with ordinary GNOME windows",
+  "shell-version": [
+    "50"
+  ],
+  "session-modes": [
+    "user",
+    "unlock-dialog",
+    "gdm"
+  ],
+  "gettext-domain": "a13-phone"
+}
