@@ -5,6 +5,12 @@
 #   t510-kernel           mainline/out/boot-mainline.img; the version is the
 #                         kernel's and its build, 7.3.0+66
 #   t510-archive-keyring  the repository's apt source and public key
+#   t510-desktop          GNOME in place of Xfce: desktop/overlay/ and the
+#                         extension of desktop/extension/ (sync-extension.sh);
+#                         the version is t510-support's
+#   libmutter-18-0, gir1.2-mutter-18
+#                         Ubuntu's mutter with our fixes, copied from
+#                         out/mutter/ (packaging/mutter/build-libmutter.sh)
 # Install them on your own tablet to test them: scripts/publish.sh then
 # publishes exactly these files.
 #
@@ -14,6 +20,11 @@
 # "The signing key"; T510_KEYRING=file for another one).
 #
 # Usage: scripts/make-debs.sh           build them
+#        scripts/make-debs.sh --no-kernel
+#                                       all but t510-kernel (no kernel
+#                                       build at hand, e.g. in a worktree)
+#        MUTTER_DEBS=DIR scripts/make-debs.sh
+#                                       our mutter debs from DIR, not out/mutter
 #        scripts/make-debs.sh --check   only check that out/debs/ holds them,
 #                                       newer than their sources (the image
 #                                       builders ask)
@@ -28,19 +39,22 @@ KEY=${T510_KEYRING:-$P/t510-archive-keyring/t510-archive-keyring.gpg}
 CC=aarch64-linux-gnu-gcc
 
 die() { echo "make-debs: $*" >&2; exit 1; }
+KERNEL=1
 case ${1:-} in
 '') CHECK=0 ;;
 --check) CHECK=1 ;;
+--no-kernel) CHECK=0; KERNEL=0 ;;
 *) sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 1 ;;
 esac
 
 VERSION=$(sed -n 's/^## \([0-9][0-9.]*\) .*/\1/p' "$T/CHANGELOG.md" | head -n1)
 [ -n "$VERSION" ] || die "no '## x.y.z — title' heading in CHANGELOG.md"
 if [ "$CHECK" = 1 ]; then
-	for p in t510-support_"$VERSION"_arm64 t510-kernel_*_arm64 t510-archive-keyring_*_all; do
+	for p in t510-support_"$VERSION"_arm64 t510-desktop_"$VERSION"_all t510-kernel_*_arm64 t510-archive-keyring_*_all \
+		"libmutter-18-0_*+t510.*_arm64" "gir1.2-mutter-18_*+t510.*_arm64"; do
 		ls "$O"/$p.deb >/dev/null 2>&1 || die "no $p.deb in $O: run scripts/make-debs.sh"
 	done
-	n=$(find "$T/overlay" "$T/packaging" "$T/tools/longpress.c" \
+	n=$(find "$T/overlay" "$T/desktop" "$T/packaging" "$T/tools/longpress.c" \
 		"$T/tools/nograb.c" "$T/tools/noblank.c" "$T/tools/camera.c" \
 		"$T/tools/camera-enhance.c" "$T/tools/camera-enhance.h" "$BOOT" -type f -newer "$(ls -tr "$O"/t510-*.deb | head -n1)" -print -quit)
 	[ -z "$n" ] || die "the packages in $O are older than ${n#"$T"/}: run scripts/make-debs.sh"
@@ -78,7 +92,7 @@ build() {
 }
 
 # only our own packages: libcamera's come from camera/build-libcamera.sh
-rm -f "$O"/t510-*.deb
+rm -f "$O"/t510-*.deb "$O"/libmutter-18-0_*.deb "$O"/gir1.2-mutter-18_*.deb
 mkdir -p "$O"
 
 # --- t510-support
@@ -114,7 +128,41 @@ install -m 755 "$P/t510-support/postinst" "$P/t510-support/postrm" "$S/DEBIAN/"
 chmod 755 "$S/DEBIAN/preinst"
 build "$S" "$P/t510-support/control" -e "s/@VERSION@/$VERSION/"
 
+# --- t510-desktop: GNOME, and the extension as the tablet's copy
+MUTTER=$(ls "${MUTTER_DEBS:-$T/out/mutter}"/libmutter-18-0_*+t510.*_arm64.deb 2>/dev/null | sort -V | tail -n1)
+[ -n "$MUTTER" ] && [ -f "${MUTTER/libmutter-18-0_/gir1.2-mutter-18_}" ] ||
+	die "no libmutter-18-0 and gir1.2-mutter-18 in ${MUTTER_DEBS:-out/mutter}: run packaging/mutter/build-libmutter.sh"
+MVER=$(dpkg-deb -f "$MUTTER" Version)
+cp "$MUTTER" "${MUTTER/libmutter-18-0_/gir1.2-mutter-18_}" "$O/"
+E=$T/desktop/extension
+[ -f "$E/a13-phone@a13/metadata.json" ] || die "no extension in desktop/extension: run desktop/sync-extension.sh"
+S=$W/t510-desktop
+mkdir -p "$S"
+cp -a "$T/desktop/overlay/." "$S/"
+install -d "$S/usr/share/gnome-shell/extensions"
+cp -a "$E/a13-phone@a13" "$S/usr/share/gnome-shell/extensions/"
+install -m 644 "$E/SOURCE" "$S/usr/share/gnome-shell/extensions/a13-phone@a13/SOURCE"
+install -m 644 "$E"/schemas/*.gschema.xml "$S/usr/share/glib-2.0/schemas/"
+for po in "$E"/po/*.po; do
+	[ -f "$po" ] || continue
+	lang=$(basename "$po" .po)
+	install -d "$S/usr/share/locale/$lang/LC_MESSAGES"
+	msgfmt -c -o "$S/usr/share/locale/$lang/LC_MESSAGES/a13-phone.mo" "$po"
+done
+# the schemas and our overrides compile together (a key of the override the
+# copied schemas lack is only a warning: the extension may lag behind)
+glib-compile-schemas --dry-run "$S/usr/share/glib-2.0/schemas" ||
+	die "desktop: the schemas or overrides do not compile"
+find "$S" -type d -exec chmod 755 {} +
+find "$S" -type f -exec chmod 644 {} +
+chmod 755 "$S/usr/sbin/t510-desktop"
+mkdir -p "$S/DEBIAN"
+(cd "$S" && find etc -type f | sort | sed 's|^|/|') > "$S/DEBIAN/conffiles"
+install -m 755 "$P/t510-desktop/postinst" "$P/t510-desktop/prerm" "$S/DEBIAN/"
+build "$S" "$P/t510-desktop/control" -e "s/@VERSION@/$VERSION/g" -e "s/@MUTTER@/$MVER/g"
+
 # --- t510-kernel: the boot image of the kernel tree as it is built now
+if [ "$KERNEL" = 1 ]; then
 IMAGE=$K/arch/arm64/boot/Image
 [ -f "$BOOT" ] && [ -f "$IMAGE" ] || die "no kernel build (README.md, \"Building\")"
 n=$(find "$K/.config" "$IMAGE" "$T/initramfs" "$T/tools/charger.c" \
@@ -151,6 +199,7 @@ install -D -m 644 "$BOOT" "$S/usr/lib/t510/boot-mainline.img"
 install -D -m 755 "$P/t510-kernel/postinst" "$S/DEBIAN/postinst"
 build "$S" "$P/t510-kernel/control" -e "s/@VERSION@/$KVER+$BUILD/" \
 	-e "s/@KERNEL@/$KVER/" -e "s/@BUILD@/$BUILD/"
+fi
 
 # --- t510-archive-keyring
 S=$W/t510-archive-keyring

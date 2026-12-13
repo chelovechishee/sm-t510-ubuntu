@@ -10,6 +10,43 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
+## 0.14.0 — GNOME in place of Xfce (build #97)
+
+Not published yet: a test build for the owner's tablet.
+
+- The desktop becomes GNOME on Wayland with GDM, with the interface of the
+  Galaxy A13 port on top of it, set up for a 10" screen: swipes, a lock
+  screen with a clock and a PIN pad, the power key (a short press locks
+  and turns the screen off, a long one asks to power off), the quick
+  settings, ordinary windows with maximize and close (a double tap on a
+  header maximizes), one workspace, the screen off after 3 minutes, and
+  on battery sleep after 5. The screen turns by a button that shows when
+  the tablet is turned; the quick settings can make it turn by itself.
+  Everything is at scale 5/3 (720 x 1152 points in portrait); the text a
+  bit larger than GNOME's (1.4), changed with the slider in the quick
+  settings.
+- It comes by `sudo apt upgrade` as usual: once that update is done,
+  t510-support installs the new package t510-desktop in the background
+  (about 85 packages, 27 MB to download, ~100 MB on the disk; GNOME's
+  recommended extras, a web engine, a media server and remote desktop
+  among them, are left out). GNOME starts at the next restart of the
+  tablet. `systemctl status t510-desktop-install` shows how far it is.
+- Xfce stays installed. `sudo t510-desktop xfce` starts LightDM and Xfce
+  again from the next restart, `sudo t510-desktop gnome` GNOME;
+  `t510-desktop status` tells which one is set.
+- A tablet that runs the GNOME trial of December (gnome-trial-install.sh)
+  needs `sudo gnome-trial-remove.sh` first: until then the switch waits.
+- The account password may be a PIN of six digits or more, as on the
+  phone; a password with letters works on the PIN pad through its «АБВ»
+  key.
+- mutter, GNOME's window manager, is our build (50.1-0ubuntu2.6+t510.1):
+  Ubuntu's with two fixes from the phone port, a crash when a touch
+  started on a surface that went away, and menus that fit nowhere on the
+  screen.
+- `t510-rotate` (Xfce's rotation, which restarts the session) refuses to
+  run when the display manager is not LightDM: GNOME turns the screen
+  itself.
+
 ## 0.13.0 — the tablet as a USB disk, a charging screen (build #97)
 
 - A charger plugged into a tablet that is off no longer starts the

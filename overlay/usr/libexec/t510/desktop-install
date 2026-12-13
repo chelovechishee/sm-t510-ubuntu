@@ -1,0 +1,22 @@
+#!/bin/sh
+# t510-desktop-install.service: t510-desktop with apt, once, without
+# recommends (the unit says why). One apt at a time: the lock file that
+# t510-update and t510-chrome share, then dpkg's own lock (up to 15 min,
+# while the update that started this finishes)
+set -eu
+MARK=/var/lib/t510/desktop-installed
+APT="flock /run/lock/t510-apt apt-get -o DPkg::Lock::Timeout=900 -o Dpkg::Options::=--force-confold"
+
+installed() { dpkg-query -W -f='${db:Status-Abbrev}' t510-desktop 2>/dev/null | grep -q '^ii'; }
+done_() { mkdir -p "$(dirname "$MARK")"; touch "$MARK"; exit 0; }
+
+installed && done_
+# the package lists of the update that brought this have t510-desktop; an
+# older list (this unit retried after a boot) is refreshed first
+if ! apt-cache show t510-desktop >/dev/null 2>&1; then
+	$APT update --error-on=any
+fi
+$APT -y --no-install-recommends install t510-desktop
+installed && done_
+echo "t510-desktop is not installed" >&2
+exit 1

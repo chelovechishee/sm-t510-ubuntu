@@ -12,4 +12,5 @@ Description: Ubuntu on the Samsung Galaxy Tab A 10.1 (2019, SM-T510)
  The tablet's services, udev rules and settings: USB networking, display
  and rotation, audio, firmware from the VENDOR partition, power key,
  long-press right click, word suggestions on the on-screen keyboard, Xfce
- defaults for a touch screen.
+ defaults for a touch screen. From 0.14.0 it installs GNOME in place of
+ Xfce once (t510-desktop, without the packages GNOME only recommends).

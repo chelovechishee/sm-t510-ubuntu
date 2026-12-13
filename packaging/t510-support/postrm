@@ -4,7 +4,8 @@ set -e
 
 UNITS="usb-gadget.service resize-rootfs.service boot-ok.service
 	t510-firmware.service t510-firmware-fetch.service t510-audio.service
-	zram-manual.service t510-chrome.service t510-update.service"
+	zram-manual.service t510-chrome.service t510-update.service
+	t510-desktop-install.service"
 
 undivert() {
 	dpkg-divert --package t510-support --rename --remove "$1" >/dev/null
@@ -16,6 +17,9 @@ dpkg-maintscript-helper rm_conffile /etc/xdg/xdg-xfce/autostart/blueman.desktop 
 # udev's v4l_id runs again: the mask was for the cameras of Samsung's 4.4
 # kernel, which crashed on it
 dpkg-maintscript-helper rm_conffile /etc/udev/rules.d/60-persistent-v4l.rules 0.13.0~ t510-support -- "$@"
+# GNOME is the desktop from 0.14.0: the pin that kept it out goes
+# (preferences.d/t510-gnome keeps only Ubuntu's session out)
+dpkg-maintscript-helper rm_conffile /etc/apt/preferences.d/no-gnome 0.14.0~ t510-support -- "$@"
 
 case $1 in
 remove)

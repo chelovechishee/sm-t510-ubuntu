@@ -1,0 +1,27 @@
+[Unit]
+Description=Install GNOME in place of Xfce (t510-desktop, once)
+# 0.14.0: the desktop becomes GNOME. t510-support's update starts this;
+# it installs t510-desktop with apt once that update is done (it waits for
+# apt's lock), without the packages GNOME only recommends: with them apt
+# would bring about 80 more (a web engine, a media server, remote desktop),
+# which the tablet's 2 GB do not need. The new desktop starts at the next
+# restart. Removing t510-desktop later is the owner's choice: it does not
+# come back (/var/lib/t510/desktop-installed)
+ConditionPathExists=!/var/lib/t510/desktop-installed
+# the GNOME trial of 2026-12 (gnome-trial-install.sh) has to go first: its
+# removal takes the GNOME packages with it
+ConditionPathExists=!/var/lib/t510-gnome-trial/state
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+Environment=DEBIAN_FRONTEND=noninteractive
+ExecStart=/usr/libexec/t510/desktop-install
+TimeoutStartSec=90min
+Restart=on-failure
+RestartSec=5min
+
+[Install]
+WantedBy=multi-user.target

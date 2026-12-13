@@ -1,0 +1,13 @@
+# GNOME is the tablet's desktop from 0.14.0 (t510-desktop). Its session is
+# GNOME's own: Ubuntu's (ubuntu-session) would bring Ubuntu's dock, desktop
+# icons and tray icons, none of which belong on this tablet
+Package: ubuntu-session
+Pin: release a=*
+Pin-Priority: -1
+
+# Our build of mutter (packaging/mutter: the touch grab crash fix) stays,
+# also when Ubuntu publishes a newer one of its own, until it is rebuilt
+# on top of that
+Package: libmutter-18-0 gir1.2-mutter-18
+Pin: origin chelovechishee.github.io
+Pin-Priority: 1001

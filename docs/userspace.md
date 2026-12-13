@@ -27,6 +27,11 @@
 | panel launchers given as bare names of `NoDisplay` entries are dropped (xfce4-panel looks them up among visible menu items) | `default.xml` names our launchers by full path |
 | left/right speakers depend on the rotation | `t510-rotate` rewrites the channel order in `t510-audio.conf` |
 | Android partitions show up on the desktop | `80-t510-udisks.rules`: `UDISKS_IGNORE` for `mmcblk0*` (the microSD card is shown) |
+| GNOME in place of Xfce (0.14.0) comes by `apt upgrade`, but the old pin `no-gnome` is read when apt plans, and installed tablets have recommends on (~130 packages, pulseaudio removed) | `t510-support` 0.14.0 drops the pin (`rm_conffile`) and starts `t510-desktop-install.service`, which installs `t510-desktop` once after the update with `--no-install-recommends` (the lock of `t510-update`, then dpkg's) |
+| gdm3's install leaves LightDM the display manager when it runs non-interactively | `t510-desktop gnome` (the package's first install) sets debconf, `/etc/X11/default-display-manager` and `display-manager.service`, and each account's session in AccountsService; `t510-desktop xfce` is the way back. Both from the next start |
+| mutter needs a monitor configuration for a fractional scale on the login screen too | `/etc/xdg/monitors.xml`: DSI-1 at 5/3 (720x1152 points), `scale-monitor-framebuffer` on |
+| blueman's tray applet starts in GNOME too (61 MB, no tray there) | a drop-in for `app-blueman@autostart.service` skips it when `XDG_CURRENT_DESKTOP` has GNOME |
+| `t510-rotate` restarts LightDM | it refuses when GDM is the display manager: GNOME turns the screen itself |
 
 ## Sound
 

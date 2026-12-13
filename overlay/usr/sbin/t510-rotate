@@ -207,6 +207,15 @@ def main():
     if want == "refresh":
         write_configs(current())
         return
+    # GNOME (GDM, t510-desktop) turns the screen itself; the restart below
+    # is LightDM's and would end the GNOME session for nothing
+    try:
+        with open("/etc/X11/default-display-manager") as f:
+            dm = f.read().strip()
+    except OSError:
+        dm = ""
+    if dm and os.path.basename(dm) != "lightdm":
+        sys.exit("t510-rotate: the desktop is not Xfce with LightDM: GNOME turns the screen itself")
     if want == "next":
         cur = current()
         want = CYCLE[(CYCLE.index(cur) + 1) % len(CYCLE)] if cur in CYCLE else CYCLE[1]
