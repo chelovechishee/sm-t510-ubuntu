@@ -323,17 +323,55 @@ rounded corners are blurred squares: `dFdx`/`dFdy`/`fwidth` return `-value`
 derivatives with `CLPER_OLD.i32`, which always gives 0 on the G71 r0p0 —
 tested with our own lane, lane 0, an index without byte replication
 (`bi_imm_u8` → `#0x1010101`) and swapped operands; the encoding was worked out
-on the G72, and Panfrost does not officially support the G71. The change
-`gpu/mesa-26.0.8-g71-zero-derivatives.patch` (quirk `BIFROST_NO_CLPER`,
-derivative = 0: `fwidth` antialiasing becomes a sharp edge) fixes the corners,
-but GTK4 on GL also loses text, so the system Mesa is not replaced: GTK4 draws
-in software (`GSK_RENDERER=cairo` in `/etc/environment`); Chrome (Skia) draws
-correctly. Building `libgallium` of the same version (Panfrost + softpipe, no
-LLVM) — `gpu/build-mesa.sh` on a PC: native `mesa_clc`/`panfrost_compile`
-(llvm/clang/libclc/SPIRV-LLVM-Translator/spirv-tools-dev 21), then a cross
-build with arm64 `-dev` packages (libdrm, expat, zlib, zstd, xcb/X11, wayland,
-wayland-egl-backend, glvnd); test without replacing it through
-`LD_LIBRARY_PATH`.
+on the G72, and Panfrost does not officially support the G71. Derivatives of
+0 are not enough: GTK4's GL renderer computes glyph and rectangle coverage as
+`size / fwidth(pos)`, so with 0 every glyph has the alpha 0/0 = NaN and text
+disappears (corners, `distance / fwidth`, turn into sharp edges and look
+right).
+
+`packaging/mesa/mesa-26.2-g71-derivatives.patch` (Ubuntu's Mesa 26.2.4)
+computes derivatives without a lane exchange on the G71 (quirk
+`BIFROST_NO_CLPER`, the NIR pass `bifrost_nir_lower_derivatives.c`): the
+operand of each `ddx`/`ddy` is evaluated a second time as the neighbouring
+pixel of the quad would, by cloning the instructions it is made of.
+Varyings are interpolated at two explicit positions inside the pixel (the
+hardware clamps an explicit position to the pixel, so it cannot interpolate
+at the neighbour) and extrapolated to the neighbour's centre;
+perspective-correct ones through `v/w` and `1/w`, which are linear on the
+screen, so the result is exact. `gl_FragCoord` moves by a pixel, the point
+coordinate is extrapolated, uniform values, flat varyings and per-primitive
+values stay, texture samples and loads from read-only memory run again
+with the neighbour's coordinates. The difference has the sign of a fine
+derivative in both pixels of a pair. What cannot be evaluated for another
+pixel (a phi of divergent values, i.e. a value built in a loop or a
+divergent branch; memory the shader writes) keeps the derivative 0, and the
+derivative of `gl_FragCoord.z` is 0. `BIFROST_DERIV_DEBUG=1` prints how many
+were lowered per shader.
+
+`tools/gpu/gles-deriv-exact.c` compares `dFdx`/`dFdy`/`fwidth` against the
+difference of neighbouring pixels for 20 kinds of operand (varyings with
+every interpolation, `gl_FragCoord`, mediump, textures, branches, point
+sprites, nested derivatives): all agree to ~1e-5 relative (fp16 precision
+for mediump), but the loop (0, as said). GTK4 4.22's GL renderer
+(`tools/gpu/gsk-testnodes.py`, `tools/gpu/gsk-render-all.sh`: text,
+rounded clips, borders, shadows, gradients, blur, masks, paths, transforms)
+then draws what cairo draws, mean difference 0.2–0.3 of 255 (glyph
+rasterisation); Ubuntu's Mesa: 27–47, text gone. The pass costs ~1–2 ms on a
+full-screen GSK frame (28 ms vs 26–27). panvk refuses v6 ("not
+well-tested"), so GTK's Vulkan renderer is not an option; GTK falls back to
+GL.
+
+`packaging/mesa/build-mesa.sh` builds it on a PC without root: Ubuntu's
+source, the patch, native `mesa_clc`/`panfrost_compile`
+(llvm/clang/libclc/SPIRV-LLVM-Translator/spirv-tools-dev 21), a cross
+build of `libgallium` for arm64 (Panfrost, llvmpipe, softpipe; LLVM 22 for
+arm64 from Ubuntu's packages, its `llvm-config` through qemu) with arm64
+`-dev` packages (libdrm, expat, zlib, zstd, xcb/X11, wayland,
+wayland-egl-backend, glvnd), then Ubuntu's six arm64 packages around it as
+`26.2.4-1ubuntu1~26.04.1+t510.1`. Until those are installed, GTK4 draws in
+software (`GSK_RENDERER=cairo` in `/etc/environment`); Chrome (Skia) draws
+correctly either way. Test without installing: the library in a directory
+of its own and `LD_LIBRARY_PATH`.
 
 Panfrost buffers are pinned in memory: a game that loads more than ~1.3 GB into
 the GPU runs into the OOM killer with 2 GB.

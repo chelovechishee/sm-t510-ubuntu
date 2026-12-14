@@ -59,8 +59,9 @@ What changed between versions: [CHANGELOG.md](CHANGELOG.md).
 | Other | microSD (UHS-I), clock (RTC in the PMIC over the SPEEDY bus, wakes the tablet), network printing |
 
 **Not working yet:** Bluetooth calls (the headset profile: the firmware sends call audio to the
-audio DSP). Shader derivatives are broken on the G71, so
-GTK4 draws with cairo (`GSK_RENDERER=cairo`).
+audio DSP). Shader derivatives are broken in Ubuntu's Mesa on the G71, so
+GTK4 draws with cairo (`GSK_RENDERER=cairo`); our Mesa build with a fix
+(`packaging/mesa/`) is being tested.
 
 ## Using the tablet
 
@@ -333,9 +334,11 @@ What the version numbers mean and how updates are made:
 - `initramfs/init` — boots Ubuntu, rescue mode, the charging screen.
 - `overlay/` — the files of the package `t510-support` (services, udev rules,
   the Xfce defaults kept for `t510-desktop xfce`); `packaging/` — the
-  packages' control files and install scripts; `image/` — files only the
-  system image gets (they change on the tablet: rotation, hardware name;
-  the first start's account setup and language packs);
+  packages' control files and install scripts, and the builds of the
+  Ubuntu packages we patch (mutter, Settings, Snapshot, Resources, Mesa);
+  `image/` — files only the system image gets (they change on the tablet:
+  rotation, hardware name; the first start's account setup and language
+  packs);
   `scripts/` — packages, the apt repository, building and seeding the system
   image, firmware, helpers.
 - `desktop/` — the GNOME desktop's files (`overlay/`) and the tablet's copy of
@@ -344,8 +347,8 @@ What the version numbers mean and how updates are made:
   (`overlay/`); `face/` — face unlock; `words/` — the tablet's copy of the
   phone port's word engine for the keyboard (`phone/`, `sync-words.sh`).
 - `tools/` — our programs (`charger.c` for the initramfs) and
-  development tools (SPEEDY, ACPM, DSI, ASoC); `tools/gpu/` — GLES tests.
-- `gpu/` — the Mesa patch for derivatives on the G71 and a Mesa build to test it.
+  development tools (SPEEDY, ACPM, DSI, ASoC); `tools/gpu/` — GLES and GTK
+  renderer tests.
 
 ## Thanks
 
