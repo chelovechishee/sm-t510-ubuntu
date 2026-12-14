@@ -7,7 +7,9 @@
 # A version once published is never replaced: the same version with other
 # contents is refused (raise the version), the same files are skipped. Each
 # package keeps its last few versions, so `apt install t510-kernel=VERSION`
-# can go back. The indexes are signed with the key of t510-archive-keyring;
+# can go back; versions older than a package's line in WITHDRAWN leave the
+# repository for good (t510-kernel before 7.3.0+103.1: their boot images
+# carry minimal_sboot_wrapper, which has no licence). The indexes are signed with the key of t510-archive-keyring;
 # gpg asks for its passphrase. The repository's branch holds one commit, the
 # current state: old packages do not pile up in its history.
 #
@@ -24,6 +26,8 @@ URL=https://chelovechishee.github.io/sm-t510-ubuntu-apt
 KEY=${T510_KEYRING:-$T/packaging/t510-archive-keyring/t510-archive-keyring.gpg}
 SUITE=resolute
 KEEP=3
+# PACKAGE VERSION: every published version of PACKAGE older than VERSION goes
+WITHDRAWN="t510-kernel 7.3.0+103.1"
 PUSH=1
 
 die() { echo "publish: $*" >&2; exit 1; }
@@ -81,6 +85,26 @@ for deb in "$D"/*.deb; do
 			rm "$f"
 		done
 done
+# withdrawn versions: removed whether or not a new one came with this run
+while read -r name min; do
+	[ -n "$name" ] || continue
+	# never leave the package without a version apt can install
+	have=0
+	for f in "$A/pool/main/${name:0:1}/$name"/*.deb; do
+		if [ -f "$f" ] && dpkg --compare-versions "$(dpkg-deb -f "$f" Version)" ge "$min"; then
+			have=1
+		fi
+	done
+	[ "$have" = 1 ] || die "no $name $min or newer to publish (out/debs): its older versions are withdrawn"
+	for f in "$A/pool/main/${name:0:1}/$name"/*.deb; do
+		[ -f "$f" ] || continue
+		v=$(dpkg-deb -f "$f" Version)
+		dpkg --compare-versions "$v" lt "$min" || continue
+		echo "  $name $v: removed (withdrawn: older than $min)"
+		rm "$f"
+		added=$((added + 1))
+	done
+done <<< "$WITHDRAWN"
 # a run stopped before its push (no "yes", no network) left work to finish
 unpushed() {
 	[ -n "$(git -C "$A" status --porcelain)" ] && return 0
