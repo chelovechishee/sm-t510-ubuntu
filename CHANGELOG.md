@@ -28,6 +28,9 @@ Test builds for the owner's tablet.
   a new install takes them once the first time it is online
   (a13-first-update, in place of t510-update.service). The update
   notifier no longer starts with GNOME (32 MB) and nothing pops up.
+- An app's window opens maximized, filling the screen below the top
+  bar; dialogs keep their size, and a window un-maximized by hand stays
+  so (the extension, phone port 8e6b395).
 - The on-screen keyboard suggests words, as on the phone: three words
   over the keys while typing and the next word after a space, a mistyped
   word corrected at the space (backspace undoes it), in Russian and
