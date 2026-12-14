@@ -79,8 +79,9 @@ that is libcamera, `0.7.0-1ubuntu2+t510.6`, and mutter,
 needs our rebuild on top (`camera/build-libcamera.sh`: its comments say what
 it needs), or the tablets keep the old one; `make-debs.sh` leaves those
 packages in `out/debs/`, and `publish.sh` publishes them with ours. Avoid
-more of these while there is another way (a Mesa with
-`gpu/mesa-26.0.8-g71-zero-derivatives.patch`, say).
+more of these while there is another way. Mesa
+(`packaging/mesa/build-mesa.sh`, derivatives on the G71) is one more
+candidate: six of Ubuntu's packages, and Ubuntu updates Mesa often.
 
 ## A fix, step by step
 
