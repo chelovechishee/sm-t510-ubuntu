@@ -1,4 +1,4 @@
-# SM-T510 (t510-desktop): the extension a13-phone@a13 as a tablet. Its
+# SM-T510 (t510-shell): the extension a13-phone@a13 as a tablet. Its
 # schemas come with it (desktop/extension/schemas). A key the copied
 # schemas do not have yet is skipped by glib-compile-schemas with a warning,
 # so this file may run ahead of the copy.

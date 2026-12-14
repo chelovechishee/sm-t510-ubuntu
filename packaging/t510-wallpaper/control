@@ -1,0 +1,17 @@
+Package: t510-wallpaper
+Version: @VERSION@
+Architecture: all
+Maintainer: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Installed-Size: @SIZE@
+Replaces: t510-desktop (<< @MODULES@)
+Breaks: t510-desktop (<< @MODULES@)
+Section: graphics
+Priority: optional
+Homepage: https://github.com/chelovechishee/sm-t510-ubuntu
+Description: the lock screen's own backgrounds for the SM-T510 tablet
+ The moving loops (ripples, mist) and the still picture of the lock
+ screen of the a13-phone@a13 extension, made from numbers by
+ desktop/a13-wallpaper-loops (no photo, no video of anyone). Its own
+ version, raised only when the loops change, so that an update of the
+ rest does not download them again.
+ Up to 0.14.x part of t510-desktop.

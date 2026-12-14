@@ -1,0 +1,21 @@
+Package: t510-shell
+Version: @VERSION@
+Architecture: all
+Maintainer: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: gnome-shell, python3, python3-gi, gir1.2-gstreamer-1.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-plugins-good, dbus, polkitd, t510-wallpaper (>= @WALLPAPER@)
+Replaces: t510-desktop (<< @MODULES@)
+Breaks: t510-desktop (<< @MODULES@)
+Section: gnome
+Priority: optional
+Homepage: https://github.com/chelovechishee/sm-t510-ubuntu
+Description: the tablet's interface on GNOME Shell (the extension a13-phone@a13)
+ The extension a13-phone@a13 of the Galaxy A13 port, the tablet's copy
+ (desktop/extension, its source commit in SOURCE), set up for a 10" screen
+ in portrait and landscape: swipes, a lock screen with a PIN pad and its
+ own moving backgrounds, the power key, the on-screen keyboard, the top
+ bar and its stats panel, ordinary windows. With its settings' schemas,
+ the tablet's defaults for them, its Russian translation, the stats
+ panel's root helper (a13-gpu-top: the GPU's load and the apps on it) and
+ a13-wallpaper-import (a person's video or picture for the lock screen).
+ Up to 0.14.x part of t510-desktop.

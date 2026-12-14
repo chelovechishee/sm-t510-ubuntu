@@ -1,0 +1,25 @@
+#!/bin/sh
+# t510-updates: after its files are in place
+set -e
+
+case $1 in
+configure | abort-upgrade | abort-deconfigure | abort-remove)
+	# t510-support's t510-update.service (up to 0.14.x) brought a new
+	# install up to date once: what it did counts as a13-first-update's run
+	if [ -e /var/lib/t510/updated ] && [ ! -e /var/lib/a13-first-update/done ]; then
+		mkdir -p /var/lib/a13-first-update
+		date -u +%Y-%m-%dT%H:%M:%SZ > /var/lib/a13-first-update/done
+	fi
+	# enabled on the first install, then as the system left it (it turns
+	# itself off after its run; deb-systemd-helper keeps that state)
+	u=a13-first-update.service
+	deb-systemd-helper unmask "$u" >/dev/null || true
+	if deb-systemd-helper --quiet was-enabled "$u"; then
+		deb-systemd-helper enable "$u" >/dev/null || true
+	else
+		deb-systemd-helper update-state "$u" >/dev/null || true
+	fi
+	[ -d /run/systemd/system ] && systemctl --system daemon-reload >/dev/null || true
+	;;
+esac
+exit 0

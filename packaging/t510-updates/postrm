@@ -1,0 +1,18 @@
+#!/bin/sh
+# t510-updates: after its files are gone
+set -e
+
+u=a13-first-update.service
+case $1 in
+remove)
+	[ -d /run/systemd/system ] && systemctl --system daemon-reload >/dev/null || true
+	deb-systemd-helper mask "$u" >/dev/null || true
+	;;
+purge)
+	deb-systemd-helper purge "$u" >/dev/null || true
+	deb-systemd-helper unmask "$u" >/dev/null || true
+	# the snapshots of /var/backups/a13-updates stay: they hold a copy of /etc
+	rm -rf /var/lib/a13-first-update
+	;;
+esac
+exit 0

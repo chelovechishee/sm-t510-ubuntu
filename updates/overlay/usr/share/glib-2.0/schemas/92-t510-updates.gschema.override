@@ -1,0 +1,10 @@
+# t510-updates, as the phone port's 93-a13-portrait.gschema.override: updates
+# are installed by themselves on the charger (unattended-upgrades,
+# /etc/apt/apt.conf.d/52t510-unattended-upgrades), so update-notifier
+# neither announces available updates nor starts Software Updater by itself
+# every 7 days. It no longer starts with the session at all
+# (/etc/xdg/xdg-gnome/autostart/update-notifier.desktop); these keys hold
+# if it is run.
+[com.ubuntu.update-notifier]
+no-show-notifications=true
+regular-auto-launch-interval=36500

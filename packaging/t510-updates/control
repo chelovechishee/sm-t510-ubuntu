@@ -1,0 +1,18 @@
+Package: t510-updates
+Version: @VERSION@
+Architecture: all
+Maintainer: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: apt, unattended-upgrades, powermgmt-base, python3, zstd, network-manager, systemd
+Section: admin
+Priority: optional
+Homepage: https://github.com/chelovechishee/sm-t510-ubuntu
+Description: automatic updates of the SM-T510 tablet, as on the phone port
+ Updates install by themselves while the tablet is on the charger and not
+ on a metered connection: Ubuntu's security updates and every update of
+ this project (unattended-upgrades with the project's repository among its
+ origins), never a restart. Before each run the package versions and /etc
+ are kept (a13-update-snapshot); "sudo a13-updates" shows what changed and
+ goes back. A new install takes the updates once, the first time it is
+ online (a13-first-update). Ubuntu's update notifier no longer starts with
+ GNOME. The mechanism is the SM-A137F phone port's, the same files.

@@ -10,6 +10,25 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
+## 0.15.0 — modules, and updates as on the phone (build #100)
+
+Test builds for the owner's tablet.
+
+- The desktop comes in modules, as the phone port's: t510-desktop keeps
+  GNOME and the session's settings and depends on t510-shell (the
+  extension, its stats panel's helper, the lock screen's import),
+  t510-battery (Settings > Battery and its sampler) and t510-wallpaper
+  (the lock screen's loops, with a version of their own: an update of the
+  rest no longer downloads their 12 MB again). The files keep their
+  places; apt full-upgrade from 0.14.x moves them to the new packages.
+- Updates as on the phone (t510-updates, the phone port's files): they
+  install by themselves on the charger and not on a metered connection,
+  ours and Ubuntu's security updates, after a snapshot of the package
+  versions and /etc (`sudo a13-updates` shows what changed and goes back);
+  a new install takes them once the first time it is online
+  (a13-first-update, in place of t510-update.service). The update
+  notifier no longer starts with GNOME (32 MB) and nothing pops up.
+
 ## 0.14.7 — Resources for the tablet's chip (build #100)
 
 Test builds for the owner's tablet, still as 0.14.x.

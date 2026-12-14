@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=update-notifier
+# t510-updates: not started with GNOME (XDG_CONFIG_DIRS of the GNOME
+# session puts /etc/xdg/xdg-gnome before /etc/xdg). Updates install by
+# themselves on the charger (52t510-unattended-upgrades); its notices and
+# Software Updater's window have nothing to offer here. It stays runnable.
+Hidden=true

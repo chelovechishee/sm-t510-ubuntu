@@ -1,0 +1,19 @@
+Package: t510-battery
+Version: @VERSION@
+Architecture: all
+Maintainer: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: python3, systemd
+Replaces: t510-desktop (<< @MODULES@)
+Breaks: t510-desktop (<< @MODULES@)
+Section: misc
+Priority: optional
+Homepage: https://github.com/chelovechishee/sm-t510-ubuntu
+Description: battery use by app on the SM-T510 tablet (Settings > Battery)
+ A sample of the battery's and the apps' counters every 15 minutes of
+ awake time and at the screen's, the apps' and the charger's changes (a
+ user timer, and the shell's extension), and a13-battery-report, which
+ turns them into what used the battery: the screen, the apps, the
+ network. Settings shows its Battery page while this is installed. The
+ tablet's power figures (power_t510.py) with the phone port's code.
+ Up to 0.14.x part of t510-desktop.

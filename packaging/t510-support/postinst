@@ -6,11 +6,12 @@ set -e
 # owner disabled stays off (deb-systemd-helper keeps that state)
 UNITS="usb-gadget.service resize-rootfs.service boot-ok.service
 	t510-firmware.service t510-firmware-fetch.service t510-audio.service
-	zram-manual.service t510-chrome.service t510-update.service
-	t510-desktop-install.service"
+	zram-manual.service t510-chrome.service t510-desktop-install.service"
 # units for Samsung's 4.4 kernel (its framebuffer and low-memory killer),
-# in the package up to 0.12.3: the links that enabled them go with them
-GONE="t510-display.service t510-no-lmk.service"
+# in the package up to 0.12.3, and the first update of a new install up to
+# 0.14.x (t510-update.service: t510-updates' a13-first-update, the phone
+# port's, does it now): the links that enabled them go with them
+GONE="t510-display.service t510-no-lmk.service t510-update.service"
 
 # blueman's applet (tray icon, pairing agent) starts again now that there is
 # Bluetooth: 0.7.0-0.9.0 hid it with this file

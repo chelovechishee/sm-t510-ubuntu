@@ -5,12 +5,25 @@
 #   t510-kernel           mainline/out/boot-mainline.img; the version is the
 #                         kernel's and its build, 7.3.0+66
 #   t510-archive-keyring  the repository's apt source and public key
-#   t510-desktop          GNOME in place of Xfce: desktop/overlay/ and the
-#                         extension of desktop/extension/ (sync-extension.sh)
+#   t510-updates          the automatic updates, the phone port's mechanism
+#                         (updates/phone, updates/sync-updates.sh) with the
+#                         tablet's own settings (updates/overlay)
+#   t510-desktop          GNOME in place of Xfce: desktop/overlay/ but what
+#                         goes to the three packages below; depends on them
+#   t510-shell            the extension of desktop/extension/ (sync-extension.sh)
 #                         with its root helper a13-gpu-top (desktop/extension/system/),
-#                         the lock screen's own loops (desktop/a13-wallpaper-loops,
-#                         made here: needs python3-numpy); the version is
-#                         t510-support's
+#                         its schemas' defaults (91-t510-a13-phone) and
+#                         a13-wallpaper-import
+#   t510-battery          the battery's use by app (a13-battery-report, its
+#                         sampler and timer)
+#   t510-wallpaper        the lock screen's own loops (desktop/a13-wallpaper-loops,
+#                         made here: needs python3-numpy); its own version,
+#                         packaging/t510-wallpaper/version: raise it when the
+#                         loops change (publish.sh refuses a published
+#                         version with other contents)
+#                         All but t510-wallpaper have t510-support's version.
+#                         The desktop's three came out of t510-desktop with
+#                         0.15.0 (MODULES: their Replaces and Breaks)
 #   libmutter-18-0, gir1.2-mutter-18
 #                         Ubuntu's mutter with our fixes, copied from
 #                         out/mutter/ (packaging/mutter/build-libmutter.sh)
@@ -74,14 +87,23 @@ esac
 
 VERSION=$(sed -n 's/^## \([0-9][0-9.]*\) .*/\1/p' "$T/CHANGELOG.md" | head -n1)
 [ -n "$VERSION" ] || die "no '## x.y.z — title' heading in CHANGELOG.md"
+# the first version in which t510-desktop's files are split into t510-shell,
+# t510-battery and t510-wallpaper: they replace and break the t510-desktop
+# before it (its 0.14.x), so apt full-upgrade takes the files over cleanly
+MODULES=0.15.0~
+dpkg --compare-versions "$VERSION" ge "$MODULES" ||
+	die "the version $VERSION is older than the modules' split ($MODULES): raise CHANGELOG.md's or MODULES"
+WALLPAPER=$(cat "$P/t510-wallpaper/version")
 if [ "$CHECK" = 1 ]; then
 	for p in t510-support_"$VERSION"_arm64 t510-desktop_"$VERSION"_all t510-kernel_*_arm64 t510-archive-keyring_*_all \
+		t510-updates_"$VERSION"_all t510-shell_"$VERSION"_all t510-battery_"$VERSION"_all \
+		t510-wallpaper_"$WALLPAPER"_all \
 		"libmutter-18-0_*+t510.*_arm64" "gir1.2-mutter-18_*+t510.*_arm64" \
 		"gnome-control-center_*+t510.*_arm64" "gnome-control-center-data_*+t510.*_all" \
 		"gnome-snapshot_*+t510.*_arm64" "resources_*+t510.*_arm64" t510-face_"$VERSION"_arm64; do
 		ls "$O"/$p.deb >/dev/null 2>&1 || die "no $p.deb in $O: run scripts/make-debs.sh"
 	done
-	n=$(find "$T/overlay" "$T/desktop" "$T/packaging" "$T/face/overlay" "$T/face/engine" "$T/tools/longpress.c" \
+	n=$(find "$T/overlay" "$T/desktop" "$T/updates" "$T/packaging" "$T/face/overlay" "$T/face/engine" "$T/tools/longpress.c" \
 		"$T/tools/nograb.c" "$T/tools/noblank.c" "$T/tools/camera.c" \
 		"$T/tools/camera-enhance.c" "$T/tools/camera-enhance.h" "$BOOT" -type f -newer "$(ls -tr "$O"/t510-*.deb | head -n1)" -print -quit)
 	[ -z "$n" ] || die "the packages in $O are older than ${n#"$T"/}: run scripts/make-debs.sh"
@@ -218,12 +240,57 @@ find "$S" -type d -exec chmod 755 {} +
 find "$S" -type f -exec chmod 644 {} +
 chmod 755 "$S/usr/sbin/t510-desktop" "$S/opt/google/chrome/google-chrome" "$S/usr/libexec/t510/gnome-from-xfce" \
 	"$S/usr/bin/a13-battery-report" "$S/usr/bin/a13-wallpaper-import" "$S/usr/libexec/a13-gpu-top"
+# the desktop's modules: their files leave t510-desktop's tree under the
+# same paths (DEST PATH...: each path, a file, a link or a directory)
+take() {
+	local dest=$1 f
+	shift
+	for f in "$@"; do
+		[ -e "$S/$f" ] || [ -L "$S/$f" ] || die "desktop: no $f to put into $(basename "$dest")"
+		mkdir -p "$dest/$(dirname "$f")"
+		mv "$S/$f" "$dest/$f"
+	done
+	find "$S" -mindepth 1 -type d -empty -delete
+}
+take "$W/t510-shell" usr/share/gnome-shell/extensions/a13-phone@a13 usr/bin/a13-wallpaper-import \
+	usr/share/glib-2.0/schemas/91-t510-a13-phone.gschema.override \
+	$(cd "$S" && ls usr/share/glib-2.0/schemas/org.a13.phone*.gschema.xml usr/share/locale/*/LC_MESSAGES/a13-phone.mo) \
+	$(cd "$E/system" && find . -type f -printf '%P\n')
+take "$W/t510-battery" usr/bin/a13-battery-report usr/lib/a13-battery \
+	usr/lib/systemd/user/a13-battery-sample.timer usr/lib/systemd/user/a13-battery-sample@.service \
+	usr/lib/systemd/user/timers.target.wants/a13-battery-sample.timer
+take "$W/t510-wallpaper" usr/share/a13-wallpaper
+for m in t510-shell t510-battery t510-wallpaper; do
+	[ ! -d "$W/$m/etc" ] || die "$m: no file under /etc (conffiles stay in t510-desktop)"
+done
 mkdir -p "$S/DEBIAN"
 (cd "$S" && find etc -type f | sort | sed 's|^|/|') > "$S/DEBIAN/conffiles"
 install -m 755 "$P/t510-desktop/preinst" "$P/t510-desktop/postinst" "$P/t510-desktop/prerm" \
 	"$P/t510-desktop/postrm" "$S/DEBIAN/"
 build "$S" "$P/t510-desktop/control" -e "s/@VERSION@/$VERSION/g" -e "s/@MUTTER@/$MVER/g" \
 	-e "s/@GCC@/$GVER/g" -e "s/@SNAPSHOT@/$SVER/g" -e "s/@RESOURCES@/$RVER/g"
+for m in t510-shell t510-battery; do
+	build "$W/$m" "$P/$m/control" -e "s/@VERSION@/$VERSION/g" -e "s/@MODULES@/$MODULES/g" \
+		-e "s/@WALLPAPER@/$WALLPAPER/g"
+done
+build "$W/t510-wallpaper" "$P/t510-wallpaper/control" -e "s/@VERSION@/$WALLPAPER/g" -e "s/@MODULES@/$MODULES/g"
+
+# --- t510-updates: the phone port's update mechanism (updates/phone, as
+# updates/sync-updates.sh copied it) and the tablet's settings of it
+# (updates/overlay: its repository's origin, update-notifier off)
+[ -f "$T/updates/phone/usr/sbin/a13-first-update" ] ||
+	die "no updates/phone: run updates/sync-updates.sh PHONE_TREE"
+S=$W/t510-updates
+mkdir -p "$S"
+cp -a "$T/updates/phone/." "$T/updates/overlay/." "$S/"
+find "$S" -type d -exec chmod 755 {} +
+find "$S" -type f -exec chmod 644 {} +
+chmod 755 "$S"/usr/sbin/a13-updates "$S"/usr/sbin/a13-update-snapshot "$S"/usr/sbin/a13-first-update \
+	"$S"/usr/lib/NetworkManager/dispatcher.d/61-a13-first-update
+mkdir -p "$S/DEBIAN"
+(cd "$S" && find etc -type f | sort | sed 's|^|/|') > "$S/DEBIAN/conffiles"
+install -m 755 "$P/t510-updates/postinst" "$P/t510-updates/postrm" "$S/DEBIAN/"
+build "$S" "$P/t510-updates/control" -e "s/@VERSION@/$VERSION/g"
 
 # --- t510-face: face unlock (face/overlay, the engine of build-engine.sh)
 F=$T/out/t510-face

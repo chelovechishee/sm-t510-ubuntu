@@ -150,7 +150,11 @@ temperatures. `touch ~/.hushlogin` hides it.
 - **System.** Ubuntu arm64 + our package `t510-support` (`overlay/`: services,
   udev rules, workarounds; the programs of `tools/`); what each one is for:
   [docs/userspace.md](docs/userspace.md). The kernel is the package
-  `t510-kernel`; both come from our apt repository.
+  `t510-kernel`. GNOME and the tablet's interface come in modules, as on the
+  phone port: `t510-desktop` (GNOME, the session's settings), `t510-shell`
+  (the extension `a13-phone@a13`), `t510-battery`, `t510-wallpaper`,
+  `t510-face`; the updates themselves are `t510-updates`. All come from our
+  apt repository.
 - **Updates.** What x.y.z mean, how a fix or a kernel security update reaches
   installed tablets, the checks before publishing:
   [docs/maintenance.md](docs/maintenance.md).
@@ -265,11 +269,15 @@ flashing the complete stock firmware.
 ## Updates
 
 Tablets installed from 0.7.2 on are brought up to date the first time they
-are online, then update like any Ubuntu: the update notifier shows our
-packages next to Ubuntu's, or
+are online. After that, updates install by themselves while the tablet is on
+the charger and not on a metered connection, as on the phone port: Ubuntu's
+security updates and every update of this project (`t510-updates`). Nothing
+pops up and the tablet never restarts by itself. Each run comes after a
+snapshot of the package versions and of `/etc`; `sudo a13-updates` shows what
+changed and can go back. Ubuntu's other updates, or everything at once:
 
 ```bash
-sudo apt update && sudo apt upgrade
+sudo apt update && sudo apt full-upgrade
 ```
 
 A new kernel is written to the BOOT partition by the update and starts with
@@ -309,6 +317,10 @@ What the version numbers mean and how updates are made:
   tablet: rotation, keyboard, hardware name);
   `scripts/` — packages, the apt repository, building and seeding the system
   image, firmware, helpers.
+- `desktop/` — the GNOME desktop's files (`overlay/`) and the tablet's copy of
+  the phone port's extension (`extension/`); `updates/` — the tablet's copy of
+  the phone port's update mechanism (`phone/`) and its settings of it
+  (`overlay/`); `face/` — face unlock.
 - `tools/` — our programs (`longpress.c`, `nograb.c`, `noblank.c`, `camera.c`,
   `charger.c` for the initramfs) and
   development tools (SPEEDY, ACPM, DSI, ASoC); `tools/gpu/` — GLES tests.

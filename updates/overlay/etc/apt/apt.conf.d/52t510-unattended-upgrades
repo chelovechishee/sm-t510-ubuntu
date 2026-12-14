@@ -1,0 +1,40 @@
+// t510-updates: automatic updates, as on the phone port
+// (its 52a13-unattended-upgrades; Ubuntu's unattended-upgrades, on since the
+// install; 50unattended-upgrades picks Ubuntu's security pocket).
+// - Our own repository (Origin sm-t510-ubuntu, suite resolute; t510.sources):
+//   every update of ours, t510-support, the desktop's modules, t510-face,
+//   t510-kernel and our +t510 builds of Ubuntu's packages (pinned above
+//   Ubuntu's, preferences.d). A new kernel is written to BOOT by
+//   t510-kernel and starts with the next restart, never by itself
+//   (Automatic-Reboot false).
+// - Chrome's updates too, when the person installed it: its repository
+//   (google-chrome.sources) is the browser's only source of security fixes.
+// - Only on the charger: apt-daily-upgrade.service has ConditionACPower, and
+//   with powermgmt-base (on_ac_power) unattended-upgrades also stops between
+//   its steps when the charger is pulled out.
+// - Never over a metered connection (a phone's hotspot).
+// - Before it, a13-update-snapshot keeps the package versions and /etc
+//   (/var/backups/a13-updates); "sudo a13-updates" shows what changed and
+//   goes back (apt-daily-upgrade.service.d/10-a13.conf).
+// - A new install takes them the first time it is online, on the battery
+//   too (a13-first-update).
+// Ubuntu's other updates (not security) stay by hand:
+// sudo apt update && sudo apt full-upgrade. Nothing pops up: update-notifier
+// does not start with GNOME (/etc/xdg/xdg-gnome/autostart), and Software
+// Updater is hidden in the app grid.
+Unattended-Upgrade::Allowed-Origins:: "Google LLC:stable";
+Unattended-Upgrade::Allowed-Origins:: "sm-t510-ubuntu:resolute";
+Unattended-Upgrade::OnlyOnACPower "true";
+Unattended-Upgrade::Skip-Updates-On-Metered-Connections "true";
+Unattended-Upgrade::Automatic-Reboot "false";
+// A setting file the person changed (a conffile under /etc) never stops an
+// update: without these dpkg options unattended-upgrades would leave every
+// package with a changed conffile out, for good (its conffile prompt has
+// nobody to answer it). With them dpkg keeps the person's version and puts
+// ours beside it as FILE.dpkg-dist; an unchanged file takes ours. These
+// options hold for every dpkg run (apt in a terminal too), which then asks
+// no conffile question either.
+Dpkg::Options {
+   "--force-confdef";
+   "--force-confold";
+};

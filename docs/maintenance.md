@@ -6,17 +6,18 @@ repository onto the tablets that already run the system.
 The apt repository and the scripts `scripts/make-debs.sh` and
 `scripts/publish.sh` named below came with 0.7.1; a tablet installed with
 0.7.0 connects to the repository once (README.md, "Updates"). New installs
-bring themselves up to date: `t510-update.service` takes the newest packages
-the first time the tablet is online, so the last image stays good for every
-version after it that apt can bring.
+bring themselves up to date: `a13-first-update` (t510-updates) takes the
+newest packages the first time the tablet is online, so the last image stays
+good for every version after it that apt can bring. After that, updates
+install by themselves on the charger (see "How updates arrive").
 
 ## Version numbers: x.y.z
 
 | Part | What changes | How an installed tablet gets it |
 |---|---|---|
 | **x** — very large update | a new Ubuntu release as the base (26.04 → 28.04), a new partition layout, anything that does not upgrade in place | a new image, installed with `./install.sh` (erases the tablet's data); the release notes say so first |
-| **y** — large feature update | a new piece of hardware working (Bluetooth, microphone, cameras), a new kernel line (7.3 → the next one), a larger change of the desktop | `sudo apt upgrade`; a new image only when apt cannot bring it (see below) |
-| **z** — security and bug fixes | a kernel stable release with security fixes, a bug fix in our services, scripts, Xfce defaults or programs | `sudo apt upgrade` only |
+| **y** — large feature update | a new piece of hardware working (Bluetooth, microphone, cameras), a new kernel line (7.3 → the next one), a larger change of the desktop | by itself on the charger, or `sudo apt full-upgrade`; a new image only when apt cannot bring it (see below) |
+| **z** — security and bug fixes | a kernel stable release with security fixes, a bug fix in our services, scripts, desktop or programs | by itself on the charger, or `sudo apt full-upgrade` |
 
 - Raising one part sets the parts after it to 0: 0.7.3 → 0.8.0 → 1.0.0.
 - Every published update gets its own version: two fixes published on
@@ -29,7 +30,7 @@ version after it that apt can bring.
 - A new image comes with every x, and with a y only when apt cannot bring
   the change: files of `image/` (they are in no package), a new partition
   layout, or when the first update of a new install has grown too long.
-  Everything else reaches new installs through `t510-update.service`, and
+  Everything else reaches new installs through `a13-first-update`, and
   making an image (a clean system from the tablet, a reinstall to test it)
   is not worth it for that.
 - The kernel build counter (`uname -v`, `#N`) goes on counting every compile
@@ -40,11 +41,25 @@ version after it that apt can bring.
 | Package | Contents | Version |
 |---|---|---|
 | `t510-support` | `overlay/` (services, udev rules, Xorg, PipeWire, Xfce defaults, apt pins) and the programs of `tools/` (`longpress`, `nograb.so`, `noblank.so`, `t510-camera`) | the project version, `0.7.1` |
-| `t510-desktop` | GNOME in place of Xfce (0.14.0): depends on GDM, GNOME Shell and our mutter; `desktop/overlay/` (GSettings defaults, `/etc/xdg/monitors.xml`, `t510-desktop xfce\|gnome`) and the extension `a13-phone@a13`, the tablet's copy of the phone port's (`desktop/sync-extension.sh PHONE_TREE`, the source commit in `desktop/extension/SOURCE`), with the root helper of its stats panel, `a13-gpu-top` (the GPU's load and its apps; its D-Bus, systemd and polkit files, copied by the same script into `desktop/extension/system/`). `t510-support`'s `t510-desktop-install.service` installs it once, without recommends | the project version, `0.14.0` |
+| `t510-desktop` | GNOME in place of Xfce (0.14.0): depends on GDM, GNOME Shell, our mutter, Settings, Snapshot and Resources, and on the three modules below; `desktop/overlay/` but their files (GSettings defaults, the session's memory and CPU drop-ins, `/etc/xdg/monitors.xml`, the PIN's rules, the icon theme A13, `t510-desktop xfce\|gnome`). `t510-support`'s `t510-desktop-install.service` installs it once, without recommends | the project version |
+| `t510-shell` | the extension `a13-phone@a13`, the tablet's copy of the phone port's (`desktop/sync-extension.sh PHONE_TREE`, the source commit in `desktop/extension/SOURCE`), its schemas, translation and the tablet's defaults (`91-t510-a13-phone.gschema.override`), the root helper of its stats panel, `a13-gpu-top` (its D-Bus, systemd and polkit files, copied by the same script into `desktop/extension/system/`), and `a13-wallpaper-import` | the project version (0.15.0 on; before, in `t510-desktop`) |
+| `t510-battery` | Settings › Battery: `a13-battery-report`, its sampler (`/usr/lib/a13-battery`) and its user timer | the project version (0.15.0 on; before, in `t510-desktop`) |
+| `t510-wallpaper` | the lock screen's loops, `/usr/share/a13-wallpaper` (made by `desktop/a13-wallpaper-loops`, 49 MB installed) | its own number, `packaging/t510-wallpaper/version`: raise it when the loops change, so that other updates do not download them again |
+| `t510-updates` | the automatic updates (see "How updates arrive"): the phone port's files (`updates/sync-updates.sh PHONE_TREE` copies them into `updates/phone/`, the source commit in `updates/SOURCE`) and the tablet's settings of them (`updates/overlay/`) | the project version |
+| `t510-face` | face unlock: `a13-faced`, its engine and PAM step (`face/`); no model | the project version |
 | `t510-kernel` | the boot image (`boot-mainline.img`: kernel, DTB, initramfs); its install script writes it to BOOT (`mmcblk0p15`) | kernel version + build, `7.3.0+66` |
 | `t510-archive-keyring` | the key the repository is signed with and its apt source | changes only with the key |
 | `libcamera0.7`, `libcamera-ipa` | Ubuntu's libcamera with `camera/libcamera-0.7.0-t510.patch` (the CSIS in the simple pipeline, the sensors, software ISP fixes), built by `camera/build-libcamera.sh` | Ubuntu's version + `+t510.N`, `0.7.0-1ubuntu2+t510.6` |
 | `libmutter-18-0`, `gir1.2-mutter-18` | Ubuntu's mutter with `packaging/mutter/*.patch` (a crash on a touch whose surface went away, menus that fit nowhere), built by `packaging/mutter/build-libmutter.sh` into `out/mutter/` | Ubuntu's version + `+t510.N`, `50.1-0ubuntu2.6+t510.1` |
+
+The desktop's modules came out of `t510-desktop` in 0.15.0 under the same
+paths: each `Replaces` and `Breaks` `t510-desktop (<< 0.15.0~)`
+(`MODULES` in `make-debs.sh`) and the new `t510-desktop` depends on them, so
+`apt full-upgrade` (or the automatic updates) from 0.14.x moves their files
+over without a conflict and removes nothing. Conffiles (`/etc`) stayed in
+`t510-desktop`; a file that moves between packages later needs the same
+pair of fields, and a conffile that moves `dpkg-maintscript-helper`
+(`rm_conffile`/`mv_conffile`).
 
 The files of `image/` are in no package: they change on the tablet itself
 (rotation, keyboard layout, hardware name), so a change to them reaches new
@@ -83,9 +98,10 @@ more of these while there is another way (a Mesa with
 6. **Commit and push**: one commit per published version, its subject saying
    what changed.
 7. **Publish:** `scripts/publish.sh` signs the packages you tested and puts
-   them into the apt repository. The tablets get them with their next
-   `apt upgrade`; Xfce's update notifier shows them by itself. New installs
-   take them the first time they are online (`t510-update.service`).
+   them into the apt repository. The tablets install them by themselves the
+   next time they are on the charger, or with `sudo apt full-upgrade` at
+   once. New installs take them the first time they are online
+   (`a13-first-update`).
 8. For **every version**, x, y and z, a GitHub release (tag `vx.y.z`)
    whose notes are the version's CHANGELOG section, so everything that came
    out shows on the project page; README.md changes with it wherever the
@@ -154,10 +170,42 @@ On your own tablet, after the change and after a restart:
 - after the package update: `apt upgrade` asked no questions about
   configuration files that you did not change yourself.
 
+## How updates arrive
+
+As on the phone port, with its files (`t510-updates`):
+
+- `unattended-upgrades` (`apt-daily-upgrade.timer`) installs, only on the
+  charger (`ConditionACPower`, and `on_ac_power` of powermgmt-base between
+  its steps) and never over a metered connection, Ubuntu's security updates
+  and everything of our repository (Origin `sm-t510-ubuntu`, suite
+  `resolute`: `/etc/apt/apt.conf.d/52t510-unattended-upgrades`), the kernel
+  too; never a restart: a new kernel starts with the next one. dpkg keeps a
+  conffile the person changed (`--force-confold`; ours lands beside it as
+  `.dpkg-dist`).
+- Before each run `a13-update-snapshot` keeps the package versions and
+  `/etc` in `/var/backups/a13-updates` (the last 10); `sudo a13-updates`
+  shows what changed and puts the old versions back
+  (`apt-daily-upgrade.service.d/10-a13.conf`, which also keeps the tablet
+  awake while they install).
+- `a13-first-update.service`: the first time a new install is online (at
+  boot, and from NetworkManager's dispatcher), once, on the battery too
+  from 50 %; it is done when it succeeded or unattended-upgrades has run.
+  `a13-first-update status` says what it waits for.
+- Nothing pops up: update-notifier does not start with GNOME
+  (`/etc/xdg/xdg-gnome/autostart/update-notifier.desktop`, `Hidden`), its
+  keys say no notices and no Software Updater every 7 days
+  (`92-t510-updates.gschema.override`), and Software Updater is hidden in
+  the app grid. Ubuntu's other updates (not security) stay by hand:
+  `sudo apt update && sudo apt full-upgrade`.
+- The tablet has no second kernel to fall back to (the phone keeps the last
+  one that started in RECOVERY): a kernel published here reaches every
+  tablet on its next charge, so it goes through the checklist on the
+  maintainer's tablet first, as everything else.
+
 ## Ubuntu's own updates
 
 Ubuntu's updates come to the tablets as on any Ubuntu, security ones by
-themselves (unattended-upgrades). Updates of Mesa, the X server, PipeWire,
+themselves (unattended-upgrades, above). Updates of Mesa, the X server, PipeWire,
 LightDM or Xfce can break something of ours. Install them on your own tablet
 the day they come and go through the checklist. A breakage found that way is
 a z fix of ours.
