@@ -8,6 +8,12 @@ set -e
 CHROME=/opt/google/chrome/google-chrome
 case $1 in
 remove|abort-install|disappear)
+	# GTK on the GPU came with the package (postinst): it goes with it, as
+	# our Mesa may go next and Ubuntu's draws no text on the G71
+	E=$DPKG_ROOT/etc/environment
+	if grep -Eqx 'GSK_RENDERER="?gl"?' "$E" 2>/dev/null; then
+		sed -Ei 's/^GSK_RENDERER="?gl"?$/GSK_RENDERER=cairo/' "$E"
+	fi
 	if [ "$(dpkg-divert --listpackage "$CHROME")" = t510-desktop ]; then
 		rm -f "$DPKG_ROOT$CHROME"
 		dpkg-divert --package t510-desktop --remove --rename --divert "$CHROME.real" "$CHROME" >/dev/null

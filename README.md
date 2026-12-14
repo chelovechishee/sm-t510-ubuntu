@@ -47,7 +47,7 @@ What changed between versions: [CHANGELOG.md](CHANGELOG.md).
 | | |
 |---|---|
 | Display | KMS (own `exynos7885-decon` driver), 1200×1920, rotation from the accelerometer, backlight |
-| GPU | Mali-G71 on upstream Panfrost + Ubuntu's Mesa, X on modesetting + glamor, DVFS 343–845 MHz |
+| GPU | Mali-G71 on upstream Panfrost + our build of Ubuntu's Mesa (shader derivatives fixed for the G71): GNOME and GTK4 draw with the GPU, DVFS 343–845 MHz |
 | Touch | own STM FTS1BA90A driver, on-screen keyboard with word suggestions in Russian and English (the phone port's engine, `t510-words-ru`), right click by long press |
 | Wi-Fi | Samsung SCSC (ported Samsung driver), 2.4 and 5 GHz, NetworkManager |
 | Sound | speakers: ABOX + 2×TFA9896, PipeWire, volume keys; both built-in microphones (stereo) and the headset jack with its buttons (COD3035 codec, own port) |
@@ -59,9 +59,7 @@ What changed between versions: [CHANGELOG.md](CHANGELOG.md).
 | Other | microSD (UHS-I), clock (RTC in the PMIC over the SPEEDY bus, wakes the tablet), network printing |
 
 **Not working yet:** Bluetooth calls (the headset profile: the firmware sends call audio to the
-audio DSP). Shader derivatives are broken in Ubuntu's Mesa on the G71, so
-GTK4 draws with cairo (`GSK_RENDERER=cairo`); our Mesa build with a fix
-(`packaging/mesa/`) is being tested.
+audio DSP).
 
 ## Using the tablet
 
@@ -209,8 +207,8 @@ packages on every build, their versions listed in
 (GNOME with GDM, GNOME Web as the browser, and what the port needs; Xfce,
 LightDM and Onboard are not in it), then the newest build of each of our
 packages in `out/debs/` (`t510-support`, `t510-desktop` and its modules,
-our builds of mutter, Settings, Snapshot, Resources and libcamera) and the
-files of `image/`. It runs as an ordinary user: the tree is built as root
+our builds of mutter, Settings, Snapshot, Resources, Mesa and libcamera)
+and the files of `image/`. It runs as an ordinary user: the tree is built as root
 of a user namespace (`unshare`), its files belong to subordinate ids
 afterwards; remove it with `unshare --map-auto --map-root-user rm -rf
 out/rootfs`. Language English, keyboard US, time zone UTC.

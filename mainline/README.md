@@ -368,10 +368,14 @@ build of `libgallium` for arm64 (Panfrost, llvmpipe, softpipe; LLVM 22 for
 arm64 from Ubuntu's packages, its `llvm-config` through qemu) with arm64
 `-dev` packages (libdrm, expat, zlib, zstd, xcb/X11, wayland,
 wayland-egl-backend, glvnd), then Ubuntu's six arm64 packages around it as
-`26.2.4-1ubuntu1~26.04.1+t510.1`. Until those are installed, GTK4 draws in
-software (`GSK_RENDERER=cairo` in `/etc/environment`); Chrome (Skia) draws
-correctly either way. Test without installing: the library in a directory
-of its own and `LD_LIBRARY_PATH`.
+`26.2.4-1ubuntu1~26.04.1+t510.1`. They are in our apt repository and the
+image from 0.15.0, pinned above Ubuntu's (`preferences.d/t510-gnome`);
+`t510-desktop` depends on them and sets `GSK_RENDERER=gl` in
+`/etc/environment` (explicit, so GTK does not try Vulkan first). With
+Ubuntu's Mesa GTK4 has to draw in software (`GSK_RENDERER=cairo`); Chrome
+(Skia) draws correctly either way. An Ubuntu update of Mesa needs our
+rebuild (docs/maintenance.md, "Mesa"). Test a build without installing:
+the library in a directory of its own and `LD_LIBRARY_PATH`.
 
 Panfrost buffers are pinned in memory: a game that loads more than ~1.3 GB into
 the GPU runs into the OOM killer with 2 GB.

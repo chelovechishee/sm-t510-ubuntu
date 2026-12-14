@@ -20,9 +20,42 @@ undivert_chrome() {
 		rmdir "$DPKG_ROOT/opt/google/chrome" "$DPKG_ROOT/opt/google" 2>/dev/null || true
 }
 
+# GTK4 draws with the GPU (GSK_RENDERER=gl in /etc/environment, from the
+# next login) while our Mesa is installed: Ubuntu's computes the G71's
+# shader derivatives wrong and GTK's text is invisible with it, so up to
+# 0.15.0 the tablets drew with cairo, on the CPU. "gl", not unset: GTK
+# would try Vulkan first, and panvk refuses this GPU. The package depends
+# on our Mesa and t510-support pins it (preferences.d/t510-gnome); should
+# Ubuntu's still be here (a newer one taken before that pin was there),
+# the line stays or goes back to cairo. Any other value is the person's own
+ENVIRONMENT=$DPKG_ROOT/etc/environment
+gsk_renderer() {
+	local mesa
+	mesa=$(dpkg-query -W -f '${Version}' "mesa-libgallium:$(dpkg --print-architecture)" 2>/dev/null) || mesa=
+	case $mesa in
+	*+t510.*)
+		if grep -Eqx 'GSK_RENDERER="?cairo"?' "$ENVIRONMENT" 2>/dev/null; then
+			sed -Ei 's/^GSK_RENDERER="?cairo"?$/GSK_RENDERER=gl/' "$ENVIRONMENT"
+		elif ! grep -q '^GSK_RENDERER=' "$ENVIRONMENT" 2>/dev/null; then
+			# (a last line without its newline keeps its value)
+			[ ! -s "$ENVIRONMENT" ] || [ -z "$(tail -c1 "$ENVIRONMENT")" ] || echo >> "$ENVIRONMENT"
+			echo GSK_RENDERER=gl >> "$ENVIRONMENT"
+		else
+			return 0
+		fi
+		echo "t510-desktop: GTK draws with the GPU from the next login" ;;
+	*)
+		if grep -Eqx 'GSK_RENDERER="?gl"?' "$ENVIRONMENT" 2>/dev/null; then
+			sed -Ei 's/^GSK_RENDERER="?gl"?$/GSK_RENDERER=cairo/' "$ENVIRONMENT"
+			echo "t510-desktop: not our Mesa ($mesa): GTK draws with cairo from the next login"
+		fi ;;
+	esac
+}
+
 case $1 in
 configure)
 	undivert_chrome
+	gsk_renderer
 	# the first install: GDM and GNOME from the next start
 	if [ -z "$2" ]; then
 		/usr/sbin/t510-desktop gnome || echo "t510-desktop: could not switch to GNOME; run: sudo t510-desktop gnome"

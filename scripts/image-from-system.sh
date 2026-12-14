@@ -245,11 +245,16 @@ tar -C "$T/image" --owner=0 --group=0 --mode=go-w -cf - . | tar -x -C "$R" --no-
 (cd "$T/image" && find . -mindepth 1 -type d) | while read -r d; do chmod go-w "$R/$d"; done
 mkdir -p "$R/tmp/debs"
 # the newest build of each package (camera/build-libcamera.sh leaves the
-# older ones of libcamera there)
+# older ones of libcamera there). libgbm-dev, of our Mesa, only takes the
+# place of Ubuntu's where the system has that
 for f in "$T"/out/debs/*.deb; do
 	echo "$(dpkg-deb -f "$f" Package) $(dpkg-deb -f "$f" Version) $f"
-done | sort -k1,1 -k2,2V | awk '{ last[$1] = $3 } END { for (p in last) print last[p] }' |
-	while read -r f; do cp "$f" "$R/tmp/debs/"; done
+done | sort -k1,1 -k2,2V | awk '{ last[$1] = $3 } END { for (p in last) print p, last[p] }' |
+	while read -r p f; do
+		[ "$p" != libgbm-dev ] || in_root dpkg-query -W -f '${db:Status-Abbrev}' libgbm-dev 2>/dev/null |
+			grep -q '^ii' || continue
+		cp "$f" "$R/tmp/debs/"
+	done
 # --force-confnew: the packaged /etc files, not what the tree had there
 in_root sh -c 'apt-get -y --no-install-recommends -o Dpkg::Options::=--force-confnew install /tmp/debs/*.deb'
 find "$R/etc" "$R/usr/local" -name '*.t510-0.7.0' -print -delete

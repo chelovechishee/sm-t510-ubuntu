@@ -30,3 +30,12 @@ Pin-Priority: 1001
 Package: resources
 Pin: origin chelovechishee.github.io
 Pin-Priority: 1001
+
+# Our build of Mesa (packaging/mesa: shader derivatives on the Mali-G71)
+# stays the same way. Ubuntu's draws GTK's text invisible on this GPU, and
+# t510-desktop switches GTK to the GPU (GSK_RENDERER=gl) because ours is
+# installed: each Ubuntu update of Mesa waits for our rebuild on top of it
+# (docs/maintenance.md, "Mesa")
+Package: mesa-libgallium libegl-mesa0 libgbm1 libglx-mesa0 libgl1-mesa-dri libgbm-dev
+Pin: origin chelovechishee.github.io
+Pin-Priority: 1001
