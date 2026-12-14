@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 INIT_SCRIPT = "/usr/share/t510/audio-init.sh"
-# the jack of the mainline sound card (kernel #101 on); the second name is
+# the jack of the mainline sound card (kernel #102 on); the second name is
 # the one of Samsung's 4.4 codec driver
 JACK_NAMES = ("SM-T510 Headset Jack", "Codec3035 Headset Events")
 

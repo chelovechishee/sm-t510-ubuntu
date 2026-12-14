@@ -22,7 +22,7 @@ one DT, `exynos7885.dts`, between them.
 | — | USB-C host/OTG: S2MM005 CC controller (own `s2mm005` driver), dwc3 role switch, OTG boost of the S2MU005 | **works** |
 | — | Ubuntu 26.04.1 LTS on the 7.3 kernel | **works** |
 | — | Bluetooth: SCSC BT service + own BlueZ driver (`scsc_bluez`) | **works** |
-| — | COD3035 codec: built-in microphones (MIC1 + MIC2); headset jack detection and buttons since #101, untried | **works** |
+| — | COD3035 codec: built-in microphones (MIC1 + MIC2); headset jack detection and buttons since #102, untried | **works** |
 
 The volume keys work together with the sound card (without it Xfce showed
 "no sound").
