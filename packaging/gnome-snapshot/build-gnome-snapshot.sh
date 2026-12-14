@@ -30,6 +30,10 @@
 #    /usr/libexec/snapshot/t510-still (tools/t510-still.c, built here by
 #    debian/rules; libjpeg-dev added to the build dependencies), turned
 #    with the screen; a tap to focus through the turned picture
+#  - snapshot-t510-viewfinder.patch: the tablet's own: the viewfinder's
+#    frames turned (and a front camera's mirrored) on the CPU by a filter
+#    of ours, T510Turn, so GTK's cairo renderer draws them upright (a
+#    turned texture cost it 210 ms a frame); the files' turn by it too
 # The phone's snapshot-a13-no-ru-mo.patch is left out: the phone's image
 # brings its own snapshot.mo, the tablet gets it from the package: ru.po
 # (the phone's translation) replaces upstream's po/ru.po.
@@ -56,7 +60,7 @@ T=$(cd "$(dirname "$0")/../.." && pwd)
 HERE=$T/packaging/gnome-snapshot
 BASE=${BASE:-$T/dl/ubuntu-base-26.04.1-base-arm64.tar.gz}
 UBUNTU_VER=50.0-0ubuntu1
-T510REV=${T510REV:-2}
+T510REV=${T510REV:-3}
 VER=$UBUNTU_VER+t510.$T510REV
 PATCHES="snapshot-a13-names.patch
 snapshot-a13-trash.patch
@@ -64,7 +68,8 @@ snapshot-a13-shotwell.patch
 snapshot-a13-modes.patch
 snapshot-a13-still.patch
 snapshot-t510-cameras.patch
-snapshot-t510-still.patch"
+snapshot-t510-still.patch
+snapshot-t510-viewfinder.patch"
 O=$T/out/gnome-snapshot
 POOL=http://archive.ubuntu.com/ubuntu/pool/main/g/gnome-snapshot
 SUMS="323bb12f091967124db0a2e6922c33df64630df2c5e8cc402b591782f06d50c4  gnome-snapshot_50.0.orig.tar.bz2
@@ -99,6 +104,10 @@ gnome-snapshot ($VER) resolute; urgency=medium
     - snapshot-t510-still.patch: photos at the sensors' full size,
       developed by t510-still and turned with the screen; tap to focus
       on the turned picture
+    - snapshot-t510-viewfinder.patch: the viewfinder's frames turned and
+      mirrored on the CPU (aperture's T510Turn filter) and drawn upright,
+      as GTK's cairo renderer draws a turned texture about nine times
+      slower; the files turned by the same filter
   * debian/t510/t510-still.c (the port's tools/t510-still.c), built into
     /usr/libexec/snapshot/t510-still; Build-Depends: libjpeg-dev
   * po/ru.po: the SM-A137F port's Russian

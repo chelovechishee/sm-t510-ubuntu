@@ -1,0 +1,756 @@
+Description: the SM-T510's viewfinder turned on the CPU, drawn upright
+ The tablet's GTK draws with the cairo renderer (its GPU's derivatives are
+ wrong), and pixman takes its slow general path for a texture that is
+ turned and scaled at once: the viewfinder's 1280x720 frames, turned by the
+ sensors' mounting (the stream's image-orientation tag) and by the screen,
+ cost 210 ms each in portrait (under 5 frames a second) and 80 ms in
+ landscape. An upright frame is scaled on pixman's fast path in about
+ 24 ms.
+ .
+ A video filter of our own, T510Turn (aperture/src/t510_turn.rs), turns
+ the frames before gtk4paintablesink: the stream's tag (passed on as
+ rotate-0), then the screen's turn, then a front camera's mirror (a
+ mirrored texture is slow in cairo too: 75 ms), in 5 to 7 ms a frame in
+ the viewfinder's own streaming thread. The viewfinder lays its picture out
+ as upstream does again (BinLayout, no turn in size_allocate, no mirror in
+ snapshot), the tap to focus undoes the mirror and the turn on the frame's
+ coordinates, and the guidelines and the QR frame get the shown picture's
+ aspect in landscape too. The photo and video filters use T510Turn in
+ place of two videoflips (60 ms for each quarter-turned frame).
+Author: SM-T510 port
+Forwarded: not-needed
+Last-Update: 2026-12-14
+---
+diff --git a/aperture/src/lib.rs b/aperture/src/lib.rs
+index cb57112..b6dfdf0 100644
+--- a/aperture/src/lib.rs
++++ b/aperture/src/lib.rs
+@@ -24,6 +24,7 @@ mod device_provider;
+ mod enums;
+ mod error;
+ mod pipeline_tee;
++mod t510_turn;
+ mod utils;
+ mod viewfinder;
+ 
+diff --git a/aperture/src/t510_turn.rs b/aperture/src/t510_turn.rs
+new file mode 100644
+index 0000000..1cf7600
+--- /dev/null
++++ b/aperture/src/t510_turn.rs
+@@ -0,0 +1,420 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++//! SM-T510: a video filter that turns (and mirrors) the frames on the CPU,
++//! so that what comes out is upright for the screen and needs no turn in
++//! the drawing.
++//!
++//! The cameras come through PipeWire turned by their mounting (the
++//! stream's image-orientation tag, rotate-90 at the back, rotate-270 at
++//! the front), and the viewfinder turns the picture once more with the
++//! screen. GTK's cairo renderer (the tablet's: its GPU's derivatives are
++//! wrong) draws a turned and scaled texture through pixman's general
++//! bilinear path: 210 ms for each 1280x720 frame in portrait, 80 ms in
++//! landscape. An upright texture is scaled on its fast path (about 24 ms)
++//! and a plain turn of the 1280x720 frame costs 5 to 7 ms here, in the
++//! viewfinder's own streaming thread rather than in GTK's.
++//!
++//! The filter takes the image-orientation tag of the stream (and passes it
++//! on as rotate-0), then turns the frame clockwise by `turn` degrees (the
++//! screen's turn) and mirrors it left to right when `mirror` is set. Width
++//! and height swap for a quarter turn; a change of the tag or of the
++//! properties renegotiates at the next frame. Packed 32-bit formats only:
++//! a videoconvert in front of it brings others to those.
++
++use std::sync::{LazyLock, Mutex};
++
++use gst::prelude::*;
++use gst::subclass::prelude::*;
++use gst_base::prelude::*;
++use gst_base::subclass::prelude::*;
++use gst_video::prelude::*;
++use gst_video::subclass::prelude::*;
++use gst_video::video_frame::VideoFrameRef;
++use gtk::glib;
++
++static CAT: LazyLock<gst::DebugCategory> = LazyLock::new(|| {
++    gst::DebugCategory::new(
++        "t510turn",
++        gst::DebugColorFlags::empty(),
++        Some("SM-T510 frame turn"),
++    )
++});
++
++const FORMATS: &[gst_video::VideoFormat] = &[
++    gst_video::VideoFormat::Rgba,
++    gst_video::VideoFormat::Bgra,
++    gst_video::VideoFormat::Rgbx,
++    gst_video::VideoFormat::Bgrx,
++    gst_video::VideoFormat::Argb,
++    gst_video::VideoFormat::Abgr,
++    gst_video::VideoFormat::Xrgb,
++    gst_video::VideoFormat::Xbgr,
++];
++
++/// A turn of the picture: clockwise by `rot` degrees (0, 90, 180, 270),
++/// then a mirror left to right if `flip`.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct Turn {
++    pub rot: u32,
++    pub flip: bool,
++}
++
++impl Turn {
++    /// The image-orientation tag's value: "rotate-N" or "flip-rotate-N"
++    /// (N clockwise, then the mirror, as GStreamer's videoflip reads it).
++    fn from_tag(value: &str) -> Option<Self> {
++        let (flip, rest) = match value.strip_prefix("flip-") {
++            Some(rest) => (true, rest),
++            None => (false, value),
++        };
++        let rot = match rest {
++            "rotate-0" => 0,
++            "rotate-90" => 90,
++            "rotate-180" => 180,
++            "rotate-270" => 270,
++            _ => return None,
++        };
++        Some(Self { rot, flip })
++    }
++
++    /// This turn followed by `turn` degrees clockwise and the mirror if
++    /// `mirror`. A mirror followed by a clockwise turn is the turn the
++    /// other way followed by the mirror.
++    pub fn then(self, turn: u32, mirror: bool) -> Self {
++        let d = (turn / 90 % 4) * 90;
++        let d = if self.flip { (360 - d) % 360 } else { d };
++        Self {
++            rot: (self.rot + d) % 360,
++            flip: self.flip != mirror,
++        }
++    }
++
++    fn swaps(self) -> bool {
++        self.rot % 180 == 90
++    }
++}
++
++/// Turns a frame of 4-byte pixels: `src` is `sw` x `sh` with rows `ss`
++/// bytes apart; `dst` gets the turned frame (`sh` x `sw` for a quarter
++/// turn) with rows `ds` bytes apart. A quarter turn writes the output a
++/// column at a time (the source read along its rows) in tiles of 256 x
++/// 256, so the rows being written stay in the cache: 1280x720 in 7 ms on
++/// the tablet's A53 cores and 5 on its A73 (a row at a time in 16 x 16
++/// tiles: 20 and 4).
++pub fn turn_frame(
++    src: &[u8],
++    ss: usize,
++    sw: usize,
++    sh: usize,
++    dst: &mut [u8],
++    ds: usize,
++    turn: Turn,
++) {
++    if sw == 0 || sh == 0 {
++        return;
++    }
++    let (ow, oh) = if turn.swaps() { (sh, sw) } else { (sw, sh) };
++    assert!(ss >= sw * 4 && src.len() >= (sh - 1) * ss + sw * 4);
++    assert!(ds >= ow * 4 && dst.len() >= (oh - 1) * ds + ow * 4);
++
++    // the source pixel of output pixel (x, y) before the mirror:
++    // (a0 + ax x + ay y, b0 + bx x + by y)
++    let (w1, h1) = (sw as isize - 1, sh as isize - 1);
++    let (mut a0, mut ax, ay, mut b0, mut bx, by): (isize, isize, isize, isize, isize, isize) =
++        match turn.rot {
++            90 => (0, 0, 1, h1, -1, 0),
++            180 => (w1, -1, 0, h1, 0, -1),
++            270 => (w1, 0, -1, 0, 1, 0),
++            _ => (0, 1, 0, 0, 0, 1),
++        };
++    if turn.flip {
++        // x -> ow - 1 - x
++        let o1 = ow as isize - 1;
++        a0 += ax * o1;
++        ax = -ax;
++        b0 += bx * o1;
++        bx = -bx;
++    }
++    let ss = ss as isize;
++    let base = b0 * ss + a0 * 4;
++    let dx = bx * ss + ax * 4;
++    let dy = by * ss + ay * 4;
++
++    if turn.rot == 0 && !turn.flip {
++        for y in 0..oh {
++            dst[y * ds..y * ds + ow * 4].copy_from_slice(&src[y * ss as usize..][..ow * 4]);
++        }
++        return;
++    }
++
++    let sp = src.as_ptr();
++    let dp = dst.as_mut_ptr();
++    // SAFETY: every source offset is that of a pixel (ix, iy) with
++    // 0 <= ix < sw and 0 <= iy < sh (the four turns and the mirror map
++    // the output's rectangle onto the source's), and those are within
++    // `src` by the first assert; every output offset is within `dst` by
++    // the second. Unaligned reads and writes: a row may start anywhere.
++    let row = |y: usize, x0: usize, x1: usize| unsafe {
++        let mut p = base + x0 as isize * dx + y as isize * dy;
++        let mut q = dp.add(y * ds + x0 * 4);
++        for _ in x0..x1 {
++            let v = std::ptr::read_unaligned(sp.offset(p) as *const u32);
++            std::ptr::write_unaligned(q as *mut u32, v);
++            p += dx;
++            q = q.add(4);
++        }
++    };
++    let column = |x: usize, y0: usize, y1: usize| unsafe {
++        let mut p = base + x as isize * dx + y0 as isize * dy;
++        let mut q = dp.add(y0 * ds + x * 4);
++        for _ in y0..y1 {
++            let v = std::ptr::read_unaligned(sp.offset(p) as *const u32);
++            std::ptr::write_unaligned(q as *mut u32, v);
++            p += dy;
++            q = q.add(ds);
++        }
++    };
++    if turn.swaps() {
++        const TILE: usize = 256;
++        for y0 in (0..oh).step_by(TILE) {
++            let y1 = (y0 + TILE).min(oh);
++            for x0 in (0..ow).step_by(TILE) {
++                for x in x0..(x0 + TILE).min(ow) {
++                    column(x, y0, y1);
++                }
++            }
++        }
++    } else {
++        for y in 0..oh {
++            row(y, 0, ow);
++        }
++    }
++}
++
++#[derive(Debug, Default)]
++struct Settings {
++    turn: u32,
++    mirror: bool,
++}
++
++mod imp {
++    use super::*;
++
++    #[derive(Default)]
++    pub struct T510Turn {
++        settings: Mutex<Settings>,
++        // the stream's own turn, from its image-orientation tag
++        tag: Mutex<Turn>,
++    }
++
++    impl T510Turn {
++        /// The whole turn: the stream's, then the properties'.
++        fn turn(&self) -> Turn {
++            let tag = *self.tag.lock().unwrap();
++            let settings = self.settings.lock().unwrap();
++            tag.then(settings.turn, settings.mirror)
++        }
++    }
++
++    #[glib::object_subclass]
++    impl ObjectSubclass for T510Turn {
++        const NAME: &'static str = "T510Turn";
++        type Type = super::T510Turn;
++        type ParentType = gst_video::VideoFilter;
++    }
++
++    impl ObjectImpl for T510Turn {
++        fn properties() -> &'static [glib::ParamSpec] {
++            static PROPERTIES: LazyLock<Vec<glib::ParamSpec>> = LazyLock::new(|| {
++                vec![
++                    glib::ParamSpecUInt::builder("turn")
++                        .nick("Turn")
++                        .blurb("Clockwise turn after the stream's own, in degrees (0, 90, 180, 270)")
++                        .maximum(270)
++                        .mutable_playing()
++                        .build(),
++                    glib::ParamSpecBoolean::builder("mirror")
++                        .nick("Mirror")
++                        .blurb("Mirror left to right after the turn")
++                        .mutable_playing()
++                        .build(),
++                ]
++            });
++            PROPERTIES.as_ref()
++        }
++
++        fn set_property(&self, _id: usize, value: &glib::Value, pspec: &glib::ParamSpec) {
++            let changed = {
++                let mut settings = self.settings.lock().unwrap();
++                match pspec.name() {
++                    "turn" => {
++                        let turn = value.get::<u32>().unwrap() / 90 * 90;
++                        std::mem::replace(&mut settings.turn, turn) != turn
++                    }
++                    "mirror" => {
++                        let mirror = value.get::<bool>().unwrap();
++                        std::mem::replace(&mut settings.mirror, mirror) != mirror
++                    }
++                    _ => unimplemented!(),
++                }
++            };
++            if changed {
++                gst::debug!(CAT, imp = self, "Turn now {:?}", self.turn());
++                self.obj().reconfigure_src();
++            }
++        }
++
++        fn property(&self, _id: usize, pspec: &glib::ParamSpec) -> glib::Value {
++            let settings = self.settings.lock().unwrap();
++            match pspec.name() {
++                "turn" => settings.turn.to_value(),
++                "mirror" => settings.mirror.to_value(),
++                _ => unimplemented!(),
++            }
++        }
++    }
++
++    impl GstObjectImpl for T510Turn {}
++
++    impl ElementImpl for T510Turn {
++        fn metadata() -> Option<&'static gst::subclass::ElementMetadata> {
++            static ELEMENT_METADATA: LazyLock<gst::subclass::ElementMetadata> =
++                LazyLock::new(|| {
++                    gst::subclass::ElementMetadata::new(
++                        "SM-T510 frame turn",
++                        "Filter/Effect/Video",
++                        "Turns and mirrors frames by the stream's orientation and a turn of its own",
++                        "SM-T510 port",
++                    )
++                });
++            Some(&*ELEMENT_METADATA)
++        }
++
++        fn pad_templates() -> &'static [gst::PadTemplate] {
++            static PAD_TEMPLATES: LazyLock<Vec<gst::PadTemplate>> = LazyLock::new(|| {
++                let caps = gst_video::video_make_raw_caps(FORMATS).build();
++                vec![
++                    gst::PadTemplate::new(
++                        "src",
++                        gst::PadDirection::Src,
++                        gst::PadPresence::Always,
++                        &caps,
++                    )
++                    .unwrap(),
++                    gst::PadTemplate::new(
++                        "sink",
++                        gst::PadDirection::Sink,
++                        gst::PadPresence::Always,
++                        &caps,
++                    )
++                    .unwrap(),
++                ]
++            });
++            PAD_TEMPLATES.as_ref()
++        }
++    }
++
++    impl BaseTransformImpl for T510Turn {
++        const MODE: gst_base::subclass::BaseTransformMode =
++            gst_base::subclass::BaseTransformMode::NeverInPlace;
++        const PASSTHROUGH_ON_SAME_CAPS: bool = false;
++        const TRANSFORM_IP_ON_PASSTHROUGH: bool = false;
++
++        fn transform_caps(
++            &self,
++            _direction: gst::PadDirection,
++            caps: &gst::Caps,
++            filter: Option<&gst::Caps>,
++        ) -> Option<gst::Caps> {
++            let mut other = caps.clone();
++            if self.turn().swaps() {
++                for s in other.make_mut().iter_mut() {
++                    let width = s.value("width").ok().cloned();
++                    let height = s.value("height").ok().cloned();
++                    if let (Some(width), Some(height)) = (width, height) {
++                        s.set_value("width", height);
++                        s.set_value("height", width);
++                    }
++                    if let Ok(par) = s.get::<gst::Fraction>("pixel-aspect-ratio") {
++                        s.set("pixel-aspect-ratio", gst::Fraction::new(par.denom(), par.numer()));
++                    }
++                }
++            }
++            gst::trace!(CAT, imp = self, "{caps} -> {other}");
++            Some(match filter {
++                Some(filter) => filter.intersect_with_mode(&other, gst::CapsIntersectMode::First),
++                None => other,
++            })
++        }
++
++        fn sink_event(&self, event: gst::Event) -> bool {
++            if let gst::EventView::Tag(tag) = event.view() {
++                let value = tag
++                    .tag()
++                    .get::<gst::tags::ImageOrientation>()
++                    .map(|v| v.get().to_owned());
++                if let Some(value) = value {
++                    let turn = Turn::from_tag(&value).unwrap_or_default();
++                    if std::mem::replace(&mut *self.tag.lock().unwrap(), turn) != turn {
++                        gst::debug!(CAT, imp = self, "Stream turned {value}: {:?}", self.turn());
++                        self.obj().reconfigure_src();
++                    }
++                    // what leaves here is upright
++                    let mut tags = tag.tag_owned();
++                    tags.make_mut().add::<gst::tags::ImageOrientation>(
++                        &"rotate-0",
++                        gst::TagMergeMode::Replace,
++                    );
++                    let event = gst::event::Tag::builder(tags)
++                        .seqnum(event.seqnum())
++                        .build();
++                    return self.parent_sink_event(event);
++                }
++            }
++            self.parent_sink_event(event)
++        }
++    }
++
++    impl VideoFilterImpl for T510Turn {
++        fn transform_frame(
++            &self,
++            inframe: &VideoFrameRef<&gst::BufferRef>,
++            outframe: &mut VideoFrameRef<&mut gst::BufferRef>,
++        ) -> Result<gst::FlowSuccess, gst::FlowError> {
++            let (sw, sh) = (inframe.width() as usize, inframe.height() as usize);
++            let (ow, oh) = (outframe.width() as usize, outframe.height() as usize);
++            let mut turn = self.turn();
++            // the caps of a turn changed a moment ago: the frame's shape
++            // decides until they follow
++            if sw != sh && turn.swaps() != ((ow, oh) == (sh, sw)) {
++                turn.rot = (turn.rot + 90) % 360;
++            }
++            if (turn.swaps() && (ow, oh) != (sh, sw)) || (!turn.swaps() && (ow, oh) != (sw, sh)) {
++                gst::error!(CAT, imp = self, "{sw}x{sh} cannot become {ow}x{oh}");
++                return Err(gst::FlowError::NotNegotiated);
++            }
++            let ss = inframe.plane_stride()[0] as usize;
++            let ds = outframe.plane_stride()[0] as usize;
++            let src = inframe.plane_data(0).map_err(|_| gst::FlowError::Error)?;
++            let dst = outframe.plane_data_mut(0).map_err(|_| gst::FlowError::Error)?;
++            turn_frame(src, ss, sw, sh, dst, ds, turn);
++            Ok(gst::FlowSuccess::Ok)
++        }
++    }
++}
++
++glib::wrapper! {
++    pub struct T510Turn(ObjectSubclass<imp::T510Turn>)
++        @extends gst_video::VideoFilter, gst_base::BaseTransform, gst::Element, gst::Object;
++}
++
++impl T510Turn {
++    pub fn new() -> Self {
++        Self::default()
++    }
++}
++
++impl Default for T510Turn {
++    fn default() -> Self {
++        glib::Object::new()
++    }
++}
+diff --git a/aperture/src/viewfinder.rs b/aperture/src/viewfinder.rs
+index 57745e8..fabcb71 100644
+--- a/aperture/src/viewfinder.rs
++++ b/aperture/src/viewfinder.rs
+@@ -11,6 +11,7 @@ use gtk::{gdk, gio, glib, graphene, gsk};
+ use crate::VideoFormat;
+ use crate::ViewfinderState;
+ use crate::code_detector::QrCodeDetector;
++use crate::t510_turn::T510Turn;
+ 
+ /// Default bitrate
+ ///
+@@ -78,40 +79,32 @@ fn t510_screen_turn() -> u32 {
+ /// SM-T510: the clockwise turn (degrees) the camera's upright picture
+ /// needs on a screen turned `turn` quarter turns: a back camera's picture
+ /// the screen's way round; a front camera's the other way, as its picture
+-/// is unmirrored here (the viewfinder mirrors it afterwards, around the
+-/// screen's own axis; the files are not mirrored).
++/// is unmirrored here (the viewfinder mirrors it afterwards, left to
++/// right on the screen; the files are not mirrored).
+ fn t510_picture_turn(turn: u32, front: bool) -> u32 {
+     let cw = (turn % 4) * 90;
+     if front { (360 - cw) % 360 } else { cw }
+ }
+ 
+-/// SM-T510: videoflip's method for a clockwise turn.
+-fn t510_flip_method(degrees: u32) -> &'static str {
+-    match degrees {
+-        90 => "90r",
+-        180 => "180",
+-        270 => "90l",
+-        _ => "identity",
+-    }
+-}
+-
+-/// SM-T510: the filter in front of the photo and the video encoders: the
+-/// sensor's mounting (videoflip's automatic method, from the stream's
+-/// image-orientation tag, which it sets to rotate-0 after it; so the files
+-/// carry no turn of their own and every viewer shows them alike), then
+-/// the screen's turn (`turn`, set at each capture), then videoconvert.
++/// SM-T510: the filter in front of the photo and the video encoders:
++/// T510Turn (`turn`): the sensor's mounting, from the stream's
++/// image-orientation tag (passed on as rotate-0, so the files carry no
++/// turn of their own and every viewer shows them alike), then the
++/// screen's turn (its "turn", set at each capture); between two
++/// videoconverts (the first one lets the cameras' RGBA through as it is;
++/// videoflip took 60 ms for each quarter-turned 1280x720 frame, T510Turn
++/// takes 5 to 7).
+ fn t510_file_filter(turn: &gst::Element) -> gst::Element {
+     let bin = gst::Bin::default();
+-    let mount = gst::ElementFactory::make("videoflip")
++    let convert_in = gst::ElementFactory::make("videoconvert")
+         .build()
+-        .expect("Missing GStreamer Good Plug-ins");
+-    mount.set_property_from_str("video-direction", "auto");
++        .expect("Missing GStreamer Base Plug-ins");
+     let convert = gst::ElementFactory::make("videoconvert")
+         .build()
+         .expect("Missing GStreamer Base Plug-ins");
+-    bin.add_many([&mount, turn, &convert]).unwrap();
+-    gst::Element::link_many([&mount, turn, &convert]).unwrap();
+-    bin.add_pad(&gst::GhostPad::with_target(&mount.static_pad("sink").unwrap()).unwrap())
++    bin.add_many([&convert_in, turn, &convert]).unwrap();
++    gst::Element::link_many([&convert_in, turn, &convert]).unwrap();
++    bin.add_pad(&gst::GhostPad::with_target(&convert_in.static_pad("sink").unwrap()).unwrap())
+         .unwrap();
+     bin.add_pad(&gst::GhostPad::with_target(&convert.static_pad("src").unwrap()).unwrap())
+         .unwrap();
+@@ -404,11 +397,13 @@ mod imp {
+         pub offload: gtk::GraphicsOffload,
+ 
+         // SM-T510: the screen's turn (t510_screen_turn), read at the
+-        // start and at each MonitorsChanged of mutter; the turns of the
+-        // photo and the video filters (t510_file_filter)
++        // start and at each MonitorsChanged of mutter; the turns (T510Turn)
++        // of the photo and the video filters (t510_file_filter) and of the
++        // viewfinder (t510_sync_turn)
+         pub t510_turn: Cell<u32>,
+         pub t510_image_turn: OnceCell<gst::Element>,
+         pub t510_video_turn: OnceCell<gst::Element>,
++        pub t510_view_turn: OnceCell<gst::Element>,
+     }
+ 
+     impl Viewfinder {
+@@ -554,8 +549,9 @@ mod imp {
+         type Type = super::Viewfinder;
+         type ParentType = gtk::Widget;
+ 
+-        // SM-T510: no class_init with a BinLayout: size_allocate() lays
+-        // the picture out, turned with the screen
++        fn class_init(klass: &mut Self::Class) {
++            klass.set_layout_manager_type::<gtk::BinLayout>();
++        }
+     }
+ 
+     #[glib::derived_properties]
+@@ -645,13 +641,31 @@ mod imp {
+                 }
+             };
+ 
++            // SM-T510: the frames turned for the screen before they are
++            // drawn (T510Turn, set by t510_sync_turn): GTK's cairo renderer
++            // draws an upright texture about nine times as fast as a turned
++            // one
++            let view_turn: gst::Element = T510Turn::new().upcast();
++            let sink = {
++                let bin = gst::Bin::default();
++                let convert = gst::ElementFactory::make("videoconvert")
++                    .build()
++                    .expect("Missing GStreamer Base Plug-ins");
++                bin.add_many([&convert, &view_turn, &sink]).unwrap();
++                gst::Element::link_many([&convert, &view_turn, &sink]).unwrap();
++                bin.add_pad(
++                    &gst::GhostPad::with_target(&convert.static_pad("sink").unwrap()).unwrap(),
++                )
++                .unwrap();
++                bin.upcast::<gst::Element>()
++            };
++            self.t510_view_turn.set(view_turn).unwrap();
++
+             tee.add_branch(&sink);
+             camerabin.set_property("viewfinder-sink", &tee);
+ 
+             // SM-T510: the files upright (t510_file_filter)
+-            let video_turn = gst::ElementFactory::make("videoflip")
+-                .build()
+-                .expect("Missing GStreamer Good Plug-ins");
++            let video_turn: gst::Element = T510Turn::new().upcast();
+             camerabin.set_property("video-filter", t510_file_filter(&video_turn));
+             self.t510_video_turn.set(video_turn).unwrap();
+ 
+@@ -662,9 +676,7 @@ mod imp {
+             .build();
+             camerabin.set_property("video-capture-caps", caps_video);
+ 
+-            let image_turn = gst::ElementFactory::make("videoflip")
+-                .build()
+-                .expect("Missing GStreamer Good Plug-ins");
++            let image_turn: gst::Element = T510Turn::new().upcast();
+             camerabin.set_property("image-filter", t510_file_filter(&image_turn));
+             self.t510_image_turn.set(image_turn).unwrap();
+ 
+@@ -672,6 +684,7 @@ mod imp {
+ 
+             // SM-T510: the screen's turn, now and whenever it changes
+             self.t510_turn.set(t510_screen_turn());
++            obj.t510_sync_turn();
+             if let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+                 let weak = obj.downgrade();
+                 #[allow(deprecated)]
+@@ -685,7 +698,7 @@ mod imp {
+                     move |_, _, _, _, _, _| {
+                         if let Some(obj) = weak.upgrade() {
+                             obj.imp().t510_turn.set(t510_screen_turn());
+-                            obj.queue_allocate();
++                            obj.t510_sync_turn();
+                         }
+                     },
+                 );
+@@ -807,51 +820,10 @@ mod imp {
+             self.parent_unrealize();
+         }
+ 
+-        // SM-T510: the picture turned with the screen. The offload (the
+-        // picture's parent) gets the viewfinder's size, sides swapped for
+-        // a quarter turn, and the turn around the middle
+-        // (t510_picture_turn: the opposite way for a front camera, as
+-        // snapshot() mirrors it around the screen's own axis afterwards).
+-        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+-            let degrees = t510_picture_turn(self.t510_turn.get(), self.is_front_camera.get());
+-            let orientation = match (degrees % 180, orientation) {
+-                (0, orientation) => orientation,
+-                (_, gtk::Orientation::Horizontal) => gtk::Orientation::Vertical,
+-                _ => gtk::Orientation::Horizontal,
+-            };
+-            let (min, nat, _, _) = self.offload.measure(orientation, for_size);
+-            (min, nat, -1, -1)
+-        }
+-
+-        fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
+-            let degrees = t510_picture_turn(self.t510_turn.get(), self.is_front_camera.get());
+-            if degrees % 180 == 0 {
+-                let transform = (degrees == 180).then(|| {
+-                    gsk::Transform::new()
+-                        .translate(&graphene::Point::new(width as f32, height as f32))
+-                        .rotate(180.0)
+-                });
+-                self.offload.allocate(width, height, -1, transform);
+-            } else {
+-                let transform = gsk::Transform::new()
+-                    .translate(&graphene::Point::new(width as f32 / 2.0, height as f32 / 2.0))
+-                    .rotate(degrees as f32)
+-                    .translate(&graphene::Point::new(-(height as f32) / 2.0, -(width as f32) / 2.0));
+-                self.offload.allocate(height, width, -1, Some(transform));
+-            }
+-        }
+-
++        // SM-T510: the frames come turned for the screen and a front
++        // camera's mirrored (T510Turn), so the picture is drawn as it is
+         fn snapshot(&self, snapshot: &gtk::Snapshot) {
+-            if self.is_front_camera.get() {
+-                let w = self.obj().width() as f32;
+-                snapshot.save();
+-                snapshot.translate(&graphene::Point::new(w, 0.0));
+-                snapshot.scale(-1.0, 1.0);
+-                self.parent_snapshot(snapshot);
+-                snapshot.restore();
+-            } else {
+-                self.parent_snapshot(snapshot);
+-            }
++            self.parent_snapshot(snapshot);
+ 
+             // A13 port: the focus marker, never mirrored
+             self.obj().a13_draw_focus(snapshot);
+@@ -1031,7 +1003,18 @@ impl Viewfinder {
+         let imp = self.imp();
+         if let Some(turn) = turn {
+             let degrees = t510_picture_turn(imp.t510_turn.get(), imp.is_front_camera.get());
+-            turn.set_property_from_str("video-direction", t510_flip_method(degrees));
++            turn.set_property("turn", degrees);
++        }
++    }
++
++    /// SM-T510: the viewfinder's turn (its T510Turn): the screen's, and
++    /// a front camera's mirror.
++    fn t510_sync_turn(&self) {
++        let imp = self.imp();
++        if let Some(turn) = imp.t510_view_turn.get() {
++            let front = imp.is_front_camera.get();
++            turn.set_property("turn", t510_picture_turn(imp.t510_turn.get(), front));
++            turn.set_property("mirror", front);
+         }
+     }
+ 
+@@ -1199,12 +1182,10 @@ impl Viewfinder {
+ 
+     /// The point of the frame under a tap, (0..1, 0..1) from the top left
+     /// of the upright, unmirrored frame; None off the visible picture. This
+-    /// undoes what is done to show the frame: the mirror of snapshot() for
+-    /// a front camera (the whole widget, around its width), the turn with
+-    /// the screen (SM-T510: size_allocate(); the point in the picture's own
+-    /// coordinates), then the GtkPicture's placement of the frame by its
+-    /// content fit (centred; letterboxed for contain and scale-down,
+-    /// cropped for cover).
++    /// undoes what is done to show the frame: the GtkPicture's placement of
++    /// the frame by its content fit (centred; letterboxed for contain and
++    /// scale-down, cropped for cover), then (SM-T510) T510Turn's mirror of
++    /// a front camera and its turn with the screen.
+     fn a13_frame_point(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+         let imp = self.imp();
+         let picture = &imp.picture;
+@@ -1216,11 +1197,6 @@ impl Viewfinder {
+             return None;
+         }
+ 
+-        let x = if imp.is_front_camera.get() {
+-            f64::from(self.width()) - x
+-        } else {
+-            x
+-        };
+         let point = self.compute_point(picture, &graphene::Point::new(x as f32, y as f32))?;
+         let (x, y) = (f64::from(point.x()), f64::from(point.y()));
+         // only what is shown: cover crops the frame to the picture's box
+@@ -1249,7 +1225,21 @@ impl Viewfinder {
+ 
+         let u = (x - (bx + (bw - cw) / 2.0)) / cw;
+         let v = (y - (by + (bh - ch) / 2.0)) / ch;
+-        ((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)).then_some((u, v))
++        if !((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)) {
++            return None;
++        }
++
++        // SM-T510: back through the mirror, then the turn (clockwise by
++        // `degrees` took the upright frame's (a, b) to the shown one's)
++        let front = imp.is_front_camera.get();
++        let u = if front { 1.0 - u } else { u };
++        let degrees = t510_picture_turn(imp.t510_turn.get(), front);
++        Some(match degrees {
++            90 => (v, 1.0 - u),
++            180 => (1.0 - u, 1.0 - v),
++            270 => (1.0 - v, u),
++            _ => (u, v),
++        })
+     }
+ 
+     /// The reply: the marker of the same tap takes its colour.
+@@ -1986,7 +1976,7 @@ impl Viewfinder {
+         let is_front_camera = !matches!(camera.location(), crate::CameraLocation::Back);
+         imp.is_front_camera.set(is_front_camera);
+         // SM-T510: the front camera's picture turns the other way
+-        self.queue_allocate();
++        self.t510_sync_turn();
+ 
+         Ok(())
+     }

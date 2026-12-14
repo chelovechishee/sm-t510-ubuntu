@@ -103,6 +103,15 @@ Test builds for the owner's tablet.
 - The viewfinder runs at a steady 30 frames a second from the sensors'
   full readout (27 before, from the binned modes) and shows the middle
   of the frame; videos stay 1280x720 VP8.
+- The viewfinder no longer lags (gnome-snapshot +t510.3). GTK draws on
+  the CPU here, and a picture that is turned as well as scaled cost it
+  about 210 ms a frame in portrait (under 5 frames a second) and 80 ms
+  for the rear camera in landscape. The frames are now turned for the
+  screen, and the front camera's mirrored, by a small filter of
+  Snapshot's own in 5 to 7 ms, and GTK scales the upright picture in
+  about 24 ms. Videos are turned by the same filter (videoflip took
+  60 ms a frame). The tap to focus, the guidelines and the QR frame
+  follow the turned picture.
 - Both built-in microphones record: the bottom one on the left channel,
   the back one on the right, so recordings are stereo. A headset's
   microphone replaces both.
