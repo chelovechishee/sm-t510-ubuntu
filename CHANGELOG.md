@@ -94,6 +94,22 @@ Test builds for the owner's tablet.
   again should Ubuntu's Mesa be installed or t510-desktop removed). The
   image has it too. Ubuntu's updates of Mesa now wait for our rebuild on
   top of them.
+- Ptyxis starts login shells, as Xfce's terminal did, so a new terminal
+  shows the tablet's short report again (version, battery, memory, disks,
+  temperatures; `touch ~/.hushlogin` hides it). A profile switched back in
+  Ptyxis' preferences stays so.
+- The speakers' left and right follow the screen in GNOME too: turned
+  half way round or to the other landscape, the sound's left still comes
+  from the left. The swap happens as the screen turns, without restarting
+  the sound (a moment's gap if something plays); headphones are never
+  swapped (under Xfce they were). A small program of the session
+  (`speaker-sides`, under 1 MB of its own) waits for the screen's and the
+  jack's changes and does nothing in between. It starts with the next
+  login (and in a desktop already open, with the update); the headphones
+  are told apart after the next restart.
+- The microphone starts at the level Xfce's accounts got once (x2,
+  +6 dB, 1.26 in `wpctl`) for every account, GNOME's included, unless the
+  account has set a level of its own.
 - The internal storage is faster: the kernel runs the eMMC in the mode
   Android uses (HS400; before, HS200).
 - A microSD card runs at its UHS speed when the card can; before, every

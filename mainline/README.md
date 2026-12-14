@@ -105,8 +105,9 @@ than `stmfts`', hence our own `drivers/input/touchscreen/stm-fts1ba90a.c`
 (commands and event format from Samsung's driver): reset `FA 20 00 00 24 81`,
 wait for READY, ID `39 36`, touch type, scan `A0 00 01` with an echo, chip
 interrupts `A4 01 01`; 8-byte events (`60` — one, `61` — the rest). The chip
-firmware is not touched. Rotation: `t510-rotate` matches the touchscreen with
-`MatchIsTouchscreen`.
+firmware is not touched. Rotation: under Xfce (to 0.15.0) `t510-rotate` matched
+the touchscreen with `MatchIsTouchscreen`; GNOME's mutter maps touch to the
+turned panel itself.
 
 ## Battery and clock
 
@@ -280,9 +281,10 @@ mainline has no audio channel at all — the codec driver alone is useless (see
 
 - `capacity-dmips-mhz` in the DT (A53 485, A73 1024): without it every core has
   `cpu_capacity` 1024 and heavy tasks land on the slow A53s.
-- X draws on the GPU (glamor), rotation is RandR on the GPU. In the fbdev
-  fallback (`/etc/X11/t510/force-fbdev`) X rotates every redraw on the CPU,
-  and `t510-xorg` pins it to the big cores. xfwm4 compositing is off.
+- Under Xfce (to 0.15.0): X drew on the GPU (glamor), rotation was RandR on the GPU. In the fbdev
+  fallback (`/etc/X11/t510/force-fbdev`) X rotated every redraw on the CPU,
+  and `t510-xorg` pinned it to the big cores; xfwm4 compositing was off.
+  GNOME (0.14.0 on) is Wayland: mutter composites on the GPU.
 - Touchscreen: no `INPUT_MT_DROP_UNUSED` — the FTS reports changes only, and a
   finger that does not move must not be "released".
 
@@ -678,7 +680,9 @@ ABOX DSP, whose Bluetooth side is not ported.
 
 ## Session: rotation, battery, SSH, hangs
 
-- **Rotation** — `t510-rotate` knows 4 orientations (`portrait`,
+- **Rotation** (history: Xfce, to 0.15.0; GNOME turns the screen live by
+  mutter, by the extension's button or Auto Rotate, and `speaker-sides`
+  swaps the speakers with it) — `t510-rotate` knew 4 orientations (`portrait`,
   `landscape-cw`, `portrait-inverted`, `landscape-ccw`); the panel has
   "Rotate by sensor" (`t510-rotate auto`: the way the tablet is held) and
   "Rotate" buttons (`t510-rotate next`, +90° clockwise). Every
@@ -705,7 +709,8 @@ ABOX DSP, whose Bluetooth side is not ported.
   late) the FTS controller loses events, releases included; a finger "hung"
   and X repeated the key. The driver now releases all contacts on the
   `QUEUE_FULL`/ESD status and when reading the queue fails (as downstream does).
-- **Login and lock** — LightDM without autologin, `greeter-hide-users=false`;
+- **Login and lock** (history: Xfce, to 0.15.0; now GDM and GNOME Shell's
+  lock screen) — LightDM without autologin, `greeter-hide-users=false`;
   the on-screen keyboard of the login screen is in the accessibility menu
   (`/etc/lightdm/lightdm-gtk-greeter.conf.d/50-t510.conf`, `onboard --xid`,
   full width, bottom 30 % of the screen). The login screen runs with
@@ -722,12 +727,13 @@ ABOX DSP, whose Bluetooth side is not ported.
   `t510-display-setup` removes it.
 - **VPN** — TUN, WireGuard, policy routing and nftables (iptables-nft) are in
   the kernel; VPN apps that need TUN work.
-- The Bluetooth applet (blueman) is the pairing agent and the tray icon;
+- (Xfce, to 0.15.0; GNOME has Bluetooth in its quick settings and Settings)
+  The Bluetooth applet (blueman) was the pairing agent and the tray icon;
   0.7.0–0.9.0 hid it (without an adapter it crashed). At the login screen
   the greeter's PipeWire (user `lightdm`) holds the Bluetooth audio
   endpoints: a phone connected there plays to the tablet only after it is
   connected again from the session.
-- `ayatana-indicator-application` is hidden from autostart
+- (Xfce, to 0.15.0) `ayatana-indicator-application` was hidden from autostart
   (`/etc/xdg/xdg-xfce/autostart`, `Hidden=true`): it takes
   `org.kde.StatusNotifierWatcher` but shows icons only through the Indicators
   plugin, which is not on the panel — the network icon (nm-applet) disappeared

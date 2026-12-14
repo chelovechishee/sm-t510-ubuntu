@@ -1,0 +1,18 @@
+# The speakers' left and right follow the screen's turn in the desktop
+# session (/usr/libexec/t510/speaker-sides: mutter's monitor changes and
+# t510-audio's headphones, no polling). With PipeWire: a new PipeWire makes
+# the speakers' sink in the configuration's order, and this sets it again.
+[Unit]
+Description=Speakers' left and right follow the screen's turn
+ConditionUser=!@system
+PartOf=graphical-session.target pipewire.service
+After=graphical-session.target pipewire.service wireplumber.service
+
+[Service]
+ExecStart=/usr/libexec/t510/speaker-sides
+Restart=on-failure
+RestartSec=5
+Slice=session.slice
+
+[Install]
+WantedBy=graphical-session.target

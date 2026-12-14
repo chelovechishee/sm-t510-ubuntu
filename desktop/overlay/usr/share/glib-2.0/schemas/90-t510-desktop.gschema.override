@@ -143,3 +143,12 @@ index-on-battery-first-time=false
 # preferences
 [net.nokyan.Resources]
 refresh-speed='Slow'
+
+# Ptyxis (the terminal) starts login shells, as Xfce's terminal did: they
+# read /etc/profile, whose profile.d shows t510-greeting (the version, the
+# battery, memory and disks; ~/.hushlogin hides it), as the console and
+# ssh do. A bash of its own (non-login) has no hook for it short of
+# changing bash's /etc/bash.bashrc. Each profile's own switch in Ptyxis'
+# preferences stays the person's
+[org.gnome.Ptyxis.Profile]
+login-shell=true

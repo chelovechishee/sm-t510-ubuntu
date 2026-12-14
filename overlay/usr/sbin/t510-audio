@@ -14,6 +14,10 @@ import subprocess
 import sys
 
 INIT_SCRIPT = "/usr/share/t510/audio-init.sh"
+# where the sound goes, "speakers" or "headphones", for the session's
+# t510-speaker-sides (the speakers' left and right follow the screen's
+# turn, the headphones' never)
+OUTPUT_STATE = "/run/t510-audio/output"
 # the jack of the mainline sound card (kernel #102 on); the second name is
 # the one of Samsung's 4.4 codec driver
 JACK_NAMES = ("SM-T510 Headset Jack", "Codec3035 Headset Events")
@@ -27,8 +31,9 @@ EVIOCGSW = 0x8000451B | (8 << 16)
 # MIC1 boost 1 + ADC 132 (+3 dB). Boost 3 is past the driver's dB scale
 # (0, 12, 20 dB) but works: the room noise comes out 1.7-2x (+5-6 dB) above
 # boost 2, about 26 dB, and with the ADC at its +12 dB maximum speech peaks
-# reach about -5 dBFS. The rest is software gain on the PipeWire source
-# (its volume; Xfce's accounts got 1.26 once, 0.11.0 to 0.15.0).
+# reach about -5 dBFS. The rest is software gain on the PipeWire source:
+# its volume starts at x2 (state.default-volume in
+# /etc/pipewire/pipewire.conf.d/t510-audio-source.conf).
 CAPTURE = [
     ("ABOX NSRC0", "UAIF0"),
     ("MIC1 Boost Volume", "3"),
@@ -116,10 +121,24 @@ def jack_state(fd):
             bool(bits & (1 << SW_MICROPHONE_INSERT)))
 
 
+def tell_output(headphones):
+    """OUTPUT_STATE, replaced whole (its readers watch for a new file)"""
+    try:
+        os.makedirs(os.path.dirname(OUTPUT_STATE), mode=0o755, exist_ok=True)
+        tmp = OUTPUT_STATE + ".new"
+        with open(tmp, "w") as f:
+            f.write("headphones\n" if headphones else "speakers\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, OUTPUT_STATE)
+    except OSError as e:
+        log("%s: %s" % (OUTPUT_STATE, e))
+
+
 def route(state):
     headphones, mic = state
     for name, value in (HEADPHONE if headphones else SPEAKER):
         cset(name, value)
+    tell_output(headphones)
     for name, value in (HEADSET_MIC if mic else BUILTIN_MIC):
         cset(name, value)
     log("output: %s, input: %s" % ("headphones" if headphones else "speakers",

@@ -64,7 +64,7 @@ pair of fields, and a conffile that moves `dpkg-maintscript-helper`
 (`rm_conffile`/`mv_conffile`).
 
 The files of `image/` are in no package: they change on the tablet itself
-(rotation, hardware name) or act on the first start only (the account's
+(the hardware name) or act on the first start only (the account's
 session and automatic login, the language packs), so a change to them
 reaches new installs only. A fix that installed tablets need goes into `overlay/`.
 
@@ -276,10 +276,10 @@ On your own tablet, after the change and after a restart:
 
 - it boots to the login screen; `uname -v` shows the new build when the
   kernel changed;
-- touch, the on-screen keyboard, long press (right click), rotation;
+- touch, the on-screen keyboard, rotation (the speakers' left and right with it);
 - Wi-Fi, sound from the speakers, brightness, the charging indicator;
 - the GPU desktop (Panfrost; `glxinfo -B` does not say llvmpipe);
-- the power key (short press, screenshot, power dialog);
+- the power key (short press, held: the power menu);
 - after a kernel update: `sudo t510-boot-image status` names the new kernel
   in BOOT, "came up here", and the one before it in RECOVERY as the spare;
 - `systemctl --failed` is empty; `journalctl -b -p err` holds nothing new;
