@@ -89,6 +89,7 @@ const MAGIC = 0x46333141;     // 'A13F' read little endian
 const HEADER = 32;
 const MAX_BYTES = 96 << 20;   // more texture than this: the file is refused
 const TICK_HZ = 30;           // redraws a second while playing
+const GC_EVERY = 30;          // loading: the GC after this many frames (their read buffers)
 const FREE_AFTER_S = 30;      // unlocked this long: the frames but the first are freed
 
 // how much darker the video gets towards the top (the status bar and the
@@ -192,6 +193,7 @@ class FrameStore {
         this._idleId = 0;
         this._cancel = new Gio.Cancellable();
         this._loadCancel = null;
+        this._closeLoad = null;
         this._readStill();
     }
 
@@ -251,21 +253,21 @@ class FrameStore {
     }
 
     // exactly n bytes of the stream (a local file gives them in one read,
-    // but a short read is allowed)
-    _readN(stream, n, done) {
+    // but a short read is allowed); FAIL instead of _fail when given
+    _readN(stream, n, done, cancel = this._cancel, fail = e => this._fail(e)) {
         const parts = [];
         let got = 0;
         const more = () => {
-            stream.read_bytes_async(n - got, GLib.PRIORITY_DEFAULT, this._cancel, (s, res) => {
+            stream.read_bytes_async(n - got, GLib.PRIORITY_DEFAULT, cancel, (s, res) => {
                 let part;
                 try {
                     part = s.read_bytes_finish(res).toArray();
                 } catch (e) {
-                    this._fail(e);
+                    fail(e);
                     return;
                 }
                 if (!part.length) {
-                    this._fail(new Error('the file is too short'));
+                    fail(new Error('the file is too short'));
                     return;
                 }
                 parts.push(part);
@@ -323,66 +325,114 @@ class FrameStore {
         });
     }
 
-    // the other frames; _onFull when they are all textures
+    // the other frames; _onFull when they are all textures. Read from the
+    // file a frame at a time and made a texture at once (at a low priority
+    // between the reads): only one frame's bytes are in the shell's memory
+    // at a time, not the whole file's (39 MB on the phone) next to the
+    // textures while they are made.
     load() {
         if (this.full || this.loading || !this.still)
             return;
         const cancel = this._loadCancel = new Gio.Cancellable();
         const t0 = nowUs();
-        let readUs = 0, uploadUs = 0;
+        let readUs = 0, uploadUs = 0, gcUs = 0;
         debug('loading the frames');
-        Gio.File.new_for_path(this.file).load_contents_async(cancel, (file, res) => {
-            let data;
+        let stream = null;
+        const close = () => {
+            stream?.close_async(GLib.PRIORITY_DEFAULT, null, null);
+            stream = null;
+        };
+        const fail = e => {
+            if (this._loadCancel === cancel)
+                this._stopLoad();
+            close();
+            this._fail(e);
+        };
+        Gio.File.new_for_path(this.file).read_async(GLib.PRIORITY_DEFAULT, cancel, (f, res) => {
             try {
-                [, data] = file.load_contents_finish(res);
+                stream = f.read_finish(res);
             } catch (e) {
-                if (this._loadCancel === cancel)
-                    this._loadCancel = null;
-                this._fail(e);
+                fail(e);
                 return;
             }
-            if (cancel.is_cancelled())
+            if (cancel.is_cancelled()) {
+                close();
                 return;
-            readUs = nowUs() - t0;
-            if (!this._header(data, data.length))
-                return;
-            const frames = data.subarray(HEADER);
-            data = null;
-            this._idleId = GLib.idle_add(GLib.PRIORITY_LOW, () => {
-                const i = this.textures.length;
-                const u0 = nowUs();
-                try {
-                    this.textures.push(this._texture(frames, i));
-                } catch (e) {
-                    this._idleId = 0;
+            }
+            // stopped between two reads (freed, or another file): closed
+            // here; stopped during a read: by its failure (cancelled)
+            this._closeLoad = close;
+            const size = () => this.width * this.height;
+            // the header again (the same file as the still's?), then past
+            // the first frame: it is the still's texture
+            this._readN(stream, HEADER, header => {
+                if (cancel.is_cancelled())
+                    return;
+                if (!this._header(header)) {
                     this._stopLoad();
-                    this._fail(e);
-                    return GLib.SOURCE_REMOVE;
+                    close();
+                    return;
                 }
-                uploadUs += nowUs() - u0;
-                if (this.textures.length < this.count)
-                    return GLib.SOURCE_CONTINUE;
-                this._idleId = 0;
-                this._loadCancel = null;
-                this.full = true;
-                // the file's buffer (unmapped by the GC: tens of megabytes)
-                System.gc();
-                debug(`${this.count} frames ${this.width}x${this.height} at ${this.fps} fps, ` +
-                    `${(this.width * this.height * this.count / 1e6).toFixed(1)} MB, read in ` +
-                    `${ms(readUs)} ms, all in ${ms(nowUs() - t0)} ms, uploads ` +
-                    `${(uploadUs / 1000).toFixed(1)} ms`);
-                this._onFull();
-                return GLib.SOURCE_REMOVE;
-            });
+                this._readN(stream, size(), () => next(nowUs()), cancel, fail);
+            }, cancel, fail);
+            const next = r0 => {
+                if (this.textures.length >= this.count) {
+                    this._loadCancel = null;
+                    this._closeLoad = null;
+                    close();
+                    this.full = true;
+                    const g0 = nowUs();
+                    // the last frames' buffers (the GC frees them)
+                    System.gc();
+                    gcUs += nowUs() - g0;
+                    debug(`${this.count} frames ${this.width}x${this.height} at ${this.fps} fps, ` +
+                        `${(size() * this.count / 1e6).toFixed(1)} MB, reads ${ms(readUs)} ms, ` +
+                        `uploads ${(uploadUs / 1000).toFixed(1)} ms, gc ${ms(gcUs)} ms, ` +
+                        `all in ${ms(nowUs() - t0)} ms`);
+                    this._onFull();
+                    return;
+                }
+                this._readN(stream, size(), frame => {
+                    readUs += nowUs() - r0;
+                    if (cancel.is_cancelled())
+                        return;
+                    this._idleId = GLib.idle_add(GLib.PRIORITY_LOW, () => {
+                        this._idleId = 0;
+                        const u0 = nowUs();
+                        try {
+                            this.textures.push(this._texture(frame, 0));
+                        } catch (e) {
+                            fail(e);
+                            return GLib.SOURCE_REMOVE;
+                        }
+                        uploadUs += nowUs() - u0;
+                        frame = null;
+                        // now and then the frames read so far: their buffers
+                        // are the GC's, and it may not run while the screen
+                        // is still
+                        if (this.textures.length % GC_EVERY === 0) {
+                            const g0 = nowUs();
+                            System.gc();
+                            gcUs += nowUs() - g0;
+                        }
+                        next(nowUs());
+                        return GLib.SOURCE_REMOVE;
+                    });
+                }, cancel, fail);
+            };
         });
     }
 
     _stopLoad() {
         this._loadCancel?.cancel();
         this._loadCancel = null;
-        if (this._idleId)
+        if (this._idleId) {
+            // between two reads: no read of the stream is pending
             GLib.source_remove(this._idleId);
+            this._closeLoad?.();
+        }
         this._idleId = 0;
+        this._closeLoad = null;
     }
 
     // back to the still alone

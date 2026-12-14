@@ -1,4 +1,4 @@
 # desktop/sync-extension.sh: the phone port's tree this copy came from
-commit 35da1b370e355fe1bcaed51a59b971903f52fcb9
-branch claude/tablet-shell
+commit 2e5ebdd32af62ef56ec0071c3d48c8f09074365f
+branch claude/lock-loop-cma
 changed no
