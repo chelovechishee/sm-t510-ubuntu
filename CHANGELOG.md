@@ -286,7 +286,8 @@ and were never published; everything they brought is below.
   kernel patches are GPL-2.0-only, the drivers ported from Samsung's GPL
   kernel keep Samsung's notices, and the patches to other projects take
   those projects' licences: REUSE.toml, LICENSES/ and NOTICE say which
-  file has which. Our packages carry a copyright file.
+  file has which. Our packages carry a copyright file (t510-archive-keyring
+  2 and t510-wallpaper 2 change only by it).
 
 Builds: #98 (energy-aware scheduling and utilization clamping, AppArmor,
 Landlock and Yama as in Ubuntu's kernels, the accelerometer's mount
