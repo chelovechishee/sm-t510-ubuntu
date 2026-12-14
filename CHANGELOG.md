@@ -19,8 +19,9 @@ For tablets coming from 0.13.0, in short:
   place of Xfce with LightDM and Onboard.
 - **It comes with the update**: `sudo apt update && sudo apt
   full-upgrade`, then t510-support installs GNOME (the package
-  t510-desktop) in the background, which needs the network for a while
-  (about 85 packages, 27 MB to download). GNOME starts at the next
+  t510-desktop, with the keyboard's words and face unlock) in the
+  background, which needs the network for a while (about 115 packages,
+  66 MB to download, 285 MB on disk). GNOME starts at the next
   restart once that is done: `systemctl status t510-desktop-install`
   shows how far it is. Xfce stays installed, without the tablet's
   settings for it, and can be removed with apt.

@@ -1,8 +1,9 @@
 #!/bin/sh
 # t510-desktop-install.service: t510-desktop with apt, once, without
-# recommends (the unit says why). One apt at a time: the lock file that
-# the first update and Chrome's install of 0.14.x took, then dpkg's own lock
-# (up to 15 min, while the update that started this finishes)
+# recommends (the unit says why), with t510-words-ru and t510-face. One
+# apt at a time: the lock file that the first update and Chrome's install
+# of 0.14.x took, then dpkg's own lock (up to 15 min, while the update that
+# started this finishes)
 set -eu
 MARK=/var/lib/t510/desktop-installed
 APT="flock /run/lock/t510-apt apt-get -o DPkg::Lock::Timeout=900 -o Dpkg::Options::=--force-confold"
@@ -16,7 +17,9 @@ installed && done_
 if ! apt-cache show t510-desktop >/dev/null 2>&1; then
 	$APT update --error-on=any
 fi
-$APT -y --no-install-recommends install t510-desktop
+# with the two the image has too: the keyboard's words (a recommend of
+# t510-shell, which --no-install-recommends would leave out) and face unlock
+$APT -y --no-install-recommends install t510-desktop t510-words-ru t510-face
 installed && done_
 echo "t510-desktop is not installed" >&2
 exit 1
