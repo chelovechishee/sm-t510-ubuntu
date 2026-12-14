@@ -1,7 +1,8 @@
 # Packages scripts/image-from-system.sh purges from a working tablet's system
 # before it becomes the public image. One name or dpkg pattern per line ("*"
 # globs); "#" starts a comment. What they pulled in goes with apt autoremove,
-# everything of scripts/image-packages.txt and xubuntu-desktop stays.
+# everything of scripts/image-packages.txt stays (and so do the names it
+# keeps out with "-": they are purged too).
 
 # games
 aisleriot
@@ -17,10 +18,28 @@ claude-desktop
 happ
 hexchat*
 
+# network and phone tools of the port's work: capturing, scanning, flashing
+aircrack-ng
+nmap
+tshark
+wireshark*
+adb
+fastboot
+mkbootimg
+android-sdk-libsparse-utils
+device-tree-compiler
+libinput-tools
+evtest
+v4l-utils
+xinput
+python3-pip
+
 # building, debugging and benchmarking (the image builds its own small
 # programs from tools/ and drops the compilers again); never gcc-NN-base,
-# the runtime libraries of everything
+# the runtime libraries of everything. The headers of libraries (lib*-dev)
+# go too: the libraries themselves stay as long as something uses them
 build-essential
+lib*-dev
 dpkg-dev
 make-guile
 gcc
@@ -79,17 +98,40 @@ virgl-server
 virtiofsd
 xserver-xephyr
 
-# GNOME: the tablet runs Xfce under LightDM
-gdm3
-gnome-shell*
-gnome-session-bin
+# Xfce, LightDM, Onboard and the X server: the tablet runs GNOME under GDM
+# since 0.15.0 (Xwayland is GNOME's own). Ubuntu's session, which our
+# packages' preferences keep out, goes too
+xubuntu-*
+xfce4*
+libxfce4*
+xfwm4*
+xfdesktop4*
+xfconf
+thunar*
+tumbler*
+exo-utils
+libexo-*
+garcon
+mousepad
+ristretto
+parole
+atril*
+xfburn
+catfish
+gigolo
+mugshot
+menulibre
+blueman
+lightdm*
+light-locker
+slick-greeter
+onboard*
+xserver-xorg
+xserver-xorg-core
+xserver-xorg-input-*
+xserver-xorg-video-*
+xserver-xorg-legacy
 ubuntu-session
-gnome-control-center*
-gnome-remote-desktop
-yaru-theme-gnome-shell
-xdg-desktop-portal-gnome
-mutter-common-bin
-nautilus
 
 # Google Chrome may not be redistributed and is not part of the system: the
 # person installs Google's package if they want it. Snaps are blocked (no-snap).

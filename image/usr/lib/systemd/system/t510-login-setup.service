@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The first start of a new install: the account the installer's seed made
+# gets GNOME's session, the automatic login and its keyboard layouts
+# (/usr/libexec/t510/login-setup), before GDM starts. cloud-init makes the
+# account in its network stage and writes the language and the keyboard
+# in its config stage; on later starts cloud-init is off and this is done.
+[Unit]
+Description=The session, automatic login and keyboard layouts of the tablet's account
+ConditionPathExists=!/var/lib/t510/login-setup
+After=cloud-init-network.service cloud-config.service dbus.service accounts-daemon.service
+Wants=accounts-daemon.service
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/t510/login-setup
+
+[Install]
+WantedBy=graphical.target

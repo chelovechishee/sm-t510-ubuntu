@@ -1,22 +1,33 @@
 #!/bin/bash
 # Build the SM-T510 system image: Ubuntu 26.04 arm64 from a dated snapshot of
 # the Ubuntu archive (snapshot.ubuntu.com), the packages of
-# scripts/image-packages.txt, our packages (out/debs/, scripts/make-debs.sh)
-# and the files of image/.
+# scripts/image-packages.txt (GNOME with GDM, GNOME Web), our packages
+# (out/debs/, scripts/make-debs.sh: the newest build of each) and the files
+# of image/.
 # The image holds no user account, no keys and no Samsung firmware: the person
 # installing adds an account through cloud-init (scripts/seed-image.sh), the
 # tablet takes its firmware from its own VENDOR partition (t510-firmware). No
 # Google Chrome: the person installs Google's package if they want it.
-# Needs root (chroot) and, on an x86 PC, qemu-user with binfmt for arm64.
+# Needs no root: the tree is built as root of a user namespace (unshare, with
+# the subordinate ids of /etc/subuid and /etc/subgid), as the phone port's
+# image is; run with sudo it works as before. On an x86 PC also qemu-user
+# with binfmt for arm64 (the "F" flag: qemu-user-binfmt does it).
 #
-# Usage: sudo scripts/build-image.sh [--snapshot 20261029T000000Z] [--with-firmware]
+# Usage: scripts/build-image.sh [--snapshot 20261214T000000Z] [--with-firmware]
 #   --with-firmware  put firmware/ (scripts/get-firmware.sh) into /lib/firmware:
 #                    for your own tablet only, never for an image you publish
-# Result: out/sm-t510-ubuntu.img (ext4), .img.zst, .manifest, .sha256
+# Result: out/sm-t510-ubuntu.img (ext4), .img.zst, .manifest, .sha256. The
+# tree it was made from, out/rootfs, belongs to the namespace's ids: remove
+# it with  unshare --map-auto --map-root-user rm -rf out/rootfs
 set -euo pipefail
+# what the script writes is root's alone to change, whatever the umask of
+# the account that runs it (002 gave 0664 files)
+umask 022
 
 T=$(cd "$(dirname "$0")/.." && pwd)
-SNAPSHOT=20261029T000000Z
+# our builds of mutter, Settings, Snapshot and Resources need Ubuntu's
+# updates of 2026-12: an older snapshot leaves them uninstallable
+SNAPSHOT=20261214T000000Z
 WITH_FIRMWARE=0
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -33,30 +44,55 @@ MIRROR=https://snapshot.ubuntu.com/ubuntu/$SNAPSHOT
 R=$T/out/rootfs
 IMG=$T/out/sm-t510-ubuntu.img
 
-[ "$(id -u)" = 0 ] || { echo "run as root: sudo $0"; exit 1; }
-"$T/scripts/make-debs.sh" --check
+# The build runs in namespaces of its own, as this script again: STAGE=tree
+# (a mount, PID and UTS namespace: the chroot's mounts and daemons go with
+# it, the host name is the tablet's), then STAGE=image (the ext4 image of
+# the tree, without the chroot's mounts). Without root both also get a user
+# namespace in which this user is root and the subordinate ids are the
+# tree's other owners.
+if [ -z "${STAGE:-}" ]; then
+	"$T/scripts/make-debs.sh" --check
+	mkdir -p "$T/dl" "$T/out"
+	[ -f "$T/dl/$BASE" ] || curl -fL "$BASE_URL" -o "$T/dl/$BASE"
+	echo "$BASE_SHA256  $T/dl/$BASE" | sha256sum -c --quiet
+	USERNS=()
+	if [ "$(id -u)" != 0 ]; then
+		grep -q "^$(id -un):" /etc/subuid && grep -q "^$(id -un):" /etc/subgid ||
+			{ echo "no subordinate ids for $(id -un) in /etc/subuid and /etc/subgid: run as root (sudo $0)"; exit 1; }
+		USERNS=(--map-auto --map-root-user)
+	fi
+	STAGE=tree unshare "${USERNS[@]}" --mount --pid --uts --fork --kill-child --mount-proc \
+		"$0" --snapshot "$SNAPSHOT" $([ "$WITH_FIRMWARE" = 1 ] && echo --with-firmware)
+	if [ ${#USERNS[@]} -gt 0 ]; then
+		exec env STAGE=image unshare "${USERNS[@]}" "$0"
+	fi
+	exec env STAGE=image "$0"
+fi
+[ "$(id -u)" = 0 ] || { echo "STAGE=$STAGE: not root of the namespace"; exit 1; }
+
+if [ "$STAGE" = tree ]; then
 
 # no terminal inside: apt otherwise gives dpkg a pty of its own, and under
 # qemu-user behind sudo's pty apt-get ended up stopped (state T) for good
+# (T510_NO_FLASH: t510-kernel never writes a boot partition from here)
 in_root() { chroot "$R" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-	LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive "$@" < /dev/null; }
+	LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive T510_NO_FLASH=1 "$@" < /dev/null; }
 
 cleanup() {
 	# daemons a maintainer script left running inside the tree
 	for p in /proc/[0-9]*; do
-		[ "$(readlink "$p/root" 2>/dev/null)" = "$R" ] && kill "${p#/proc/}" 2>/dev/null
+		[ "$(readlink "$p/root" 2>/dev/null)" = "$R" ] && kill "${p#/proc/}" 2>/dev/null || true
 	done
-	for m in dev/pts dev proc sys; do
-		mountpoint -q "$R/$m" && umount -l "$R/$m"
+	# (in a user namespace the bound /sys may refuse: it goes with the
+	# namespace)
+	for m in dev proc sys; do
+		mountpoint -q "$R/$m" && umount -l "$R/$m" 2>/dev/null || true
 	done
 	return 0
 }
 trap cleanup EXIT
 
-mkdir -p "$T/dl" "$T/out"
-[ -f "$T/dl/$BASE" ] || curl -fL "$BASE_URL" -o "$T/dl/$BASE"
-echo "$BASE_SHA256  $T/dl/$BASE" | sha256sum -c --quiet
-
+hostname t510
 # a run that died may have left /dev, /proc... bound under $R: never let
 # rm reach the host through them
 findmnt -rn -o TARGET | { grep "^$R/" || true; } | sort -r | while read -r m; do umount -l "$m"; done
@@ -65,11 +101,12 @@ if findmnt -rn -o TARGET | grep -q "^$R/"; then
 fi
 rm -rf --one-file-system "$R"
 mkdir -p "$R"
-tar -xpzf "$T/dl/$BASE" -C "$R"
-mount --bind /dev "$R/dev"
-mount --bind /dev/pts "$R/dev/pts"
+tar -xpzf "$T/dl/$BASE" -C "$R" --numeric-owner
+# recursive binds: a user namespace may not bind /dev or /sys without the
+# mounts under them
+mount --rbind /dev "$R/dev"
 mount -t proc proc "$R/proc"
-mount -t sysfs sys "$R/sys"
+mount --rbind /sys "$R/sys"
 rm -f "$R/etc/resolv.conf"
 cp -L /etc/resolv.conf "$R/etc/resolv.conf"
 # no services start inside the build
@@ -101,6 +138,7 @@ echo 'Dpkg::Use-Pty "0";' > "$R/etc/apt/apt.conf.d/99build-nopty"
 install -m 644 /etc/ssl/certs/ca-certificates.crt "$R/tmp/build-ca.crt"
 echo 'Acquire::https::CaInfo "/tmp/build-ca.crt";' > "$R/etc/apt/apt.conf.d/99build-ca"
 
+# the list with its recommends; a name ending in "-" keeps that one out
 PACKAGES=$(sed 's/#.*//' "$T/scripts/image-packages.txt" | xargs)
 in_root apt-get update --error-on=any
 in_root apt-get -y upgrade
@@ -108,21 +146,38 @@ in_root apt-get -y upgrade
 in_root apt-get -y install $PACKAGES
 
 # the files of the image only (written on the tablet later: rotation,
-# keyboard, hardware name), then our packages as the apt repository has them
-# (scripts/make-debs.sh): root-owned, existing directories left as they are
-tar -C "$T/image" --owner=0 --group=0 -cf - . | tar -x -C "$R" --no-overwrite-dir
+# hardware name; the first start's steps), then our packages as the apt
+# repository has them (scripts/make-debs.sh): root-owned, existing
+# directories left as they are
+tar -C "$T/image" --owner=0 --group=0 --mode=go-w -cf - . | tar -x -C "$R" --no-overwrite-dir
 (cd "$T/image" && find . -mindepth 1 -type d) | while read -r d; do chmod go-w "$R/$d"; done
 mkdir -p "$R/tmp/debs"
-cp "$T"/out/debs/t510-*.deb "$R/tmp/debs/"
-# --force-confnew: the packaged /etc files, not what the tree had there
-in_root sh -c 'apt-get -y -o Dpkg::Options::=--force-confnew install /tmp/debs/*.deb'
+# the newest build of each package (camera/build-libcamera.sh leaves the
+# older ones of libcamera there)
+for f in "$T"/out/debs/*.deb; do
+	echo "$(dpkg-deb -f "$f" Package) $(dpkg-deb -f "$f" Version) $f"
+done | sort -k1,1 -k2,2V | awk '{ last[$1] = $3 } END { for (p in last) print last[p] }' |
+	while read -r f; do cp "$f" "$R/tmp/debs/"; done
+# --force-confnew: the packaged /etc files, not what the tree had there.
+# Without recommends: what the desktop needs is in the list above, and
+# what GNOME only recommends stays as the list chose
+in_root sh -c 'apt-get -y --no-install-recommends -o Dpkg::Options::=--force-confnew install /tmp/debs/*.deb'
 in_root glib-compile-schemas /usr/share/glib-2.0/schemas
 in_root systemctl enable systemd-networkd
 in_root systemctl mask systemd-networkd-wait-online.service systemd-firstboot.service
-# the tablet starts LightDM with the Xfce session: a recommends chain that
-# brings in another display manager makes a different desktop, stop here
+# the first start's steps of image/: the account's session and automatic
+# login, the language package (t510-login-setup, a13-lang-pack)
+in_root systemctl enable t510-login-setup.service a13-lang-pack.service a13-lang-pack.path
+# the tablet starts GDM with GNOME's session (t510-desktop gnome, run by
+# its package): a recommends chain that brings back another display
+# manager, Xfce, Onboard or Ubuntu's session makes a different desktop
 DM=$(cat "$R/etc/X11/default-display-manager" 2>/dev/null || true)
-[ "$DM" = /usr/sbin/lightdm ] || { echo "display manager is '$DM', not LightDM"; exit 1; }
+[ "$DM" = /usr/sbin/gdm3 ] || { echo "display manager is '$DM', not GDM"; exit 1; }
+[ "$(readlink "$R/etc/systemd/system/display-manager.service")" = /usr/lib/systemd/system/gdm3.service ] ||
+	{ echo "display-manager.service is not gdm3.service"; exit 1; }
+OTHER=$(in_root dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' |
+	awk '$1 == "ii" && $2 ~ /^(xubuntu-|xfce4|libxfce4|xfwm4|xfdesktop4|thunar|lightdm|light-locker|onboard|ubuntu-session$)/ { print $2 }' | xargs)
+[ -z "$OTHER" ] || { echo "the image has $OTHER: not the tablet's desktop"; exit 1; }
 install -m 755 "$T/scripts/trim-services.sh" "$R/tmp/trim-services.sh"
 in_root sh /tmp/trim-services.sh
 # systemd applies the presets on the first boot (machine-id "uninitialized"),
@@ -141,8 +196,13 @@ in_root sed -i 's/^# *\(en_US.UTF-8\)/\1/' /etc/locale.gen
 in_root locale-gen
 # files below are replaced, not written through: a symlink in the tree must
 # never lead a write out to the build machine
-rm -f "$R/etc/locale.conf" "$R/etc/timezone" "$R/etc/hostname" "$R/etc/hosts" "$R/etc/fstab"
+rm -f "$R/etc/locale.conf" "$R/etc/default/locale" "$R/etc/timezone" "$R/etc/hostname" \
+	"$R/etc/hosts" "$R/etc/fstab"
+# one file for the language, as an Ubuntu desktop has it: systemd reads
+# locale.conf, Debian's tools (update-locale, so cloud-init's locale)
+# write default/locale
 echo LANG=en_US.UTF-8 > "$R/etc/locale.conf"
+ln -s ../locale.conf "$R/etc/default/locale"
 ln -sf /usr/share/zoneinfo/Etc/UTC "$R/etc/localtime"
 echo Etc/UTC > "$R/etc/timezone"
 
@@ -181,7 +241,10 @@ ln -sf ../run/systemd/resolve/stub-resolv.conf "$R/etc/resolv.conf"
 
 cleanup
 trap - EXIT
+exit 0
+fi	# STAGE=tree
 
+# STAGE=image
 rm -f "$IMG" "$IMG.zst"
 SIZE_MB=$(( $(du -sm "$R" | cut -f1) * 11 / 10 + 256 ))
 mkfs.ext4 -q -F -L ubuntu -d "$R" "$IMG" "${SIZE_MB}M"

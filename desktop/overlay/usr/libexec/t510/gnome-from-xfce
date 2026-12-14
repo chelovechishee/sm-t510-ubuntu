@@ -68,8 +68,14 @@ step3() {
 		echo "t510: org.gnome.shell favorite-apps: t510-camera.desktop removed"
 }
 
+# Steps 1 and 2 undo what Xfce wrote: an account that never ran Xfce (one
+# of a new install, which has GNOME only) has nothing of it, and they are
+# only marked done
+XFCE=${XDG_CONFIG_HOME:-$HOME/.config}/xfce4
 for n in 1 2 3; do
 	[ -e "$STATE/gnome-from-xfce-$n" ] && continue
-	step$n
+	if [ "$n" = 3 ] || [ -d "$XFCE" ]; then
+		step$n
+	fi
 	mkdir -p "$STATE" && : > "$STATE/gnome-from-xfce-$n"
 done

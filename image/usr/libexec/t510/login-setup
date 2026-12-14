@@ -1,0 +1,57 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The first start of a new install (t510-login-setup.service, before GDM),
+# once. One person uses the tablet: the installer's seed made their account
+# earlier in this start (cloud-init: the account in its network stage, the
+# language and the keyboard in its config stage). That account gets:
+# - GNOME's session, the group video and the automatic login, as
+#   "t510-desktop gnome" gives them on a tablet moved to GNOME in place.
+#   The session locks itself before its first frame (a13-phone@a13), so the
+#   lock screen asks for the password (the PIN) at every start; the first
+#   unlock opens the login keyring. Turned off in Settings (Users), the
+#   automatic login stays off: this runs once.
+# - the keyboard layouts of the system (/etc/default/keyboard, the seed's)
+#   as GNOME's default input sources, in their order: the on-screen
+#   keyboard's languages (95-t510-layouts.gschema.override). The image's
+#   "us" alone needs nothing.
+# Done (/var/lib/t510/login-setup) once the one account has its password
+# and the automatic login is set. No account yet (an image without a seed):
+# the next start tries again. More than one account: nothing.
+set -eu
+MARK=/var/lib/t510/login-setup
+OVERRIDE=/usr/share/glib-2.0/schemas/95-t510-layouts.gschema.override
+say() { echo "t510-login-setup: $*"; }
+
+users=$(getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 && $7 !~ /(nologin|false)$/ { print $1 }')
+n=$(printf '%s\n' "$users" | grep -c . || true)
+[ "$n" -gt 0 ] || { say "no account yet"; exit 0; }
+[ "$n" = 1 ] || { say "$n accounts: nothing to do"; mkdir -p "${MARK%/*}"; : > "$MARK"; exit 0; }
+u=$users
+# not before the password: a locked account that logged in by itself would
+# stop at a lock screen nobody can open
+[ "$(passwd -S "$u" | awk '{ print $2 }')" = P ] || { say "$u has no password yet"; exit 0; }
+
+# the keyboard: "us,ru" and "intl," become [('xkb', 'us+intl'), ('xkb', 'ru')]
+kb() { sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" /etc/default/keyboard 2>/dev/null | head -n1; }
+layouts=$(kb XKBLAYOUT)
+variants=$(kb XKBVARIANT)
+if [ -n "$layouts" ] && [ "$layouts" != us ]; then
+	sources=$(awk -v l="$layouts" -v v="$variants" -v q="'" 'BEGIN {
+		n = split(l, L, ","); split(v, V, ",")
+		for (i = 1; i <= n; i++) {
+			if (L[i] == "") continue
+			s = s (s == "" ? "" : ", ") "(" q "xkb" q ", " q L[i] (V[i] != "" ? "+" V[i] : "") q ")"
+		}
+		print s }')
+	printf '%s\n' "# the installer's keyboard layouts (/etc/default/keyboard), written by" \
+		"# /usr/libexec/t510/login-setup at the first start" \
+		"[org.gnome.desktop.input-sources]" "sources=[$sources]" > "$OVERRIDE"
+	glib-compile-schemas /usr/share/glib-2.0/schemas
+	say "keyboard layouts: $sources"
+fi
+
+/usr/sbin/t510-desktop gnome
+grep -qx "AutomaticLogin=$u" /etc/gdm3/custom.conf 2>/dev/null ||
+	{ say "the automatic login of $u is not set: tried again at the next start"; exit 1; }
+mkdir -p "${MARK%/*}"
+: > "$MARK"

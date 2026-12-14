@@ -63,8 +63,9 @@ pair of fields, and a conffile that moves `dpkg-maintscript-helper`
 (`rm_conffile`/`mv_conffile`).
 
 The files of `image/` are in no package: they change on the tablet itself
-(rotation, keyboard layout, hardware name), so a change to them reaches new
-installs only. A fix that installed tablets need goes into `overlay/`.
+(rotation, hardware name) or act on the first start only (the account's
+session and automatic login, the language packs), so a change to them
+reaches new installs only. A fix that installed tablets need goes into `overlay/`.
 
 The repository holds only these. Ubuntu's packages come from Ubuntu's
 archive as on any Ubuntu system. Our own packages own no file of Ubuntu's, and
@@ -320,7 +321,7 @@ As on the phone port, with its files (`t510-updates`):
 
 Ubuntu's updates come to the tablets as on any Ubuntu, security ones by
 themselves (unattended-upgrades, above). Updates of Mesa, the X server, PipeWire,
-LightDM or Xfce can break something of ours. Install them on your own tablet
+GDM or GNOME (mutter, gnome-shell) can break something of ours. Install them on your own tablet
 the day they come and go through the checklist. A breakage found that way is
 a z fix of ours.
 

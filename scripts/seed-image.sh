@@ -1,8 +1,11 @@
 #!/bin/bash
 # Make a built image yours before flashing it: asks for a user name and
-# password, Wi-Fi, an SSH key and the time zone, and writes them into the
-# ext4 image as a cloud-init NoCloud seed, applied once on the first boot
-# (then the seed is deleted and cloud-init switched off). Also puts the ACPM
+# password, the language, the keyboard layouts, the time zone, Wi-Fi and an
+# SSH key, and writes them into the ext4 image as a cloud-init NoCloud seed,
+# applied once on the first boot (then the seed is deleted and cloud-init
+# switched off). The account logs in by itself and the lock screen asks
+# for the password (t510-login-setup); the language's translations come
+# with the first network (a13-lang-pack). Also puts the ACPM
 # DVFS plugin into /usr/lib/firmware, so the GPU is there before the login screen.
 # Works on the image file with debugfs: no mounting, no root.
 #
@@ -28,6 +31,8 @@ while :; do
 	echo "lower case letters, digits, - and _ only"
 done
 FULLNAME=$(ask "Full name" "$USERNAME")
+echo "The password opens the lock screen and allows installs; a PIN of six"
+echo "or more digits works too"
 while :; do
 	read -r -s -p "Password: " PW1; echo
 	read -r -s -p "Password again: " PW2; echo
@@ -37,6 +42,19 @@ done
 HASH=$(printf '%s' "$PW1" | openssl passwd -6 -stdin)
 unset PW1 PW2
 HOSTNAME=$(ask "Host name" t510)
+# the image is English; any language with Ubuntu's translations
+while :; do
+	LOCALE=$(ask "Language (for example de_DE.UTF-8, fr_FR.UTF-8, ru_RU.UTF-8)" en_US.UTF-8)
+	grep -qx "$LOCALE UTF-8" /usr/share/i18n/SUPPORTED 2>/dev/null && break
+	[[ $LOCALE =~ ^[a-z]{2,3}_[A-Z]{2}\.UTF-8(@[a-z]+)?$ ]] && [ ! -f /usr/share/i18n/SUPPORTED ] && break
+	echo "  a name like de_DE.UTF-8 (the list: /usr/share/i18n/SUPPORTED)"
+done
+# the layouts of the on-screen and a USB keyboard, the first one the default
+while :; do
+	LAYOUT=$(ask "Keyboard layouts, comma-separated (for example us or us,de)" us)
+	[[ $LAYOUT =~ ^[a-z]{2,8}(,[a-z]{2,8})*$ ]] && break
+	echo "  XKB layout names, like us, de, fr, ru"
+done
 TIMEZONE=$(ask "Time zone" "$(cat /etc/timezone 2>/dev/null || echo Etc/UTC)")
 # the usual key, else the newest public key in ~/.ssh
 KEYFILE=
@@ -63,6 +81,9 @@ q() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; printf '"%s"' "$s"; }
 	echo "#cloud-config"
 	echo "hostname: $(q "$HOSTNAME")"
 	echo "timezone: $(q "$TIMEZONE")"
+	echo "locale: $(q "$LOCALE")"
+	echo "keyboard:"
+	echo "  layout: $(q "$LAYOUT")"
 	echo "users:"
 	echo "  - name: $USERNAME"
 	echo "    gecos: $(q "$FULLNAME")"

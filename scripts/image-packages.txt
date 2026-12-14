@@ -1,24 +1,73 @@
 # Packages of the SM-T510 image on top of ubuntu-base, installed with their
-# recommends. One per line; "#" starts a comment.
+# recommends; our packages (out/debs) come after them without recommends.
+# One per line; "#" starts a comment; a name ending in "-" keeps that
+# package out (a recommend of the others that the tablet does not need).
+# overlay/etc/apt/preferences.d keeps out snaps, Ubuntu's kernels and
+# Ubuntu's session (ubuntu-session: Ubuntu's dock and desktop icons).
 
-# desktop: Xfce, LightDM, NetworkManager, PipeWire, Mesa
-xubuntu-desktop-minimal
-xserver-xorg-video-fbdev
-light-locker
-onboard
-xfce4-genmon-plugin
+# GNOME on Wayland with GDM, as the tablet runs it (0.14.0 on). t510-desktop
+# depends on the rest of it: our builds of mutter, Settings, Snapshot (the
+# camera) and Resources, the icon theme, the sensors, the power profiles
+gdm3
+gnome-shell
+gnome-session
+gnome-settings-daemon
+gnome-keyring
+libpam-gnome-keyring
+xdg-desktop-portal-gnome
+nautilus
+# gdm3 and gnome-settings-daemon call xset and xrandr
 x11-xserver-utils
-# these came only through GNOME (no-gnome in overlay/etc/apt/preferences.d):
-# ALSA programs through PipeWire, Thunar's MTP/network places, locale-gen
+# the apps: the browser is GNOME Web (no Google Chrome: whoever wants it
+# installs Google's deb, README.md), a terminal, text, pictures, documents,
+# videos, a calculator, clocks, archives
+epiphany-browser
+gnome-terminal
+gnome-text-editor
+loupe
+papers
+showtime
+gnome-calculator
+gnome-clocks
+file-roller
+# emoji in the Shell, GTK and the browser
+fonts-noto-color-emoji
+
+# sound, Bluetooth, network, phones and network places in Files, printing
 pipewire-audio
+bluez
+network-manager
+wpasupplicant
 gvfs-backends
+cups
+# language and keyboard: the image is English, the installer's seed may
+# choose another language (scripts/seed-image.sh)
 locales
+keyboard-configuration
+tzdata
 
 # used by the overlay scripts
 alsa-utils
 python3-gi
 gir1.2-gtk-3.0
 busybox-static
+
+# recommends kept out, as on the phone port and the tablet as it runs:
+# remote desktop and a media server (listening services), a modem, firmware
+# updates (nothing for this board), Thunderbolt, a second GPU, error reports
+# sent to Ubuntu, the input method framework (the on-screen keyboard is the
+# Shell's), Ubuntu's desktop guide (its dock and desktop are not here)
+gnome-remote-desktop-
+rygel-
+modemmanager-
+fwupd-
+bolt-
+switcheroo-control-
+whoopsie-
+ibus-
+ibus-gtk3-
+ibus-gtk4-
+ubuntu-docs-
 
 # system
 openssh-server

@@ -1,6 +1,6 @@
 # Ubuntu on the Samsung Galaxy Tab A 10.1 (2019, SM-T510)
 
-Native Ubuntu 26.04.1 LTS (Xfce desktop) instead of Android: no chroot and no
+Native Ubuntu 26.04.1 LTS (GNOME desktop) instead of Android: no chroot and no
 container, but a kernel of its own — mainline Linux 7.3 with drivers for the
 Exynos 7904 — and plain Ubuntu arm64 on the `userdata` partition.
 
@@ -39,7 +39,7 @@ What changed between versions: [CHANGELOG.md](CHANGELOG.md).
 | Disk capacity | 32 GB eMMC + microSD |
 | Display | 10.1″, 1200×1920 |
 | OS name | Ubuntu 26.04.1 LTS, 64-bit |
-| Desktop | Xfce 4.20, X11 |
+| Desktop | GNOME 50, Wayland |
 | Kernel | Linux 7.3 with the patches of this project |
 
 ## What works
@@ -176,15 +176,17 @@ we build carry no Samsung code.
 You need: Linux on a PC, `aarch64-linux-gnu-gcc`, `make`, `git`, `curl`,
 `mkbootimg`, `heimdall`, `zstd`, `debugfs` (e2fsprogs), `dpkg-deb`, the arm64 X
 libraries for `tools/` (`libx11-dev:arm64 libxi-dev:arm64 libxtst-dev:arm64`);
-for the system image on x86 also `qemu-user` (arm64 through binfmt) and sudo.
+for the system image on x86 also `qemu-user` with binfmt for arm64
+(`qemu-user-binfmt`) and `uidmap` (subordinate ids in `/etc/subuid` and
+`/etc/subgid`, which Ubuntu gives every user): `build-image.sh` needs no root.
 
 ```bash
 mainline/build-kernel.sh              # Linux 7.3 + patches → Image and DTB (in src/linux-7.3)
 mainline/make-boot.sh initramfs       # → mainline/out/boot-mainline.img
 INSTALL=1 mainline/make-boot.sh initramfs   # → boot-install.img for install.sh
 scripts/make-debs.sh                  # our packages → out/debs/ (t510-support, t510-kernel, t510-archive-keyring)
-sudo scripts/image-from-system.sh rootfs.tar.zst   # system image from a set-up tablet → out/sm-t510-ubuntu.img (+ .zst)
-sudo scripts/build-image.sh           # or: the system image from scratch
+scripts/build-image.sh                # the system image from scratch → out/sm-t510-ubuntu.img (+ .zst)
+sudo scripts/image-from-system.sh rootfs.tar.zst   # or: the system image from a set-up tablet
 scripts/make-release.sh               # checks them all → out/release/ for a GitHub release
 scripts/publish.sh                    # the packages → the apt repository (docs/maintenance.md)
 ```
@@ -193,30 +195,42 @@ scripts/publish.sh                    # the packages → the apt repository (doc
 otherwise; its `RELEASE=` line names the version, and `make-release.sh`
 refuses to go on when it does not match the newest one in `CHANGELOG.md`.
 
-The published system image is a working tablet's system, cleaned:
-`scripts/image-from-system.sh` takes a copy of its root file system (the
-command for it is at the top of the script) and removes every user account
-and home, SSH host keys, the machine ID, Wi-Fi networks, VPNs, Bluetooth
-pairings, printers, the Ubuntu Pro attachment, logs and caches, the packages
-of `scripts/image-remove.txt` (games, development tools, GNOME, Google Chrome, the
-Russian language) and the Samsung firmware; then our packages from
-`out/debs/` are installed (`t510-support`: `overlay/` and the programs of
-`tools/`), and the files of `image/` go on top. Everything set up and tested
-on the tablet stays:
-rotation, the power key, long press, the Xfce panel, Xubuntu's programs.
-
-`scripts/build-image.sh` makes the image from scratch instead: Ubuntu 26.04
+`scripts/build-image.sh` makes the system image from scratch: Ubuntu 26.04
 arm64 from a snapshot of the Ubuntu archive
 taken at one date (`--snapshot`, pinned in the script by default): the same
 packages on every build, their versions listed in
 `out/sm-t510-ubuntu.img.manifest`. Its contents: `scripts/image-packages.txt`
-(Xubuntu minimal and what the port needs), then our packages with the Xfce
-defaults for the tablet (`overlay/etc/xdg/xdg-xfce`: panel, scaling, touch)
-and the files of `image/`.
-Language English, time zone UTC.
+(GNOME with GDM, GNOME Web as the browser, and what the port needs; Xfce,
+LightDM and Onboard are not in it), then the newest build of each of our
+packages in `out/debs/` (`t510-support`, `t510-desktop` and its modules,
+our builds of mutter, Settings, Snapshot, Resources and libcamera) and the
+files of `image/`. It runs as an ordinary user: the tree is built as root
+of a user namespace (`unshare`), its files belong to subordinate ids
+afterwards; remove it with `unshare --map-auto --map-root-user rm -rf
+out/rootfs`. Language English, keyboard US, time zone UTC.
+
+`scripts/image-from-system.sh` makes it from a working tablet's system
+instead (as root): it takes a copy of its root file system (the command for
+it is at the top of the script) and removes every user account and home,
+SSH host keys, the machine ID, Wi-Fi networks, VPNs, Bluetooth pairings,
+printers, the Ubuntu Pro attachment, GDM's automatic login, face unlock's
+faces, the boot images kept in `/var/lib/t510`, logs and caches, the
+packages of `scripts/image-remove.txt` (games, development tools, Xfce,
+LightDM, Onboard, Google Chrome, the Russian language) and the Samsung
+firmware; then our packages from `out/debs/` are installed, and the files
+of `image/` go on top. Everything set up and tested on the tablet stays.
+
+On the first start of either image the account of the seed (below) logs in
+by itself and GNOME opens at its lock screen, which asks for the account's
+password (`t510-login-setup`); the keyboard layouts of the seed become
+GNOME's input sources. Once the tablet is online it brings itself up to date
+and installs Ubuntu's translations for the seed's language
+(`a13-lang-pack`: `language-pack-LL`, `language-pack-gnome-LL`), and later
+for a language chosen in Settings.
 
 The image has no user, no keys, no Samsung firmware and no Google Chrome:
-- the user, password, Wi-Fi, SSH key and time zone are written by
+- the user, password, language, keyboard layouts, time zone, Wi-Fi and SSH
+  key are written by
   `scripts/seed-image.sh` (cloud-init settings, applied on the first boot and
   deleted afterwards);
 - SSH host keys and the machine ID are made on the first boot, so each tablet
@@ -313,9 +327,10 @@ What the version numbers mean and how updates are made:
   of bring-up stages 0/1.
 - `initramfs/init` — boots Ubuntu, rescue mode, the charging screen.
 - `overlay/` — the files of the package `t510-support` (services, udev rules,
-  Xfce defaults); `packaging/` — the packages' control files and install
-  scripts; `image/` — files only the system image gets (they change on the
-  tablet: rotation, keyboard, hardware name);
+  the Xfce defaults kept for `t510-desktop xfce`); `packaging/` — the
+  packages' control files and install scripts; `image/` — files only the
+  system image gets (they change on the tablet: rotation, hardware name;
+  the first start's account setup and language packs);
   `scripts/` — packages, the apt repository, building and seeding the system
   image, firmware, helpers.
 - `desktop/` — the GNOME desktop's files (`overlay/`) and the tablet's copy of

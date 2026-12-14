@@ -12,11 +12,15 @@
 # What goes: every user account and home, /root, SSH host keys, the machine
 # id, Wi-Fi networks (NetworkManager, netplan, wpa_supplicant), VPNs, Bluetooth
 # pairings, printers, the Ubuntu Pro attachment, logs, caches, crash reports,
-# backups in /var/backups, the packages of scripts/image-remove.txt (games,
-# development tools, GNOME, Chrome, Russian), Samsung firmware in /lib/firmware
-# (the audio DSP files become links to the tablet's own VENDOR partition).
+# backups in /var/backups, GDM's automatic login, face unlock's faces and
+# models, the boot images and Samsung's recovery kept in /var/lib/t510, the
+# packages of scripts/image-remove.txt (games, development tools, Xfce,
+# LightDM, Onboard, Chrome, Russian) and those image-packages.txt keeps out,
+# Samsung firmware in /lib/firmware (the audio DSP files become links to the
+# tablet's own VENDOR partition).
 # What stays: the installed system and its settings, our packages (out/debs/,
-# scripts/make-debs.sh) with the services and the Xfce defaults for a tablet.
+# scripts/make-debs.sh: the newest build of each) with the services and the
+# GNOME defaults for a tablet; the first start's steps of image/.
 # Google Chrome and its apt source go: the person installs Google's package
 # if they want it (README.md).
 #
@@ -26,6 +30,9 @@
 # Usage: sudo scripts/image-from-system.sh ROOTFS.tar.zst
 # Result: out/sm-t510-ubuntu.img (ext4), .img.zst, .manifest, .sha256
 set -euo pipefail
+# what the script writes is root's alone to change, whatever the umask of
+# the account that runs it (002 gave 0664 files)
+umask 022
 
 T=$(cd "$(dirname "$0")/.." && pwd)
 R=$T/out/rootfs
@@ -97,8 +104,22 @@ rm -f "$R"/etc/passwd- "$R"/etc/shadow- "$R"/etc/group- "$R"/etc/gshadow- \
 find "$R/root" -mindepth 1 -maxdepth 1 ! -name .bashrc ! -name .profile -exec rm -rf {} +
 rm -rf "$R"/var/lib/AccountsService/users/* "$R"/var/lib/AccountsService/icons/* \
 	"$R"/var/lib/lightdm-data/* "$R"/var/lib/sudo/lectured/*
-find "$R/var/lib/lightdm" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+[ -d "$R/var/lib/lightdm" ] && find "$R/var/lib/lightdm" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 rm -f "$R"/etc/lightdm/lightdm.conf.d/60-t510-rotate-autologin.conf
+# GDM: the automatic login of the removed account (t510-login-setup sets it
+# for the new tablet's one), what its greeter kept (the screen's layout
+# stays: t510-rotate writes it)
+[ -f "$R/etc/gdm3/custom.conf" ] && sed -i -e 's/^AutomaticLoginEnable=.*/AutomaticLoginEnable=False/' \
+	-e '/^AutomaticLogin=/d' -e '/^TimedLogin/d' "$R/etc/gdm3/custom.conf"
+rm -rf "$R"/var/lib/gdm3/.cache "$R"/var/lib/gdm3/.local/share/gnome-shell \
+	"$R"/var/lib/gdm3/.local/share/keyrings "$R"/var/lib/gdm3/.local/state
+# face unlock: the faces of the removed account and the models added in
+# Settings (the person adds their own)
+rm -rf "$R"/var/lib/a13-face/*
+# this tablet's boot images and Samsung's recovery (t510-boot-image keeps
+# them per tablet), the marks of its first start; the screen's rotation
+# comes from image/ again
+find "$R/var/lib/t510" -mindepth 1 -maxdepth 1 ! -name desktop-installed -exec rm -rf {} + 2>/dev/null || true
 
 # networks, keys, pairings, printers, the Ubuntu Pro token
 rm -rf "$R"/etc/NetworkManager/system-connections/* "$R"/var/lib/NetworkManager/* \
@@ -154,13 +175,32 @@ installed() {
 		awk '$1 == "ii" { print $2 }' | xargs
 }
 # the system as it was tested: nothing new is installed, what the image is
-# made of is only kept (autoremove spares it)
-KEEP="xubuntu-desktop xubuntu-desktop-minimal $(pkgs "$T/scripts/image-packages.txt")"
+# made of is only kept (autoremove spares it). A name of the list ending in
+# "-" is one the image keeps out: purged with image-remove.txt's
+LIST=$(pkgs "$T/scripts/image-packages.txt")
+OUT=$(printf '%s\n' $LIST | sed -n 's/-$//p')
+KEEP="$(printf '%s\n' $LIST | grep -v -- '-$' | xargs) $(cd "$T/out/debs" && ls *.deb | sed 's/_.*//' | sort -u | xargs)"
+# shellcheck disable=SC2086
 KEEP=$(in_root dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' $KEEP 2>/dev/null |
 	awk '$1 == "ii" { print $2 }' | xargs || true)
 # shellcheck disable=SC2086
 in_root apt-mark manual $KEEP >/dev/null
+# what the list has and the tablet had not (GNOME Web on a tablet moved to
+# GNOME from Xfce): installed, without what it only recommends
+MISSING=$(printf '%s\n' $LIST | grep -v -- '-$' | grep -vxF -f <(printf '%s\n' $KEEP) | xargs || true)
+if [ -n "$MISSING" ]; then
+	echo "installing what the list adds: $MISSING"
+	# shellcheck disable=SC2086
+	in_root apt-get -y --no-install-recommends install $MISSING
+	KEEP="$KEEP $MISSING"
+fi
 REMOVE=$(installed "$T/scripts/image-remove.txt")
+# (never dpkg-query without names: it would list every package)
+if [ -n "$OUT" ]; then
+	# shellcheck disable=SC2086
+	REMOVE=$(echo $REMOVE $(in_root dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' $OUT 2>/dev/null |
+		awk '$1 == "ii" { print $2 }' | xargs || true))
+fi
 if [ -n "$REMOVE" ]; then
 	# shellcheck disable=SC2086
 	GONE=$(in_root apt-get -s purge $REMOVE | awk '$1 == "Purg" { print $2 }')
@@ -187,9 +227,9 @@ rm -rf "$R"/opt/* "$R/mnt/android-vendor" "$R/snap" "$R/var/snap" \
 	"$R"/etc/systemd/system/happd.service "$R"/etc/systemd/system/*.wants/happd.service
 rm -rf "$R"/usr/local/bin/* "$R"/usr/local/sbin/*
 [ -e "$R/usr/bin/firefox" ] || rm -rf "$R/etc/firefox"
-# what purged packages left behind ("directory not empty" in the log): gdm3's
-# changed hooks, gdb's bytecode of the old Python 3.12
-[ -e "$R/usr/sbin/gdm3" ] || rm -rf "$R/etc/gdm3"
+# what purged packages left behind ("directory not empty" in the log): gdb's
+# bytecode of the old Python 3.12 (/etc/lightdm and /etc/xdg/xdg-xfce stay:
+# t510-support still has its files there, for "t510-desktop xfce")
 [ -e "$R/usr/bin/gdb" ] || rm -rf "$R/usr/share/gdb/python"
 
 # Samsung firmware: none in the image. t510-support links the audio DSP files to
@@ -198,23 +238,35 @@ rm -rf "$R"/usr/local/bin/* "$R"/usr/local/sbin/*
 rm -f "$R"/usr/lib/firmware/calliope_*.bin "$R"/usr/lib/firmware/exynos7885_acpm_fvp.fw
 
 # the files of the image only (written on the tablet later: rotation,
-# keyboard, hardware name), then our packages as the apt repository has them
-# (scripts/make-debs.sh). On a 0.7.0 system t510-support's preinst moves its
+# hardware name; the first start's steps), then our packages as the apt
+# repository has them (scripts/make-debs.sh). On a 0.7.0 system t510-support's preinst moves its
 # old files away; what someone had changed it keeps as *.t510-0.7.0, and an
 # image keeps none of that
-tar -C "$T/image" --owner=0 --group=0 -cf - . | tar -x -C "$R" --no-overwrite-dir
+tar -C "$T/image" --owner=0 --group=0 --mode=go-w -cf - . | tar -x -C "$R" --no-overwrite-dir
 (cd "$T/image" && find . -mindepth 1 -type d) | while read -r d; do chmod go-w "$R/$d"; done
 mkdir -p "$R/tmp/debs"
-cp "$T"/out/debs/t510-*.deb "$R/tmp/debs/"
+# the newest build of each package (camera/build-libcamera.sh leaves the
+# older ones of libcamera there)
+for f in "$T"/out/debs/*.deb; do
+	echo "$(dpkg-deb -f "$f" Package) $(dpkg-deb -f "$f" Version) $f"
+done | sort -k1,1 -k2,2V | awk '{ last[$1] = $3 } END { for (p in last) print last[p] }' |
+	while read -r f; do cp "$f" "$R/tmp/debs/"; done
 # --force-confnew: the packaged /etc files, not what the tree had there
-in_root sh -c 'apt-get -y -o Dpkg::Options::=--force-confnew install /tmp/debs/*.deb'
+in_root sh -c 'apt-get -y --no-install-recommends -o Dpkg::Options::=--force-confnew install /tmp/debs/*.deb'
 find "$R/etc" "$R/usr/local" -name '*.t510-0.7.0' -print -delete
+# the copied tablet's keyboard layouts (t510-login-setup)
+rm -f "$R/usr/share/glib-2.0/schemas/95-t510-layouts.gschema.override"
 in_root glib-compile-schemas /usr/share/glib-2.0/schemas
 in_root systemctl enable systemd-networkd
 in_root systemctl disable openvpn.service 2>/dev/null || true
 in_root systemctl mask systemd-networkd-wait-online.service systemd-firstboot.service
+# the first start's steps of image/ (build-image.sh says which)
+in_root systemctl enable t510-login-setup.service a13-lang-pack.service a13-lang-pack.path
 DM=$(cat "$R/etc/X11/default-display-manager" 2>/dev/null || true)
-[ "$DM" = /usr/sbin/lightdm ] || { echo "display manager is '$DM', not LightDM"; exit 1; }
+[ "$DM" = /usr/sbin/gdm3 ] || { echo "display manager is '$DM', not GDM"; exit 1; }
+OTHER=$(in_root dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' |
+	awk '$1 == "ii" && $2 ~ /^(xubuntu-|xfce4|libxfce4|xfwm4|xfdesktop4|thunar|lightdm|light-locker|onboard|ubuntu-session$)/ { print $2 }' | xargs)
+[ -z "$OTHER" ] || { echo "the image still has $OTHER: not the tablet's desktop"; exit 1; }
 install -m 755 "$T/scripts/trim-services.sh" "$R/tmp/trim-services.sh"
 in_root sh /tmp/trim-services.sh
 # systemd applies the presets on the first boot (machine-id "uninitialized"),
@@ -258,8 +310,9 @@ rm -f "$R/usr/lib/locale/locale-archive"
 in_root locale-gen
 rm -f "$R/etc/default/locale" "$R/etc/locale.conf" "$R/etc/timezone" \
 	"$R/etc/localtime" "$R/etc/hostname" "$R/etc/hosts" "$R/etc/fstab"
-echo LANG=en_US.UTF-8 > "$R/etc/default/locale"
+# one file for the language (build-image.sh says why)
 echo LANG=en_US.UTF-8 > "$R/etc/locale.conf"
+ln -s ../locale.conf "$R/etc/default/locale"
 sed -i 's/^XKBLAYOUT=.*/XKBLAYOUT="us"/; s/^XKBVARIANT=.*/XKBVARIANT=""/; s/^XKBOPTIONS=.*/XKBOPTIONS=""/' \
 	"$R/etc/default/keyboard"
 ln -sf /usr/share/zoneinfo/Etc/UTC "$R/etc/localtime"

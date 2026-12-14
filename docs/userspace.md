@@ -22,6 +22,8 @@
 | when memory ran out the OOM killer took dbus/pipewire, not the game: user services have `oom_score_adj` 200, applications 0, and GPU buffers hardly show in RSS | `user@.service` and dbus/pipewire/wireplumber at −100 (`user@.service.d/50-t510-oom.conf`, `/usr/lib/systemd/user/*.service.d/50-t510-oom.conf`), Xorg at −100 (`t510-xorg`) |
 | desktop Ubuntu services of no use here (modem, snapd, apport, fwupd…) | `scripts/trim-services.sh` turns them off (the packages stay), journal ≤ 100 MB; printing and scanning (CUPS, cups-browsed, avahi) stay: a network printer is found and added by itself (driverless IPP), scanners through sane-airscan (eSCL) |
 | the first boot (machine-id `uninitialized`) applies systemd's presets, and Ubuntu's enable everything | the image builds write `/etc/systemd/system-preset/80-t510-image.preset`: every unit off in the image stays off |
+| the image's account comes from cloud-init (the installer's seed) in the first start, GNOME needs it with its session and automatic login before GDM starts, and GNOME takes its input sources from its own settings, not `/etc/default/keyboard` | `t510-login-setup.service` (image only, `image/`): after cloud-init's network and config stages, before the display manager, once the one account has a password: `t510-desktop gnome` and the seed's layouts as the default input sources (`95-t510-layouts.gschema.override`); once (`/var/lib/t510/login-setup`) |
+| the image is English, its language chosen in the seed: Ubuntu's translations are in language packs, which need the network | `a13-lang-pack` (image only, the phone port's, with Ubuntu's `language-pack-LL` and `language-pack-gnome-LL`): at boot, when the system's or an account's language changes, and when a network comes up; `a13-first-update` lets it go first. `/etc/default/locale` is a link to `/etc/locale.conf` in the image, so cloud-init's `update-locale` and systemd read one file |
 | fixes come from the apt repository, an image only with large versions: a new install would start with the image's packages | `a13-first-update` (`t510-updates`, the phone port's, 0.15.0; `t510-update.service` before): the first time online, the updates of ours and Ubuntu's security ones, once; then unattended-upgrades on the charger |
 | `resize2fs` on the mounted root: "Device or resource busy" (the kernel has `CONFIG_BLK_DEV_WRITE_MOUNTED` off) | `t510-resize-rootfs` grows `/` with ext4's resize ioctl (`resize-rootfs.service`, first boot) |
 | panel launchers given as bare names of `NoDisplay` entries are dropped (xfce4-panel looks them up among visible menu items) | `default.xml` names our launchers by full path |
@@ -45,7 +47,11 @@ Android's tables (`/vendor/etc/mixer_paths.xml`) are turned into `amixer`
 commands by `tools/mixer_paths2amixer.py`. RDMA7 (as in Android's
 `route-spkamp-playback` path) does not move — play through RDMA0.
 
-Keyboard layout `us` (`00-keyboard.conf`); more layouts in Settings › Keyboard.
+Keyboard layout `us` in the image (`/etc/default/keyboard`; the seed may
+give others, `t510-login-setup` makes them GNOME's input sources); more
+layouts in Settings › Keyboard. The Xorg files (`00-keyboard.conf`,
+`30-t510-touch.conf`, `/etc/X11/t510/`) were the image's for Xfce; images
+since 0.15.0 have none.
 
 The top panel shows the CPU and GPU temperatures: the Generic Monitor plugin
 (`xfce4-genmon-plugin`, `plugin-40` before the tray, command

@@ -50,6 +50,19 @@ Test builds for the owner's tablet.
   stays, without the tablet's setting for half-screen windows in GNOME
   (`--force-device-scale-factor=1`): a window tiled to a half may again
   reach past the screen's edge in landscape.
+- The system image for new installs is GNOME instead of Xfce: GDM, the
+  tablet's GNOME (t510-desktop) and GNOME Web as the browser, with no
+  Xfce, LightDM or Onboard left in it. On the first start the account
+  made by the installer logs in by itself and GNOME opens at its lock
+  screen, which asks for the account's password; the keyboard layouts
+  chosen at install become GNOME's. The image is English: the installer
+  (`scripts/seed-image.sh`) now asks for the language and the keyboard
+  layouts, and the tablet fetches Ubuntu's translations for that language
+  the first time it is online (and later for a language chosen in
+  Settings). GNOME Web joins the dash's default favourites; a dash
+  someone already arranged stays as it is. `scripts/build-image.sh` no
+  longer needs root. Tablets that were already installed keep what they
+  have; t510-support no longer pulls in Onboard's data.
 - The internal storage is faster: the kernel runs the eMMC in the mode
   Android uses (HS400; before, HS200).
 - A microSD card runs at its UHS speed when the card can; before, every

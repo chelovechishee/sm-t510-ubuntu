@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The system's language set (cloud-init, from the installer's seed) or an
+# account's changed (Settings): its language packs, if the tablet is online
+# (a13-lang-pack)
+[Unit]
+Description=Language packs when the system's or an account's language changes
+
+[Path]
+PathChanged=/etc/locale.conf
+PathChanged=/var/lib/AccountsService/users
+Unit=a13-lang-pack.service
+
+[Install]
+WantedBy=multi-user.target

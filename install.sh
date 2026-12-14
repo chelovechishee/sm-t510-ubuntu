@@ -244,8 +244,8 @@ if [ "$OWN_IMAGE" = 1 ]; then
 			sha256sum -c --quiet --strict) ||
 			die "$IMAGE does not match its checksum: build it again."
 	fi
-	stale "$IMAGE" "$T/overlay" "$T/image" "$T/packaging" \
-		"$T/scripts/image-packages.txt" "$T/scripts/trim-services.sh" \
+	stale "$IMAGE" "$T/overlay" "$T/image" "$T/packaging" "$T/desktop" "$T/updates" \
+		"$T/face/overlay" "$T/scripts/image-packages.txt" "$T/scripts/trim-services.sh" \
 		"$T/tools/longpress.c" "$T/tools/nograb.c" "$T/tools/noblank.c" "$T/words"
 fi
 size=$(zstd -lv "$IMAGE" 2>/dev/null | sed -n 's/.*Decompressed Size:.*(\([0-9]*\) B).*/\1/p')
@@ -296,6 +296,8 @@ cat <<'EOF'
 
   The first start takes a little longer: the file system grows to the whole
   partition, your account is created and the audio firmware is read from
-  the tablet itself. Log in with the password you chose. If you gave no Wi-Fi
-  network, pick one with the network icon on the panel.
+  the tablet itself. GNOME starts by itself and shows the lock screen: open
+  it with the password you chose. If you gave no Wi-Fi network, pick one in
+  the menu at the top right. Once online, the tablet updates itself and
+  fetches the translations of the language you chose.
 EOF
