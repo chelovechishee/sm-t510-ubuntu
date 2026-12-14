@@ -6,11 +6,17 @@
 #                         kernel's and its build, 7.3.0+66
 #   t510-archive-keyring  the repository's apt source and public key
 #   t510-desktop          GNOME in place of Xfce: desktop/overlay/ and the
-#                         extension of desktop/extension/ (sync-extension.sh);
-#                         the version is t510-support's
+#                         extension of desktop/extension/ (sync-extension.sh),
+#                         the lock screen's own loops (desktop/a13-wallpaper-loops,
+#                         made here: needs python3-numpy); the version is
+#                         t510-support's
 #   libmutter-18-0, gir1.2-mutter-18
 #                         Ubuntu's mutter with our fixes, copied from
 #                         out/mutter/ (packaging/mutter/build-libmutter.sh)
+#   gnome-control-center, gnome-control-center-data
+#                         Ubuntu's Settings with the phone port's pages,
+#                         copied from out/gnome-control-center/
+#                         (packaging/gnome-control-center/build-gnome-control-center.sh)
 # Install them on your own tablet to test them: scripts/publish.sh then
 # publishes exactly these files.
 #
@@ -25,6 +31,9 @@
 #                                       build at hand, e.g. in a worktree)
 #        MUTTER_DEBS=DIR scripts/make-debs.sh
 #                                       our mutter debs from DIR, not out/mutter
+#        GCC_DEBS=DIR scripts/make-debs.sh
+#                                       our Settings debs from DIR, not
+#                                       out/gnome-control-center
 #        scripts/make-debs.sh --check   only check that out/debs/ holds them,
 #                                       newer than their sources (the image
 #                                       builders ask)
@@ -51,7 +60,8 @@ VERSION=$(sed -n 's/^## \([0-9][0-9.]*\) .*/\1/p' "$T/CHANGELOG.md" | head -n1)
 [ -n "$VERSION" ] || die "no '## x.y.z — title' heading in CHANGELOG.md"
 if [ "$CHECK" = 1 ]; then
 	for p in t510-support_"$VERSION"_arm64 t510-desktop_"$VERSION"_all t510-kernel_*_arm64 t510-archive-keyring_*_all \
-		"libmutter-18-0_*+t510.*_arm64" "gir1.2-mutter-18_*+t510.*_arm64"; do
+		"libmutter-18-0_*+t510.*_arm64" "gir1.2-mutter-18_*+t510.*_arm64" \
+		"gnome-control-center_*+t510.*_arm64" "gnome-control-center-data_*+t510.*_all"; do
 		ls "$O"/$p.deb >/dev/null 2>&1 || die "no $p.deb in $O: run scripts/make-debs.sh"
 	done
 	n=$(find "$T/overlay" "$T/desktop" "$T/packaging" "$T/tools/longpress.c" \
@@ -92,7 +102,8 @@ build() {
 }
 
 # only our own packages: libcamera's come from camera/build-libcamera.sh
-rm -f "$O"/t510-*.deb "$O"/libmutter-18-0_*.deb "$O"/gir1.2-mutter-18_*.deb
+rm -f "$O"/t510-*.deb "$O"/libmutter-18-0_*.deb "$O"/gir1.2-mutter-18_*.deb \
+	"$O"/gnome-control-center_*.deb "$O"/gnome-control-center-data_*.deb
 mkdir -p "$O"
 
 # --- t510-support
@@ -134,11 +145,23 @@ MUTTER=$(ls "${MUTTER_DEBS:-$T/out/mutter}"/libmutter-18-0_*+t510.*_arm64.deb 2>
 	die "no libmutter-18-0 and gir1.2-mutter-18 in ${MUTTER_DEBS:-out/mutter}: run packaging/mutter/build-libmutter.sh"
 MVER=$(dpkg-deb -f "$MUTTER" Version)
 cp "$MUTTER" "${MUTTER/libmutter-18-0_/gir1.2-mutter-18_}" "$O/"
+GCC=$(ls "${GCC_DEBS:-$T/out/gnome-control-center}"/gnome-control-center_*+t510.*_arm64.deb 2>/dev/null | sort -V | tail -n1)
+GCCDATA=$(ls "${GCC_DEBS:-$T/out/gnome-control-center}"/gnome-control-center-data_*+t510.*_all.deb 2>/dev/null | sort -V | tail -n1)
+[ -n "$GCC" ] && [ -n "$GCCDATA" ] ||
+	die "no gnome-control-center debs in ${GCC_DEBS:-out/gnome-control-center}: run packaging/gnome-control-center/build-gnome-control-center.sh"
+GVER=$(dpkg-deb -f "$GCC" Version)
+[ "$(dpkg-deb -f "$GCCDATA" Version)" = "$GVER" ] || die "gnome-control-center and its -data differ in version"
+cp "$GCC" "$GCCDATA" "$O/"
 E=$T/desktop/extension
 [ -f "$E/a13-phone@a13/metadata.json" ] || die "no extension in desktop/extension: run desktop/sync-extension.sh"
 S=$W/t510-desktop
 mkdir -p "$S"
 cp -a "$T/desktop/overlay/." "$S/"
+find "$S" -name __pycache__ -prune -exec rm -rf {} +
+# the lock screen's own loops, made from numbers (the same files every run)
+python3 -c 'import numpy' 2>/dev/null || die "desktop: no python3-numpy for the lock screen's loops"
+python3 "$T/desktop/a13-wallpaper-loops" "$S/usr/share/a13-wallpaper" >/dev/null ||
+	die "desktop: the lock screen's loops"
 install -d "$S/usr/share/gnome-shell/extensions"
 cp -a "$E/a13-phone@a13" "$S/usr/share/gnome-shell/extensions/"
 install -m 644 "$E/SOURCE" "$S/usr/share/gnome-shell/extensions/a13-phone@a13/SOURCE"
@@ -155,12 +178,13 @@ glib-compile-schemas --dry-run "$S/usr/share/glib-2.0/schemas" ||
 	die "desktop: the schemas or overrides do not compile"
 find "$S" -type d -exec chmod 755 {} +
 find "$S" -type f -exec chmod 644 {} +
-chmod 755 "$S/usr/sbin/t510-desktop" "$S/opt/google/chrome/google-chrome" "$S/usr/libexec/t510/gnome-from-xfce"
+chmod 755 "$S/usr/sbin/t510-desktop" "$S/opt/google/chrome/google-chrome" "$S/usr/libexec/t510/gnome-from-xfce" \
+	"$S/usr/bin/a13-battery-report" "$S/usr/bin/a13-wallpaper-import"
 mkdir -p "$S/DEBIAN"
 (cd "$S" && find etc -type f | sort | sed 's|^|/|') > "$S/DEBIAN/conffiles"
 install -m 755 "$P/t510-desktop/preinst" "$P/t510-desktop/postinst" "$P/t510-desktop/prerm" \
 	"$P/t510-desktop/postrm" "$S/DEBIAN/"
-build "$S" "$P/t510-desktop/control" -e "s/@VERSION@/$VERSION/g" -e "s/@MUTTER@/$MVER/g"
+build "$S" "$P/t510-desktop/control" -e "s/@VERSION@/$VERSION/g" -e "s/@MUTTER@/$MVER/g" -e "s/@GCC@/$GVER/g"
 
 # --- t510-kernel: the boot image of the kernel tree as it is built now
 if [ "$KERNEL" = 1 ]; then

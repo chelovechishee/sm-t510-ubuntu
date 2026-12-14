@@ -1,0 +1,359 @@
+Description: the phone's own pages on the tablet (SM-T510)
+ On top of cc-a13-panels.patch (the SM-A137F phone port's pages, the
+ same file as the phone's): the device profile of the a13-phone
+ extension (org.a13.phone "device" = 'tablet') decides what shows.
+ On the tablet: no Assistant and no Extras (shell/cc-panel-loader.c:
+ no assistant on 2 GB, no feature system: its parts are packages of
+ their own), no Find my phone (by SMS: no modem), no "Wake when
+ lifted" in Face and unlock (no lift.js on the tablet), and the screen
+ reader keeps Settings' own switch (no Extras to install it from).
+ The pages say "tablet" where the phone's say "phone": a13_gettext()
+ swaps the whole word in English and Russian (телефон -> планшет,
+ both masculine, so the endings stay). Face and unlock and Battery
+ bring their desktop files and icons in this package (the phone has
+ them in its image). On the phone nothing changes: the key is 'phone'
+ there, or the schema has no such key.
+Author: SM-T510 port <root@localhost>
+Forwarded: not-needed
+Last-Update: 2026-12-14
+---
+diff --git a/panels/a13-battery/gnome-a13-battery-panel.desktop b/panels/a13-battery/gnome-a13-battery-panel.desktop
+new file mode 100644
+index 0000000..ea7b45b
+--- /dev/null
++++ b/panels/a13-battery/gnome-a13-battery-panel.desktop
+@@ -0,0 +1,14 @@
++[Desktop Entry]
++Name=Battery
++Name[ru]=Батарея
++Comment=What used the battery: the screen, the apps, the network
++Comment[ru]=Что расходует заряд: экран, приложения, связь
++Exec=gnome-control-center a13-battery
++Icon=org.a13.Battery-symbolic
++Terminal=false
++Type=Application
++NoDisplay=true
++StartupNotify=true
++Categories=GNOME;GTK;Settings;DesktopSettings;X-GNOME-Settings-Panel;X-GNOME-DevicesSettings;
++OnlyShowIn=GNOME;
++Keywords=battery;usage;apps;батарея;аккумулятор;заряд;расход;
+diff --git a/panels/a13-battery/meson.build b/panels/a13-battery/meson.build
+index 29b4515..aad8235 100644
+--- a/panels/a13-battery/meson.build
++++ b/panels/a13-battery/meson.build
+@@ -1,9 +1,13 @@
+-# A13 (the SM-A137F phone): a panel of ours. Its desktop file
+-# (gnome-a13-battery-panel.desktop: the row's name, icon and search words) is in the
+-# phone's image, not in this package; the row shows only when the panel's
+-# backend is installed (shell/cc-panel-loader.c).
++# A13: a panel of ours, with its desktop file (the row's name, icon and
++# search words; Name[ru] inline) and icon: in the phone's image on the
++# phone, in this package on the tablet (SM-T510). The row shows only when
++# the panel's backend is installed (shell/cc-panel-loader.c).
+ panels_list += cappletname
+ 
++install_data('gnome-a13-battery-panel.desktop', install_dir: control_center_desktopdir)
++install_data('org.a13.Battery-symbolic.svg',
++  install_dir: join_paths(control_center_datadir, 'icons', 'hicolor', 'symbolic', 'apps'))
++
+ panels_libs += static_library(
+   cappletname,
+   sources: files('cc-a13-battery-panel.c'),
+diff --git a/panels/a13-battery/org.a13.Battery-symbolic.svg b/panels/a13-battery/org.a13.Battery-symbolic.svg
+new file mode 100644
+index 0000000..e16b4cc
+--- /dev/null
++++ b/panels/a13-battery/org.a13.Battery-symbolic.svg
+@@ -0,0 +1,3 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
++  <path fill="#222222" fill-rule="evenodd" d="M6.5 1h3v1.5h-3zM5 2.5h6a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1zM5.5 4v9.5h5V4zm1 4h3v4.5h-3z"/>
++</svg>
+diff --git a/panels/a13-common/a13-common.c b/panels/a13-common/a13-common.c
+index 819a5b5..26cfcd0 100644
+--- a/panels/a13-common/a13-common.c
++++ b/panels/a13-common/a13-common.c
+@@ -40,7 +40,84 @@ a13_gettext (const char *msgid)
+       bind_textdomain_codeset (A13_GETTEXT_PACKAGE, "UTF-8");
+       g_once_init_leave (&bound, 1);
+     }
+-  return g_dgettext (A13_GETTEXT_PACKAGE, msgid);
++  return a13_device_words (g_dgettext (A13_GETTEXT_PACKAGE, msgid));
++}
++
++/* ------------------------------------------------------------------------
++ * The device: the phone, or the tablet (SM-T510)
++ */
++gboolean
++a13_is_tablet (void)
++{
++  static gsize done;
++  static gboolean tablet;
++
++  if (g_once_init_enter (&done))
++    {
++      g_autoptr(GSettings) s = a13_shell_settings_new (A13_KEY_DEVICE);
++      g_autofree char *device = s ? g_settings_get_string (s, A13_KEY_DEVICE) : NULL;
++
++      tablet = g_strcmp0 (device, "tablet") == 0;
++      g_once_init_leave (&done, 1);
++    }
++  return tablet;
++}
++
++/* the word for the device, as a whole word only (not in "microphone"):
++ * English phone/Phone -> tablet/Tablet, Russian телефон/Телефон ->
++ * планшет/Планшет (both masculine, the endings stay: телефона ->
++ * планшета). The result is interned: the same pointer for the same
++ * text, kept for the program's life like gettext's own strings. */
++static const struct { const char *from, *to; } device_words[] = {
++  { "phone", "tablet" },
++  { "Phone", "Tablet" },
++  { "телефон", "планшет" },
++  { "Телефон", "Планшет" },
++};
++
++/* a letter right before p (any script: "microphone", "радиотелефон") */
++static gboolean
++letter_before (const char *start, const char *p)
++{
++  const char *prev = g_utf8_find_prev_char (start, p);
++
++  return prev && g_unichar_isalpha (g_utf8_get_char_validated (prev, p - prev));
++}
++
++const char *
++a13_device_words (const char *text)
++{
++  g_autoptr(GString) out = NULL;
++  const char *p;
++
++  if (!text || !a13_is_tablet ())
++    return text;
++  for (p = text; *p; )
++    {
++      gboolean swapped = FALSE;
++      guint i;
++
++      for (i = 0; i < G_N_ELEMENTS (device_words); i++)
++        {
++          gsize n = strlen (device_words[i].from);
++
++          if (strncmp (p, device_words[i].from, n) == 0 && !letter_before (text, p))
++            {
++              if (!out)
++                out = g_string_new_len (text, p - text);
++              g_string_append (out, device_words[i].to);
++              p += n;
++              swapped = TRUE;
++              break;
++            }
++        }
++      if (swapped)
++        continue;
++      if (out)
++        g_string_append_c (out, *p);
++      p++;
++    }
++  return out ? g_intern_string (out->str) : text;
+ }
+ 
+ /* ------------------------------------------------------------------------
+diff --git a/panels/a13-common/a13-common.h b/panels/a13-common/a13-common.h
+index fe2c6eb..fc6751d 100644
+--- a/panels/a13-common/a13-common.h
++++ b/panels/a13-common/a13-common.h
+@@ -22,6 +22,16 @@ G_BEGIN_DECLS
+ const char *a13_gettext (const char *msgid) G_GNUC_FORMAT (1);
+ #define A13_N(s) (s)
+ 
++/* The device (org.a13.phone's "device" key, the a13-phone extension's
++ * device profile): TRUE on the tablet (SM-T510). There the pages say
++ * "tablet" where the phone's say "phone" (a13_gettext swaps the word in
++ * English and Russian, both masculine), and what the tablet lacks is not
++ * shown: Assistant, Extras, Find my phone (by SMS), wake when lifted, the
++ * screen reader's way to Extras. */
++#define A13_KEY_DEVICE          "device"
++gboolean    a13_is_tablet           (void);
++const char *a13_device_words        (const char *text);
++
+ /* --- the lock screen (the a13-phone extension's schema; the extension's
+  * own schema id is tried first, the older org.a13.phone after it) -------- */
+ #define A13_SHELL_SCHEMA        "org.gnome.shell.extensions.a13-phone"
+diff --git a/panels/a13-common/a13-find-phone.c b/panels/a13-common/a13-find-phone.c
+index 2cf41c7..3ce0658 100644
+--- a/panels/a13-common/a13-find-phone.c
++++ b/panels/a13-common/a13-find-phone.c
+@@ -276,7 +276,8 @@ a13_find_phone_group_new (gpointer panel)
+   GtkWidget *group, *row;
+   gboolean active;
+ 
+-  if (!g_file_test (A13_FIND_PHONE, G_FILE_TEST_IS_EXECUTABLE))
++  /* by SMS: the tablet has no modem */
++  if (a13_is_tablet () || !g_file_test (A13_FIND_PHONE, G_FILE_TEST_IS_EXECUTABLE))
+     return NULL;
+   o = find_run (args, NULL, NULL);
+   active = o && json_object_get_boolean_member_with_default (o, "active", FALSE);
+diff --git a/panels/a13-face/cc-a13-face-panel.c b/panels/a13-face/cc-a13-face-panel.c
+index 50fce75..f57a026 100644
+--- a/panels/a13-face/cc-a13-face-panel.c
++++ b/panels/a13-face/cc-a13-face-panel.c
+@@ -1124,6 +1124,10 @@ add_screen_group (CcA13FacePanel *self,
+ 
+       if (!g_settings_schema_has_key (schema, switches[i][0]))
+         continue;
++      /* a tablet lies on tables: no lift to wake (the extension's device
++       * profile has no lift.js there) */
++      if (a13_is_tablet () && g_str_equal (switches[i][0], A13_KEY_LIFT_TO_WAKE))
++        continue;
+       if (!group)
+         {
+           group = adw_preferences_group_new ();
+diff --git a/panels/a13-face/gnome-a13-face-panel.desktop b/panels/a13-face/gnome-a13-face-panel.desktop
+new file mode 100644
+index 0000000..a9a8d9d
+--- /dev/null
++++ b/panels/a13-face/gnome-a13-face-panel.desktop
+@@ -0,0 +1,14 @@
++[Desktop Entry]
++Name=Face and Unlock
++Name[ru]=Лицо и разблокировка
++Comment=Unlock the screen with your face: add or remove a face
++Comment[ru]=Разблокировка экрана по лицу: добавить или удалить лицо
++Exec=gnome-control-center a13-face
++Icon=org.a13.Face-symbolic
++Terminal=false
++Type=Application
++NoDisplay=true
++StartupNotify=true
++Categories=GNOME;GTK;Settings;DesktopSettings;X-GNOME-Settings-Panel;X-GNOME-AccountSettings;
++OnlyShowIn=GNOME;
++Keywords=face;unlock;screen;лицо;разблокировка;распознавание;экран;гасить;
+diff --git a/panels/a13-face/meson.build b/panels/a13-face/meson.build
+index 8d73524..a494292 100644
+--- a/panels/a13-face/meson.build
++++ b/panels/a13-face/meson.build
+@@ -1,9 +1,13 @@
+-# A13 (the SM-A137F phone): a panel of ours. Its desktop file
+-# (gnome-a13-face-panel.desktop: the row's name, icon and search words) is in the
+-# phone's image, not in this package; the row shows only when the panel's
+-# backend is installed (shell/cc-panel-loader.c).
++# A13: a panel of ours, with its desktop file (the row's name, icon and
++# search words; Name[ru] inline) and icon: in the phone's image on the
++# phone, in this package on the tablet (SM-T510). The row shows only when
++# the panel's backend is installed (shell/cc-panel-loader.c).
+ panels_list += cappletname
+ 
++install_data('gnome-a13-face-panel.desktop', install_dir: control_center_desktopdir)
++install_data('org.a13.Face-symbolic.svg',
++  install_dir: join_paths(control_center_datadir, 'icons', 'hicolor', 'symbolic', 'apps'))
++
+ panels_libs += static_library(
+   cappletname,
+   sources: files('cc-a13-face-panel.c'),
+diff --git a/panels/a13-face/org.a13.Face-symbolic.svg b/panels/a13-face/org.a13.Face-symbolic.svg
+new file mode 100644
+index 0000000..a489c27
+--- /dev/null
++++ b/panels/a13-face/org.a13.Face-symbolic.svg
+@@ -0,0 +1,3 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
++  <path fill="#222222" d="M1 1h4v1.5H2.5V5H1zm10 0h4v4h-1.5V2.5H11zM1 11h1.5v2.5H5V15H1zm12.5 0H15v4h-4v-1.5h2.5zM5.5 5.5H7v2H5.5zm3.5 0h1.5v2H9zM5 9.5h1.5a1.5 1.5 0 0 0 3 0H11a3 3 0 0 1-6 0z"/>
++</svg>
+diff --git a/panels/universal-access/cc-ua-seeing-page.c b/panels/universal-access/cc-ua-seeing-page.c
+index 2593d76..e1d85cd 100644
+--- a/panels/universal-access/cc-ua-seeing-page.c
++++ b/panels/universal-access/cc-ua-seeing-page.c
+@@ -40,6 +40,7 @@
+ #include <glib/gi18n-lib.h>
+ 
+ #include "shell/cc-shell.h"
++#include "a13-common.h"
+ #include "cc-list-row.h"
+ #include "cc-cursor-size-page.h"
+ #include "cc-ua-macros.h"
+@@ -300,7 +301,8 @@ a13_screen_reader_feature (CcUaSeeingPage *self)
+   GtkWidget *list = gtk_widget_get_parent (GTK_WIDGET (self->screen_reader_row));
+   AdwButtonRow *row;
+ 
+-  if (g_file_test (A13_ORCA, G_FILE_TEST_IS_EXECUTABLE) || !GTK_IS_LIST_BOX (list))
++  /* the tablet has no Extras: Settings' own switch stays */
++  if (a13_is_tablet () || g_file_test (A13_ORCA, G_FILE_TEST_IS_EXECUTABLE) || !GTK_IS_LIST_BOX (list))
+     return;
+   gtk_widget_set_visible (GTK_WIDGET (self->screen_reader_row), FALSE);
+   gtk_widget_set_visible (GTK_WIDGET (self->configure_screen_reader_row), FALSE);
+diff --git a/panels/universal-access/meson.build b/panels/universal-access/meson.build
+index b06c13a..b48a817 100644
+--- a/panels/universal-access/meson.build
++++ b/panels/universal-access/meson.build
+@@ -54,8 +54,9 @@ deps = common_deps + [m_dep]
+ panels_libs += static_library(
+   cappletname,
+   sources: sources,
+-  include_directories: [ top_inc, common_inc ],
++  include_directories: [ top_inc, common_inc, a13_common_inc ],
+   dependencies: deps,
++  link_with: a13_common_lib,
+   c_args: cflags
+ )
+ 
+diff --git a/shell/cc-panel-loader.c b/shell/cc-panel-loader.c
+index afe7a5e..6aedbcb 100644
+--- a/shell/cc-panel-loader.c
++++ b/shell/cc-panel-loader.c
+@@ -163,14 +163,43 @@ static const struct
+   const gchar *name;
+   const gchar *needs;        /* this file, */
+   const gchar *or_feature;   /* or this feature in the repository */
++  gboolean     phone_only;   /* never on the tablet (SM-T510) */
+ } a13_panels[] =
+ {
+-  { "a13-assistant", "/usr/bin/a13-assistant",                                  "a13-feature-assistant" },
+-  { "a13-battery",   "/usr/bin/a13-battery-report",                       NULL },
+-  { "a13-extras",    NULL,                                                      "a13-feature-" },
+-  { "a13-face",      "/usr/share/dbus-1/system-services/org.a13.Face.service", "a13-feature-face" },
++  { "a13-assistant", "/usr/bin/a13-assistant",                                  "a13-feature-assistant", TRUE },
++  { "a13-battery",   "/usr/bin/a13-battery-report",                       NULL,                    FALSE },
++  { "a13-extras",    NULL,                                                      "a13-feature-",          TRUE },
++  { "a13-face",      "/usr/share/dbus-1/system-services/org.a13.Face.service", "a13-feature-face",      FALSE },
+ };
+ 
++/* the tablet (SM-T510): org.a13.phone's "device" key, the a13-phone
++ * extension's device profile (panels/a13-common has the same test; this
++ * file is also built into the search provider, without the panels). The
++ * tablet has no assistant (its memory, the tablet council) and no feature
++ * system: its parts are packages of its own. */
++static gboolean
++a13_tablet (void)
++{
++  static gsize done;
++  static gboolean tablet;
++
++  if (g_once_init_enter (&done))
++    {
++      GSettingsSchemaSource *src = g_settings_schema_source_get_default ();
++      g_autoptr(GSettingsSchema) schema = src ? g_settings_schema_source_lookup (src, "org.a13.phone", TRUE) : NULL;
++
++      if (schema && g_settings_schema_has_key (schema, "device"))
++        {
++          g_autoptr(GSettings) s = g_settings_new_full (schema, NULL, NULL);
++          g_autofree gchar *device = g_settings_get_string (s, "device");
++
++          tablet = g_strcmp0 (device, "tablet") == 0;
++        }
++      g_once_init_leave (&done, 1);
++    }
++  return tablet;
++}
++
+ /* a stanza of the feature in apt's lists of a small repository (ours is
+  * a few KB; Ubuntu's are tens of MB and are not read) */
+ static gboolean
+@@ -206,6 +235,8 @@ a13_panel_missing (const gchar *name)
+     {
+       if (g_strcmp0 (a13_panels[i].name, name) != 0)
+         continue;
++      if (a13_panels[i].phone_only && a13_tablet ())
++        return TRUE;
+       if (a13_panels[i].needs && g_file_test (a13_panels[i].needs, G_FILE_TEST_EXISTS))
+         return FALSE;
+       return !(a13_panels[i].or_feature && a13_in_repo (a13_panels[i].or_feature));

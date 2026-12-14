@@ -10,6 +10,32 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
+## Unreleased (round 2)
+
+- Settings carries the phone port's pages (gnome-control-center
+  1:50.3-0ubuntu0.3+t510.1, our build of Ubuntu's, pinned like mutter):
+  the lock screen's background (the tablet's own loops, the person's own
+  video or photo, the tone, the dimming), «Лицо и разблокировка» (only
+  when the tablet's face service org.a13.Face is installed; no lift to
+  wake) and «Батарея», the battery's use by app. The phone-only pages
+  (the assistant, the extras) and the phone's search results stay out;
+  the pages say «планшет» where the phone's say «телефон». The charge
+  limit stays Power › «Preserve battery health» (80-85 %, the gauge's
+  own).
+- «Батарея» on the tablet: the phone port's sampler and report with the
+  tablet's figures (power_t510.py: the CPU's energy model from the
+  device tree, the screen and sleep figures estimated until
+  `a13-battery-report --fit` has the tablet's own records); the used
+  charge comes from the gauge's percentage of 6000 mAh (it has no
+  charge counter).
+- The lock screen's own loops, Mist and Ripples, and the still picture
+  in the tablet's shape: 360 x 576 at 15 fps for 8 s (25 MB of graphics
+  memory while the lock screen is lit), the still 600 x 960; a video of
+  the person's own becomes 480 x 768 (44 MB for 8 s).
+- The lock screen reads its loop a frame at a time: a 39 MB loop no
+  longer needs another 39 MB while it is loaded after the screen wakes
+  (the extension from the phone port's claude/lock-loop-cma).
+
 ## 0.14.4 — the wallpapers and a tidier app grid (build #100)
 
 Not published yet: a test build for the owner's tablet, on top of 0.14.3.

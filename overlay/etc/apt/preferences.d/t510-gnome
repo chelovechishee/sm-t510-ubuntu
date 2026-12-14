@@ -11,3 +11,10 @@ Pin-Priority: -1
 Package: libmutter-18-0 gir1.2-mutter-18
 Pin: origin chelovechishee.github.io
 Pin-Priority: 1001
+
+# Our build of Settings (packaging/gnome-control-center: the phone port's
+# pages for the lock screen, face unlock and the battery) stays the same
+# way
+Package: gnome-control-center gnome-control-center-data
+Pin: origin chelovechishee.github.io
+Pin-Priority: 1001
