@@ -1,5 +1,4 @@
 # desktop/sync-extension.sh: the phone port's tree this copy came from
-commit 2e5ebdd32af62ef56ec0071c3d48c8f09074365f
-branch claude/lock-loop-cma
+commit 96ac0a5b67f492bffa53ee882b6129ffc9566a6e
+branch claude/tablet-shell
 changed no
-local device.js: the tablet's cameraApp is org.gnome.Snapshot.desktop (round 2, t510's own Snapshot build); the same line still to go to claude/tablet-shell

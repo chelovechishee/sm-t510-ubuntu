@@ -61,7 +61,8 @@
 // - the screen's events (on, off, the app in front, the brightness) for
 //   «Батарея»'s battery use by app (battery.js);
 // - the time the date menu and the curtain take, in the journal
-//   (timings.js); a frame meter for the animations' smoothness, off
+//   (timings.js); the mouse pointer hidden while only touch is there
+//   (pointer.js); a frame meter for the animations' smoothness, off
 //   unless $XDG_RUNTIME_DIR/a13-phone-frames exists (frames.js).
 // Sizes are the panel's pixels: on the stage, they are scaled by the
 // stage's units per pixel (1 with integer scales, where the stage is
@@ -89,6 +90,7 @@ import {Gestures} from './gestures.js';
 import {Notifications} from './notifications.js';
 import {PhoneBus} from './phoneBus.js';
 import {PhoneKeyboard, KeyboardRoom, PopupGrabs} from './keyboard.js';
+import {TouchPointer} from './pointer.js';
 import {LockNotes} from './lockNotes.js';
 import {PowerKey} from './powerKey.js';
 import {Previews} from './previews.js';
@@ -225,6 +227,7 @@ export default class A13Phone extends Extension {
         // menus, the lock screen and the overview are all under uiGroup)
         if (TABLET)
             Main.uiGroup.add_style_class_name('a13-tablet');
+        this._touchPointer = new TouchPointer();
         this._place();
         this._modeId = Main.sessionMode.connect('updated', () => this._place());
         this._monitorsId = Main.layoutManager.connect('monitors-changed', () => this._style());
@@ -401,6 +404,8 @@ export default class A13Phone extends Extension {
             this._clockPad = null;
         }
         Main.uiGroup.remove_style_class_name('a13-tablet');
+        this._touchPointer?.destroy();
+        this._touchPointer = null;
     }
 
     // after the panel has laid out its boxes for the session mode (it
