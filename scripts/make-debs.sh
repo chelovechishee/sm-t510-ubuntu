@@ -21,6 +21,9 @@
 #   gnome-snapshot        Ubuntu's GNOME Snapshot (the camera) with our
 #                         patches, copied from out/gnome-snapshot/
 #                         (packaging/gnome-snapshot/build-gnome-snapshot.sh)
+#   resources             Ubuntu's Resources (the system monitor) with our
+#                         patches for an Arm SoC, copied from out/resources/
+#                         (packaging/resources/build-resources.sh)
 #   t510-face             face unlock (face/): a13-faced and its engine,
 #                         built by packaging/t510-face/build-engine.sh into
 #                         out/t510-face/; the version is t510-support's
@@ -44,6 +47,9 @@
 #        SNAPSHOT_DEBS=DIR scripts/make-debs.sh
 #                                       our gnome-snapshot from DIR, not
 #                                       out/gnome-snapshot
+#        RESOURCES_DEBS=DIR scripts/make-debs.sh
+#                                       our resources from DIR, not
+#                                       out/resources
 #        scripts/make-debs.sh --check   only check that out/debs/ holds them,
 #                                       newer than their sources (the image
 #                                       builders ask)
@@ -72,7 +78,7 @@ if [ "$CHECK" = 1 ]; then
 	for p in t510-support_"$VERSION"_arm64 t510-desktop_"$VERSION"_all t510-kernel_*_arm64 t510-archive-keyring_*_all \
 		"libmutter-18-0_*+t510.*_arm64" "gir1.2-mutter-18_*+t510.*_arm64" \
 		"gnome-control-center_*+t510.*_arm64" "gnome-control-center-data_*+t510.*_all" \
-		"gnome-snapshot_*+t510.*_arm64" t510-face_"$VERSION"_arm64; do
+		"gnome-snapshot_*+t510.*_arm64" "resources_*+t510.*_arm64" t510-face_"$VERSION"_arm64; do
 		ls "$O"/$p.deb >/dev/null 2>&1 || die "no $p.deb in $O: run scripts/make-debs.sh"
 	done
 	n=$(find "$T/overlay" "$T/desktop" "$T/packaging" "$T/face/overlay" "$T/face/engine" "$T/tools/longpress.c" \
@@ -114,7 +120,8 @@ build() {
 
 # only our own packages: libcamera's come from camera/build-libcamera.sh
 rm -f "$O"/t510-*.deb "$O"/libmutter-18-0_*.deb "$O"/gir1.2-mutter-18_*.deb \
-	"$O"/gnome-control-center_*.deb "$O"/gnome-control-center-data_*.deb "$O"/gnome-snapshot_*.deb
+	"$O"/gnome-control-center_*.deb "$O"/gnome-control-center-data_*.deb "$O"/gnome-snapshot_*.deb \
+	"$O"/resources_*.deb
 mkdir -p "$O"
 
 # --- t510-support
@@ -170,6 +177,14 @@ SNAPSHOT=$(ls "${SNAPSHOT_DEBS:-$T/out/gnome-snapshot}"/gnome-snapshot_*+t510.*_
 	die "no gnome-snapshot in ${SNAPSHOT_DEBS:-out/gnome-snapshot}: run packaging/gnome-snapshot/build-gnome-snapshot.sh"
 SVER=$(dpkg-deb -f "$SNAPSHOT" Version)
 cp "$SNAPSHOT" "$O/"
+
+# the system monitor (t510-desktop depends on our build: the SoC's CPU
+# clusters, the Mali GPU, the eMMC and the SD card)
+RESOURCES=$(ls "${RESOURCES_DEBS:-$T/out/resources}"/resources_*+t510.*_arm64.deb 2>/dev/null | sort -V | tail -n1)
+[ -n "$RESOURCES" ] ||
+	die "no resources in ${RESOURCES_DEBS:-out/resources}: run packaging/resources/build-resources.sh"
+RVER=$(dpkg-deb -f "$RESOURCES" Version)
+cp "$RESOURCES" "$O/"
 E=$T/desktop/extension
 [ -f "$E/a13-phone@a13/metadata.json" ] || die "no extension in desktop/extension: run desktop/sync-extension.sh"
 S=$W/t510-desktop
@@ -208,7 +223,7 @@ mkdir -p "$S/DEBIAN"
 install -m 755 "$P/t510-desktop/preinst" "$P/t510-desktop/postinst" "$P/t510-desktop/prerm" \
 	"$P/t510-desktop/postrm" "$S/DEBIAN/"
 build "$S" "$P/t510-desktop/control" -e "s/@VERSION@/$VERSION/g" -e "s/@MUTTER@/$MVER/g" \
-	-e "s/@GCC@/$GVER/g" -e "s/@SNAPSHOT@/$SVER/g"
+	-e "s/@GCC@/$GVER/g" -e "s/@SNAPSHOT@/$SVER/g" -e "s/@RESOURCES@/$RVER/g"
 
 # --- t510-face: face unlock (face/overlay, the engine of build-engine.sh)
 F=$T/out/t510-face
