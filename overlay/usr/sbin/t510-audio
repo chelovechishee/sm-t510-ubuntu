@@ -14,7 +14,9 @@ import subprocess
 import sys
 
 INIT_SCRIPT = "/usr/share/t510/audio-init.sh"
-JACK_NAME = "Codec3035 Headset Events"
+# the jack of the mainline sound card (kernel #102 on); the second name is
+# the one of Samsung's 4.4 codec driver
+JACK_NAMES = ("SM-T510 Headset Jack", "Codec3035 Headset Events")
 
 EV_SW = 0x05
 SW_HEADPHONE_INSERT = 0x02
@@ -30,22 +32,29 @@ EVIOCGSW = 0x8000451B | (8 << 16)
 CAPTURE = [
     ("ABOX NSRC0", "UAIF0"),
     ("MIC1 Boost Volume", "3"),
+    ("MIC2 Boost Volume", "3"),
     ("MIC3 Boost Volume", "1"),
     ("ADC Left Gain", "150"),
     ("ADC Right Gain", "150"),
 ]
+# Android's dev-dual-mic: left MIC1 (bottom edge), right MIC2 (back)
 BUILTIN_MIC = [
     ("MIC3 MIC3 On", "0"),
     ("ADCL Mixer MIC3L Switch", "0"),
     ("ADCR Mixer MIC3R Switch", "0"),
+    ("ADCR Mixer MIC1R Switch", "0"),
+    ("ADCL Mixer MIC2L Switch", "0"),
     ("ADCL Mixer MIC1L Switch", "1"),
-    ("ADCR Mixer MIC1R Switch", "1"),
+    ("ADCR Mixer MIC2R Switch", "1"),
     ("MIC1 MIC1 On", "1"),
+    ("MIC2 MIC2 On", "1"),
 ]
 HEADSET_MIC = [
     ("MIC1 MIC1 On", "0"),
+    ("MIC2 MIC2 On", "0"),
     ("ADCL Mixer MIC1L Switch", "0"),
     ("ADCR Mixer MIC1R Switch", "0"),
+    ("ADCR Mixer MIC2R Switch", "0"),
     ("ADCL Mixer MIC3L Switch", "1"),
     ("ADCR Mixer MIC3R Switch", "1"),
     ("MIC3 MIC3 On", "1"),
@@ -89,7 +98,7 @@ def jack_device():
     for path in glob.glob("/sys/class/input/input*"):
         try:
             with open(path + "/name") as f:
-                if f.read().strip() != JACK_NAME:
+                if f.read().strip() not in JACK_NAMES:
                     continue
         except OSError:
             continue

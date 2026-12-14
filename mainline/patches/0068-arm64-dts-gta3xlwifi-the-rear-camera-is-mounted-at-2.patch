@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 68/75] arm64: dts: gta3xlwifi: the rear camera is mounted at
+ 270 degrees
+
+Both sensors said 90. With the desktop in portrait (USB port down) the
+front picture came out upright and the rear one upside down in apps that
+follow libcamera's Rotation property (Snapshot through PipeWire's
+image-orientation). The rear sensor faces the other way, so its mounting
+turn is the opposite one: 270.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts b/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
+index da61960cc..f3d215099 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
++++ b/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
+@@ -769,7 +769,7 @@ rear_camera: camera@2d {
+ 		vddio-supply = <&cam_vddio>;
+ 		afvdd-supply = <&cam_afvdd>;
+ 		orientation = <1>;	/* back */
+-		rotation = <90>;
++		rotation = <270>;	/* the front one is 90 */
+ 		lens-focus = <&rear_lens>;
+ 
+ 		port {
+-- 
+2.53.0
+

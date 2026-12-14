@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 61/75] watchdog: s3c2410_wdt: Exynos7885
+
+The Exynos7885/7904 has one watchdog (0x10060000). Its reset is masked
+and auto-disabled in the PMU registers of the Exynos5/7 layout (0x404
+reset status, 0x408 auto disable, 0x40c mask), with bit 24 for the A53
+cluster where the Exynos7 has 23 for the A57; the counter is driven by
+the oscillator, so the variant takes a second clock, watchdog_src, as
+the Exynos850. Values after the vendor kernel's watchdog data.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../bindings/watchdog/samsung-wdt.yaml        | 21 +++++++++++++++++++
+ drivers/watchdog/s3c2410_wdt.c                | 17 +++++++++++++++
+ 2 files changed, 38 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/watchdog/samsung-wdt.yaml b/Documentation/devicetree/bindings/watchdog/samsung-wdt.yaml
+index 41aee1655..9519f588b 100644
+--- a/Documentation/devicetree/bindings/watchdog/samsung-wdt.yaml
++++ b/Documentation/devicetree/bindings/watchdog/samsung-wdt.yaml
+@@ -23,6 +23,7 @@ properties:
+           - samsung,exynos5250-wdt                # for Exynos5250
+           - samsung,exynos5420-wdt                # for Exynos5420
+           - samsung,exynos7-wdt                   # for Exynos7
++          - samsung,exynos7885-wdt                # for Exynos7885
+           - samsung,exynos850-wdt                 # for Exynos850
+           - samsung,exynos990-wdt                 # for Exynos990
+           - samsung,exynosautov9-wdt              # for Exynosautov9
+@@ -113,6 +114,26 @@ allOf:
+         - samsung,cluster-index
+         - samsung,syscon-phandle
+ 
++  - if:
++      properties:
++        compatible:
++          contains:
++            enum:
++              - samsung,exynos7885-wdt
++    then:
++      properties:
++        clocks:
++          items:
++            - description: Bus clock, used for register interface
++            - description: Source clock (driving watchdog counter)
++        clock-names:
++          items:
++            - const: watchdog
++            - const: watchdog_src
++        samsung,cluster-index: false
++      required:
++        - samsung,syscon-phandle
++
+   - if:
+       properties:
+         compatible:
+diff --git a/drivers/watchdog/s3c2410_wdt.c b/drivers/watchdog/s3c2410_wdt.c
+index e31f93db0..8ff3cdfea 100644
+--- a/drivers/watchdog/s3c2410_wdt.c
++++ b/drivers/watchdog/s3c2410_wdt.c
+@@ -242,6 +242,21 @@ static const struct s3c2410_wdt_variant drv_data_exynos7 = {
+ 		  QUIRK_HAS_PMU_RST_STAT | QUIRK_HAS_PMU_AUTO_DISABLE,
+ };
+ 
++/*
++ * Exynos7885/7904: one watchdog, whose reset the PMU masks and auto-disables
++ * with the A53 bit (24) of the Exynos5 registers; the counter runs from the
++ * oscillator ("watchdog_src"), not from the bus clock.
++ */
++static const struct s3c2410_wdt_variant drv_data_exynos7885 = {
++	.disable_reg = EXYNOS5_WDT_DISABLE_REG_OFFSET,
++	.mask_reset_reg = EXYNOS5_WDT_MASK_RESET_REG_OFFSET,
++	.mask_bit = 24,
++	.rst_stat_reg = EXYNOS5_RST_STAT_REG_OFFSET,
++	.rst_stat_bit = 24,	/* A53 WDTRESET */
++	.quirks = QUIRK_HAS_WTCLRINT_REG | QUIRK_HAS_PMU_MASK_RESET |
++		  QUIRK_HAS_PMU_RST_STAT | QUIRK_HAS_PMU_AUTO_DISABLE,
++};
++
+ static const struct s3c2410_wdt_variant drv_data_exynos850_cl0 = {
+ 	.mask_reset_reg = EXYNOS850_CLUSTER0_NONCPU_INT_EN,
+ 	.mask_bit = 2,
+@@ -381,6 +396,8 @@ static const struct of_device_id s3c2410_wdt_match[] = {
+ 	  .data = &drv_data_exynos5420 },
+ 	{ .compatible = "samsung,exynos7-wdt",
+ 	  .data = &drv_data_exynos7 },
++	{ .compatible = "samsung,exynos7885-wdt",
++	  .data = &drv_data_exynos7885 },
+ 	{ .compatible = "samsung,exynos850-wdt",
+ 	  .data = &drv_data_exynos850_cl0 },
+ 	{ .compatible = "samsung,exynos990-wdt",
+-- 
+2.53.0
+

@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 69/75] arm64: dts: gta3xlwifi: no PA thermistor zone
+
+pa-thermal read 5-6 C below the battery and the board in a warm tablet.
+Channel 4, the vendor's "PA" NTC, is not connected to a thermistor on
+this Wi-Fi board: it reads about mid scale like the unused channel 5,
+with ~13 codes of noise against ~3 on the fitted NTCs, no trend while
+the board warmed, and its value follows the previously converted channel
+by ~105 codes (channel 5 ~85, the battery and board NTCs ~5). The sensor
+and its zone are gone.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../boot/dts/exynos/exynos7904-gta3xlwifi.dts | 40 +++----------------
+ 1 file changed, 6 insertions(+), 34 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts b/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
+index f3d215099..99a296942 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
++++ b/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
+@@ -315,36 +315,12 @@ ap_ntc: thermal-sensor-ap {
+ 					    90000 265>;
+ 	};
+ 
+-	/* the vendor's "PA" NTC: its code rises with temperature */
+-	pa_ntc: thermal-sensor-pa {
+-		compatible = "generic-adc-thermal";
+-		#thermal-sensor-cells = <0>;
+-		io-channels = <&adc 4>;
+-		io-channel-names = "sensor-channel";
+-		temperature-lookup-table = <90000 3794
+-					    85000 3745
+-					    80000 3685
+-					    75000 3613
+-					    70000 3527
+-					    65000 3423
+-					    60000 3311
+-					    55000 3183
+-					    50000 3027
+-					    45000 2859
+-					    40000 2673
+-					    35000 2465
+-					    30000 2252
+-					    25000 2023
+-					    20000 1794
+-					    15000 1570
+-					    10000 1356
+-					    5000 1147
+-					    0 958
+-					    (-5000) 794
+-					    (-10000) 651
+-					    (-15000) 539
+-					    (-20000) 445>;
+-	};
++	/*
++	 * Channel 4, the vendor's "PA" NTC, is not
++	 * fitted on this Wi-Fi board: the input floats. It reads about mid
++	 * scale like the unused channel 5 and follows the previously converted
++	 * channel by ~100 codes (the fitted NTCs by ~5), so it has no zone.
++	 */
+ 
+ 	/* NTC on the back of the board */
+ 	board_ntc: thermal-sensor-board {
+@@ -390,10 +366,6 @@ ap-thermal {
+ 			thermal-sensors = <&ap_ntc>;
+ 		};
+ 
+-		pa-thermal {
+-			thermal-sensors = <&pa_ntc>;
+-		};
+-
+ 		board-thermal {
+ 			thermal-sensors = <&board_ntc>;
+ 		};
+-- 
+2.53.0
+

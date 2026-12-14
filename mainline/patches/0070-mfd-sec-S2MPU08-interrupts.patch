@@ -1,0 +1,366 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 70/75] mfd: sec: S2MPU08 interrupts
+
+The S2MPU08 has one interrupt line (gpa2-0 on the gta3xl boards, active
+low) for its PMIC block and its COD3035X codec. The TOP block, SPEEDY
+device 0, says which block raised it (INTSRC 0x01) and masks each one
+(0x02); the source bits clear when the block's own pending registers are
+read.
+
+- A "common" regmap for the TOP block. Device 0 is no valid I2C client
+  address, so it reads and writes with SMBus byte transfers on the
+  adapter.
+- A regmap IRQ chip on it with two interrupts, PMIC and CODEC. Its
+  domain belongs to the PMIC's DT node, so the codec takes its
+  interrupt with interrupts-extended = <&pmic 1>.
+- The PMIC's INT1..INT3 (clear on read) as a chip chained to the first
+  one, in a domain without a node: power key, JIG, ACOK, the RTC alarms,
+  SMPL, WTSR, temperature, short-circuit and manual reset events. The
+  MFD cells use this one.
+- The RTC cell gets its alarm interrupt (RTCA0), so rtc-s5m keeps its
+  alarm feature and can wake the system.
+
+If the interrupts cannot be set up the PMIC carries on without them
+(regulators, an RTC without alarms) instead of failing.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/mfd/sec-common.c            |  20 +++++-
+ drivers/mfd/sec-i2c.c               |  48 +++++++++++++
+ drivers/mfd/sec-irq.c               | 104 +++++++++++++++++++++++++++-
+ include/linux/mfd/samsung/s2mpu08.h |  48 +++++++++++++
+ 4 files changed, 217 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/mfd/sec-common.c b/drivers/mfd/sec-common.c
+index 3aa1568a9..fa214fb33 100644
+--- a/drivers/mfd/sec-common.c
++++ b/drivers/mfd/sec-common.c
+@@ -16,6 +16,7 @@
+ #include <linux/mfd/samsung/irq.h>
+ #include <linux/mfd/samsung/s2mps11.h>
+ #include <linux/mfd/samsung/s2mps13.h>
++#include <linux/mfd/samsung/s2mpu08.h>
+ #include <linux/mfd/samsung/s2mu005.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+@@ -106,7 +107,17 @@ static const struct mfd_cell s2mpu05_devs[] = {
+ 	MFD_CELL_RES("s2mps15-rtc", s2mpu05_rtc_resources),
+ };
+ 
++static const struct resource s2mpu08_rtc_resources[] = {
++	DEFINE_RES_IRQ_NAMED(S2MPU08_IRQ_RTCA0, "alarm"),
++};
++
+ static const struct mfd_cell s2mpu08_devs[] = {
++	MFD_CELL_NAME("s2mpu08-regulator"),
++	MFD_CELL_RES("s2mpu08-rtc", s2mpu08_rtc_resources),
++};
++
++/* without the PMIC's interrupts: an RTC without alarms */
++static const struct mfd_cell s2mpu08_devs_noirq[] = {
+ 	MFD_CELL_NAME("s2mpu08-regulator"),
+ 	MFD_CELL_NAME("s2mpu08-rtc"),
+ };
+@@ -283,8 +294,13 @@ int sec_pmic_probe(struct device *dev, int device_type, unsigned int irq,
+ 		num_sec_devs = ARRAY_SIZE(s2mpu05_devs);
+ 		break;
+ 	case S2MPU08:
+-		sec_devs = s2mpu08_devs;
+-		num_sec_devs = ARRAY_SIZE(s2mpu08_devs);
++		if (irq_data) {
++			sec_devs = s2mpu08_devs;
++			num_sec_devs = ARRAY_SIZE(s2mpu08_devs);
++		} else {
++			sec_devs = s2mpu08_devs_noirq;
++			num_sec_devs = ARRAY_SIZE(s2mpu08_devs_noirq);
++		}
+ 		break;
+ 	case S2MU005:
+ 		sec_devs = s2mu005_devs;
+diff --git a/drivers/mfd/sec-i2c.c b/drivers/mfd/sec-i2c.c
+index 2c10b9320..2b770cbaa 100644
+--- a/drivers/mfd/sec-i2c.c
++++ b/drivers/mfd/sec-i2c.c
+@@ -17,6 +17,7 @@
+ #include <linux/mfd/samsung/s2mps14.h>
+ #include <linux/mfd/samsung/s2mps15.h>
+ #include <linux/mfd/samsung/s2mpu02.h>
++#include <linux/mfd/samsung/s2mpu08.h>
+ #include <linux/mfd/samsung/s2mu005.h>
+ #include <linux/mfd/samsung/s5m8767.h>
+ #include <linux/module.h>
+@@ -149,6 +150,42 @@ static const struct regmap_config s2mpu08_regmap_config = {
+ 	.val_bits = 8,
+ };
+ 
++/*
++ * The TOP block of the S2MPU08 (interrupt source and mask) is SPEEDY device
++ * 0, which is no valid address for an I2C client: plain SMBus transfers on
++ * the adapter reach it.
++ */
++static int s2mpu08_top_read(void *context, unsigned int reg, unsigned int *val)
++{
++	union i2c_smbus_data data;
++	int ret;
++
++	ret = i2c_smbus_xfer(context, S2MPU08_TOP_ADDR, 0, I2C_SMBUS_READ, reg,
++			     I2C_SMBUS_BYTE_DATA, &data);
++	if (ret < 0)
++		return ret;
++
++	*val = data.byte;
++	return 0;
++}
++
++static int s2mpu08_top_write(void *context, unsigned int reg, unsigned int val)
++{
++	union i2c_smbus_data data = { .byte = val };
++
++	return i2c_smbus_xfer(context, S2MPU08_TOP_ADDR, 0, I2C_SMBUS_WRITE, reg,
++			      I2C_SMBUS_BYTE_DATA, &data);
++}
++
++static const struct regmap_config s2mpu08_top_regmap_config = {
++	.name = "common",
++	.reg_bits = 8,
++	.val_bits = 8,
++	.max_register = S2MPU08_TOP_REG_INTSRC_MASK,
++	.reg_read = s2mpu08_top_read,
++	.reg_write = s2mpu08_top_write,
++};
++
+ static const struct regmap_config s2mu005_regmap_config = {
+ 	.reg_bits = 8,
+ 	.val_bits = 8,
+@@ -182,6 +219,17 @@ static int sec_pmic_i2c_probe(struct i2c_client *client)
+ 		return dev_err_probe(&client->dev, PTR_ERR(regmap_pmic),
+ 				     "regmap init failed\n");
+ 
++	if (pdata->device_type == S2MPU08) {
++		struct regmap *regmap_top;
++
++		/* sec_irq_init() finds it by its name */
++		regmap_top = devm_regmap_init(&client->dev, NULL, client->adapter,
++					      &s2mpu08_top_regmap_config);
++		if (IS_ERR(regmap_top))
++			return dev_err_probe(&client->dev, PTR_ERR(regmap_top),
++					     "TOP regmap init failed\n");
++	}
++
+ 	return sec_pmic_probe(&client->dev, pdata->device_type, client->irq,
+ 			      regmap_pmic, client);
+ }
+diff --git a/drivers/mfd/sec-irq.c b/drivers/mfd/sec-irq.c
+index b459e74cc..050cab2e9 100644
+--- a/drivers/mfd/sec-irq.c
++++ b/drivers/mfd/sec-irq.c
+@@ -16,6 +16,7 @@
+ #include <linux/mfd/samsung/s2mps14.h>
+ #include <linux/mfd/samsung/s2mpu02.h>
+ #include <linux/mfd/samsung/s2mpu05.h>
++#include <linux/mfd/samsung/s2mpu08.h>
+ #include <linux/mfd/samsung/s2mu005.h>
+ #include <linux/mfd/samsung/s5m8767.h>
+ #include <linux/regmap.h>
+@@ -224,6 +225,37 @@ static const struct regmap_irq s2mpu05_irqs[] = {
+ 	REGMAP_IRQ_REG(S2MPU05_IRQ_TSD, 2, S2MPU05_IRQ_TSD_MASK),
+ };
+ 
++static const struct regmap_irq s2mpu08_top_irqs[] = {
++	REGMAP_IRQ_REG(S2MPU08_TOP_IRQ_PMIC, 0, BIT(0)),
++	REGMAP_IRQ_REG(S2MPU08_TOP_IRQ_CODEC, 0, BIT(1)),
++};
++
++static const struct regmap_irq s2mpu08_irqs[] = {
++	REGMAP_IRQ_REG(S2MPU08_IRQ_PWRONF, 0, BIT(0)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_PWRONR, 0, BIT(1)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_JIGONBF, 0, BIT(2)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_JIGONBR, 0, BIT(3)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_ACOKF, 0, BIT(4)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_ACOKR, 0, BIT(5)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_PWRON1S, 0, BIT(6)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_MREVENT, 0, BIT(7)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_RTC60S, 1, BIT(0)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_RTCA1, 1, BIT(1)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_RTCA0, 1, BIT(2)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_SMPL, 1, BIT(3)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_RTC1S, 1, BIT(4)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_WTSR, 1, BIT(5)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_SCLDO2, 1, BIT(6)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_INT120C, 2, BIT(0)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_INT140C, 2, BIT(1)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_TSD, 2, BIT(2)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_SCLDO18, 2, BIT(3)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_SCLDO19, 2, BIT(4)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_SCLDO35, 2, BIT(5)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_MRBF, 2, BIT(6)),
++	REGMAP_IRQ_REG(S2MPU08_IRQ_MRBR, 2, BIT(7)),
++};
++
+ static const struct regmap_irq s2mu005_irqs[] = {
+ 	REGMAP_IRQ_REG(S2MU005_IRQ_CHGR_DETBAT, 0, S2MU005_IRQ_CHGR_DETBAT_MASK),
+ 	REGMAP_IRQ_REG(S2MU005_IRQ_CHGR_BAT, 0, S2MU005_IRQ_CHGR_BAT_MASK),
+@@ -397,6 +429,25 @@ static const struct regmap_irq_chip s2mpu05_irq_chip = {
+ 	.ack_base = S2MPU05_REG_INT1,
+ };
+ 
++/* The TOP source bits are read-only; the PMIC's INT1..INT3 clear on read */
++static const struct regmap_irq_chip s2mpu08_irq_chip = {
++	.name = "s2mpu08",
++	.status_base = S2MPU08_TOP_REG_INTSRC,
++	.mask_base = S2MPU08_TOP_REG_INTSRC_MASK,
++	.num_regs = 1,
++	.irqs = s2mpu08_top_irqs,
++	.num_irqs = ARRAY_SIZE(s2mpu08_top_irqs),
++};
++
++static const struct regmap_irq_chip s2mpu08_irq_chip_pmic = {
++	.name = "s2mpu08-pmic",
++	.status_base = S2MPU08_REG_INT1,
++	.mask_base = S2MPU08_REG_INT1M,
++	.num_regs = 3,
++	.irqs = s2mpu08_irqs,
++	.num_irqs = ARRAY_SIZE(s2mpu08_irqs),
++};
++
+ static const struct regmap_irq_chip s2mu005_irq_chip = {
+ 	.name = "s2mu005",
+ 	.irqs = s2mu005_irqs,
+@@ -476,6 +527,56 @@ static struct regmap_irq_chip_data *sec_irq_init_s2mpg1x(struct sec_pmic_dev *se
+ 	return s2mpg1x_add_chained_pmic(sec_pmic, chained_pirq, irq_data, chained_irq_chip);
+ }
+ 
++/*
++ * S2MPU08: one line for the PMIC and the codec. The TOP chip carries the
++ * domain of the PMIC's DT node, so the codec takes its interrupt from there
++ * (interrupts-extended = <&pmic S2MPU08_TOP_IRQ_CODEC>); the PMIC's own
++ * interrupts, for the MFD cells, sit in a second domain without a node.
++ */
++static struct regmap_irq_chip_data *sec_irq_init_s2mpu08(struct sec_pmic_dev *sec_pmic)
++{
++	struct device *dev = sec_pmic->dev;
++	struct regmap_irq_chip_data *top, *pmic;
++	struct regmap *regmap_top;
++	int irq, ret;
++
++	if (!sec_pmic->irq) {
++		dev_warn(dev, "No interrupt specified, no interrupts\n");
++		return NULL;
++	}
++
++	/*
++	 * Without interrupts the regulators (and the rest) still work: carry
++	 * on without them rather than fail the whole PMIC.
++	 */
++	regmap_top = dev_get_regmap(dev, "common");
++	if (!regmap_top) {
++		dev_warn(dev, "No 'common' regmap, no interrupts\n");
++		return NULL;
++	}
++
++	ret = devm_regmap_add_irq_chip(dev, regmap_top, sec_pmic->irq, IRQF_ONESHOT, 0,
++				       &s2mpu08_irq_chip, &top);
++	if (ret) {
++		dev_warn(dev, "Failed to add %s IRQ chip (%d), no interrupts\n",
++			 s2mpu08_irq_chip.name, ret);
++		return NULL;
++	}
++
++	irq = regmap_irq_get_virq(top, S2MPU08_TOP_IRQ_PMIC);
++	ret = irq < 0 ? irq :
++	      devm_regmap_add_irq_chip_fwnode(dev, NULL, sec_pmic->regmap_pmic, irq,
++					      IRQF_ONESHOT | IRQF_SHARED, 0,
++					      &s2mpu08_irq_chip_pmic, &pmic);
++	if (ret) {
++		dev_warn(dev, "Failed to add %s IRQ chip (%d), no PMIC interrupts\n",
++			 s2mpu08_irq_chip_pmic.name, ret);
++		return NULL;
++	}
++
++	return pmic;
++}
++
+ struct regmap_irq_chip_data *sec_irq_init(struct sec_pmic_dev *sec_pmic)
+ {
+ 	struct regmap_irq_chip_data *sec_irq_chip_data;
+@@ -487,8 +588,9 @@ struct regmap_irq_chip_data *sec_irq_init(struct sec_pmic_dev *sec_pmic)
+ 		sec_irq_chip = &s5m8767_irq_chip;
+ 		break;
+ 	case S2DOS05:
+-	case S2MPU08:	/* PMIC interrupts not supported yet */
+ 		return NULL;
++	case S2MPU08:
++		return sec_irq_init_s2mpu08(sec_pmic);
+ 	case S2MPA01:
+ 		sec_irq_chip = &s2mps14_irq_chip;
+ 		break;
+diff --git a/include/linux/mfd/samsung/s2mpu08.h b/include/linux/mfd/samsung/s2mpu08.h
+index ab725e202..42721c27d 100644
+--- a/include/linux/mfd/samsung/s2mpu08.h
++++ b/include/linux/mfd/samsung/s2mpu08.h
+@@ -9,6 +9,23 @@
+ #ifndef __LINUX_MFD_S2MPU08_H
+ #define __LINUX_MFD_S2MPU08_H
+ 
++/*
++ * TOP block (SPEEDY device 0): which block raised the shared interrupt line
++ * (gpa2-0, active low), and a mask per block. The source bits stay set until
++ * the block's own pending registers are read.
++ */
++#define S2MPU08_TOP_ADDR		0x00
++#define S2MPU08_TOP_REG_INTSRC		0x01
++#define S2MPU08_TOP_REG_INTSRC_MASK	0x02
++
++enum s2mpu08_top_irq {
++	S2MPU08_TOP_IRQ_PMIC,		/* INT1..INT3 of the PMIC block below */
++	S2MPU08_TOP_IRQ_CODEC,		/* IRQ1PEND..IRQ4PEND of the COD3035X */
++
++	S2MPU08_TOP_IRQ_NR,
++};
++
++/* PMIC block (SPEEDY device 1); INT1..INT3 clear on read */
+ #define S2MPU08_REG_INT1		0x00
+ #define S2MPU08_REG_INT2		0x01
+ #define S2MPU08_REG_INT3		0x02
+@@ -47,6 +64,37 @@
+ /* LDO3..LDO37 control registers follow one per LDO from 0x2f */
+ #define S2MPU08_REG_LCTRL(n)		(0x2c + (n))
+ 
++enum s2mpu08_irq {
++	/* INT1 */
++	S2MPU08_IRQ_PWRONF,
++	S2MPU08_IRQ_PWRONR,
++	S2MPU08_IRQ_JIGONBF,
++	S2MPU08_IRQ_JIGONBR,
++	S2MPU08_IRQ_ACOKF,
++	S2MPU08_IRQ_ACOKR,
++	S2MPU08_IRQ_PWRON1S,
++	S2MPU08_IRQ_MREVENT,
++	/* INT2 */
++	S2MPU08_IRQ_RTC60S,
++	S2MPU08_IRQ_RTCA1,
++	S2MPU08_IRQ_RTCA0,
++	S2MPU08_IRQ_SMPL,
++	S2MPU08_IRQ_RTC1S,
++	S2MPU08_IRQ_WTSR,
++	S2MPU08_IRQ_SCLDO2,
++	/* INT3 */
++	S2MPU08_IRQ_INT120C,
++	S2MPU08_IRQ_INT140C,
++	S2MPU08_IRQ_TSD,
++	S2MPU08_IRQ_SCLDO18,
++	S2MPU08_IRQ_SCLDO19,
++	S2MPU08_IRQ_SCLDO35,
++	S2MPU08_IRQ_MRBF,
++	S2MPU08_IRQ_MRBR,
++
++	S2MPU08_IRQ_NR,
++};
++
+ /* S2MPU08 regulator ids (LDO15..LDO32 are not bonded out) */
+ enum s2mpu08_regulators {
+ 	S2MPU08_LDO1,
+-- 
+2.53.0
+

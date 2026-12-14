@@ -210,6 +210,26 @@ CONFIG_FW_LOADER=y
 CONFIG_IPV6=y
 CONFIG_SCHED_AUTOGROUP=y
 CONFIG_CHECKPOINT_RESTORE=y
+# security modules as Ubuntu's kernels have them: AppArmor as the major LSM,
+# so that the profiles of Ubuntu's packages (apparmor.service) are enforced;
+# Landlock (sandboxes that restrict themselves: localsearch's extractors and
+# others) and Yama (ptrace scope, Ubuntu's 10-ptrace.conf) beside it.
+# AppArmor brings audit, SECURITYFS and the path and network hooks
+CONFIG_SECURITY=y
+CONFIG_SECURITYFS=y
+CONFIG_SECURITY_NETWORK=y
+CONFIG_SECURITY_PATH=y
+CONFIG_AUDIT=y
+CONFIG_SECURITY_APPARMOR=y
+CONFIG_SECURITY_APPARMOR_INTROSPECT_POLICY=y
+CONFIG_SECURITY_APPARMOR_HASH=y
+CONFIG_SECURITY_APPARMOR_HASH_DEFAULT=y
+CONFIG_SECURITY_APPARMOR_EXPORT_BINARY=y
+CONFIG_SECURITY_APPARMOR_PARANOID_LOAD=y
+CONFIG_SECURITY_LANDLOCK=y
+CONFIG_SECURITY_YAMA=y
+CONFIG_DEFAULT_SECURITY_APPARMOR=y
+CONFIG_LSM="landlock,yama,apparmor"
 # swap in zram (zram-manual.service)
 CONFIG_SWAP=y
 CONFIG_BLK_DEV=y
@@ -248,6 +268,9 @@ CONFIG_RTC_CLASS=y
 CONFIG_RTC_HCTOSYS=y
 CONFIG_RTC_DRV_S5M=y
 CONFIG_RTC_INTF_DEV=y
+# /sys/class/rtc; the clock is written back from NTP time every 11 minutes
+CONFIG_RTC_INTF_SYSFS=y
+CONFIG_RTC_SYSTOHC=y
 CONFIG_REGULATOR_S2MPS11=y
 
 # CPU DVFS through the ACPM firmware + thermal throttling; the fvp plugin is
@@ -260,6 +283,18 @@ CONFIG_CPU_FREQ=y
 CONFIG_CPU_FREQ_STAT=y
 CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y
 CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
+# energy-aware scheduling: the DT's energy model (dynamic-power-coefficient,
+# OPP voltages) of the A53 and A73 clusters; EAS needs schedutil and the
+# asymmetric capacities. kernel.sched_energy_aware=0 turns it off at run time
+CONFIG_ENERGY_MODEL=y
+# utilization clamping: a task's or a cgroup's minimum (and maximum) CPU
+# utilization as the scheduler sees it. A minimum makes schedutil raise the
+# clock at once when the task wakes and EAS place it on a core big enough
+# for it: cpu.uclamp.min on GNOME Shell's cgroup (the phone's boost) puts
+# its threads on the A73s while it draws, instead of an A53 that ramps up
+# over tens of milliseconds
+CONFIG_UCLAMP_TASK=y
+CONFIG_UCLAMP_TASK_GROUP=y
 CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
 CONFIG_CPU_FREQ_GOV_POWERSAVE=y
 CONFIG_CPUFREQ_DT=y
@@ -276,6 +311,15 @@ CONFIG_THERMAL_GOV_STEP_WISE=y
 CONFIG_CPU_THERMAL=y
 CONFIG_CPU_FREQ_THERMAL=y
 CONFIG_EXYNOS7885_THERMAL=y
+# The thermistors on the general purpose ADC: battery (the charger's
+# temperature policy), SoC, "PA", board
+CONFIG_EXYNOS_ADC=y
+CONFIG_GENERIC_ADC_THERMAL=y
+
+# Hardware watchdog: stopped at boot, runs only if userspace opens it
+# (systemd's RuntimeWatchdogSec/RebootWatchdogSec)
+CONFIG_WATCHDOG=y
+CONFIG_S3C2410_WATCHDOG=y
 
 # Wi-Fi/BT: Samsung SCSC Maxwell core (drivers/misc/samsung/scsc)
 CONFIG_SCSC_CORE=y

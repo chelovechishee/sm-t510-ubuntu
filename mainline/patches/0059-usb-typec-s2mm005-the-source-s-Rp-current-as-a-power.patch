@@ -1,0 +1,199 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 59/75] usb: typec: s2mm005: the source's Rp current, as a
+ power supply
+
+As a sink the controller reports the source's Rp in FUNC_STATE bits
+28:27 (1 USB default, 2 1.5 A, 3 3.0 A; the vendor driver reads the
+same bits). It now sets the port's power operation mode from it (PD
+while a contract is in place) and registers a USB power supply
+"s2mm005" with online, usb_type (C or PD) and current_max, so that the
+charger can draw what the source allows: a USB-C charger on a C-to-C
+cable runs no BC1.2 and was held at 500 mA.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/usb/typec/s2mm005.c | 111 +++++++++++++++++++++++++++++++++---
+ 1 file changed, 104 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/usb/typec/s2mm005.c b/drivers/usb/typec/s2mm005.c
+index 55ecfa549..0556b7cc0 100644
+--- a/drivers/usb/typec/s2mm005.c
++++ b/drivers/usb/typec/s2mm005.c
+@@ -5,7 +5,8 @@
+  * The controller runs its own firmware: it watches the CC lines and talks
+  * USB PD by itself, and reports what it found in a status block read over
+  * I2C with 16-bit addresses. This driver only follows that result: it sets
+- * the USB controller's data role and turns on VBUS for a device on the port.
++ * the USB controller's data role, turns on VBUS for a device on the port and
++ * tells the charger how much current the source's Rp allows.
+  * Register layout and states from the vendor kernel's s2mm005 driver
+  * (Galaxy Tab A 10.1 2019, SM-T510).
+  */
+@@ -18,6 +19,7 @@
+ #include <linux/module.h>
+ #include <linux/mutex.h>
+ #include <linux/of.h>
++#include <linux/power_supply.h>
+ #include <linux/property.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/usb/role.h>
+@@ -44,6 +46,11 @@
+ #define S2MM005_FUNC_PD_STATE		GENMASK(7, 0)
+ #define S2MM005_FUNC_IS_SOURCE		BIT(25)
+ #define S2MM005_FUNC_IS_DFP		BIT(26)
++/* the source's Rp as a sink sees it on CC */
++#define S2MM005_FUNC_RP_LEVEL		GENMASK(28, 27)
++#define S2MM005_RP_DEFAULT		1
++#define S2MM005_RP_1A5			2
++#define S2MM005_RP_3A0			3
+ #define S2MM005_FUNC_RESET		BIT(31)
+ 
+ /* SYNC, message and IRQ status words, read before the interrupt is cleared */
+@@ -79,6 +86,12 @@ struct s2mm005 {
+ 	enum usb_role role;
+ 	bool source;
+ 	u32 func_state;
++
++	/* what a source on the port offers, for the charger */
++	struct power_supply *psy;
++	int current_max_ua;
++	bool pd;
++
+ 	struct dentry *debugfs;
+ };
+ 
+@@ -292,6 +305,46 @@ static void s2mm005_set_state(struct s2mm005 *s2mm, enum usb_role role, bool sou
+ 	s2mm->source = source;
+ }
+ 
++/*
++ * As a sink, the source's Rp says what we may draw at 5 V without a PD
++ * contract: USB default (500 mA, or what BC1.2 finds), 1.5 A or 3.0 A.
++ * The charger takes the larger of that and its own BC1.2 result.
++ */
++static void s2mm005_update_power(struct s2mm005 *s2mm, u32 func, u8 state)
++{
++	enum typec_pwr_opmode opmode = TYPEC_PWR_MODE_USB;
++	bool pd = state == S2MM005_PD_SRC_READY || state == S2MM005_PD_SNK_READY;
++	int ua = 0;
++
++	if (s2mm->role != USB_ROLE_NONE && !s2mm->source) {
++		switch (FIELD_GET(S2MM005_FUNC_RP_LEVEL, func)) {
++		case S2MM005_RP_3A0:
++			ua = 3000000;
++			opmode = TYPEC_PWR_MODE_3_0A;
++			break;
++		case S2MM005_RP_1A5:
++			ua = 1500000;
++			opmode = TYPEC_PWR_MODE_1_5A;
++			break;
++		default:
++			ua = 500000;
++			break;
++		}
++	}
++
++	/* a power role swap needs a PD contract */
++	typec_set_pwr_opmode(s2mm->port, pd ? TYPEC_PWR_MODE_PD : opmode);
++
++	if (ua == s2mm->current_max_ua && pd == s2mm->pd)
++		return;
++
++	if (ua != s2mm->current_max_ua)
++		dev_info(s2mm->dev, "source offers %d mA\n", ua / 1000);
++	WRITE_ONCE(s2mm->current_max_ua, ua);
++	WRITE_ONCE(s2mm->pd, pd);
++	power_supply_changed(s2mm->psy);
++}
++
+ static void s2mm005_update(struct s2mm005 *s2mm)
+ {
+ 	u8 status[S2MM005_INT_STATUS_LEN];
+@@ -358,12 +411,7 @@ static void s2mm005_update(struct s2mm005 *s2mm)
+ 	}
+ 
+ 	s2mm005_set_state(s2mm, role, source);
+-
+-	/* a power role swap needs a PD contract */
+-	if (state == S2MM005_PD_SRC_READY || state == S2MM005_PD_SNK_READY)
+-		typec_set_pwr_opmode(s2mm->port, TYPEC_PWR_MODE_PD);
+-	else if (state == S2MM005_PD_DETACHED)
+-		typec_set_pwr_opmode(s2mm->port, TYPEC_PWR_MODE_USB);
++	s2mm005_update_power(s2mm, func, state);
+ 
+ clear:
+ 	/* the vendor driver reads the status words before each clear */
+@@ -375,6 +423,46 @@ static void s2mm005_update(struct s2mm005 *s2mm)
+ 	mutex_unlock(&s2mm->lock);
+ }
+ 
++static int s2mm005_psy_get_property(struct power_supply *psy,
++				    enum power_supply_property psp,
++				    union power_supply_propval *val)
++{
++	struct s2mm005 *s2mm = power_supply_get_drvdata(psy);
++	int ua = READ_ONCE(s2mm->current_max_ua);
++
++	switch (psp) {
++	case POWER_SUPPLY_PROP_ONLINE:
++		val->intval = ua > 0;
++		break;
++	case POWER_SUPPLY_PROP_USB_TYPE:
++		val->intval = READ_ONCE(s2mm->pd) ? POWER_SUPPLY_USB_TYPE_PD :
++						    POWER_SUPPLY_USB_TYPE_C;
++		break;
++	case POWER_SUPPLY_PROP_CURRENT_MAX:
++		val->intval = ua;
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	return 0;
++}
++
++static const enum power_supply_property s2mm005_psy_props[] = {
++	POWER_SUPPLY_PROP_ONLINE,
++	POWER_SUPPLY_PROP_USB_TYPE,
++	POWER_SUPPLY_PROP_CURRENT_MAX,
++};
++
++static const struct power_supply_desc s2mm005_psy_desc = {
++	.name = "s2mm005",
++	.type = POWER_SUPPLY_TYPE_USB,
++	.usb_types = BIT(POWER_SUPPLY_USB_TYPE_C) | BIT(POWER_SUPPLY_USB_TYPE_PD),
++	.properties = s2mm005_psy_props,
++	.num_properties = ARRAY_SIZE(s2mm005_psy_props),
++	.get_property = s2mm005_psy_get_property,
++};
++
+ static irqreturn_t s2mm005_irq(int irq, void *data)
+ {
+ 	s2mm005_update(data);
+@@ -385,6 +473,7 @@ static irqreturn_t s2mm005_irq(int irq, void *data)
+ static int s2mm005_probe(struct i2c_client *client)
+ {
+ 	struct device *dev = &client->dev;
++	struct power_supply_config psy_cfg = {};
+ 	struct fwnode_handle *connector;
+ 	struct s2mm005 *s2mm;
+ 	int ret;
+@@ -436,6 +525,14 @@ static int s2mm005_probe(struct i2c_client *client)
+ 		goto err_put_role_sw;
+ 	}
+ 
++	psy_cfg.drv_data = s2mm;
++	psy_cfg.fwnode = dev_fwnode(dev);
++	s2mm->psy = devm_power_supply_register(dev, &s2mm005_psy_desc, &psy_cfg);
++	if (IS_ERR(s2mm->psy)) {
++		ret = dev_err_probe(dev, PTR_ERR(s2mm->psy), "failed to register power supply\n");
++		goto err_unregister_port;
++	}
++
+ 	ret = devm_request_threaded_irq(dev, client->irq, NULL, s2mm005_irq,
+ 					IRQF_ONESHOT, dev_name(dev), s2mm);
+ 	if (ret) {
+-- 
+2.53.0
+

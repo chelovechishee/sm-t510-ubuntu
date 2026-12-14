@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 66/75] arm64: dts: gta3xlwifi: eMMC in HS400
+
+HS400 as the stock kernel: tuned in HS200, then 200 MHz DDR on 8 bits.
+The values are the downstream DT's: HS400 drive phase 2, sample 0, read
+strobe delay 0x60, write CRC timer 0x13/0x15, FIFO clock delay 2. The
+stock kernel also used enhanced strobe and CMDQ; dw_mmc has neither.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts b/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
+index 3be1e71e9..2050b1b20 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
++++ b/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
+@@ -850,8 +850,14 @@ ccic_hs: endpoint {
+ };
+ 
+ &mmc_0 {
+-	/* HS400 stays off until the HS200 path is proven on this board */
++	/*
++	 * HS400 as the stock kernel (tuned in HS200, then 200 MHz DDR). The
++	 * stock kernel also used enhanced strobe and CMDQ: dw_mmc has neither.
++	 * Timings, read strobe delay, CRC timer and FIFO clock delay are the
++	 * downstream DT's values.
++	 */
+ 	mmc-hs200-1_8v;
++	mmc-hs400-1_8v;
+ 	cap-mmc-highspeed;
+ 	non-removable;
+ 	card-detect-delay = <200>;
+@@ -860,6 +866,10 @@ &mmc_0 {
+ 	samsung,dw-mshc-ciu-div = <3>;
+ 	samsung,dw-mshc-sdr-timing = <0 4>;
+ 	samsung,dw-mshc-ddr-timing = <2 4>;
++	samsung,dw-mshc-hs400-timing = <0 2>;
++	samsung,read-strobe-delay = <0x60>;
++	samsung,dw-mshc-txdt-crc-timer = <0x13 0x15>;
++	samsung,dw-mshc-fifo-clk-delay = <2>;
+ 
+ 	pinctrl-names = "default";
+ 	pinctrl-0 = <&sd0_clk_fast_slew_rate_3x &sd0_cmd &sd0_rdqs
+-- 
+2.53.0
+

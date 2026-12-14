@@ -1,0 +1,128 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 62/75] net: wireless: scsc: the COUNTRY private command
+ through ndo_siocdevprivate
+
+Since Linux 5.15 SIOCDEVPRIVATE goes only to ndo_siocdevprivate, so
+the driver's Android private commands (SIOCDEVPRIVATE + 2, a struct
+android_wifi_priv_cmd) were unreachable, among them "COUNTRY <alpha2>",
+which sets the firmware's regulatory domain: userspace sends it before
+a connection.
+
+Only that command is passed on: the core checks no capability for these
+ioctls, the driver did not either, and the other commands (interfaces,
+roaming, filters, action frames) belong to nl80211 on Linux. The caller
+needs CAP_NET_ADMIN, the command is copied once (no second read from
+userspace between the check and the use), compat callers are refused
+(the struct holds a pointer).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/net/wireless/scsc/ioctl.c | 30 ++++++++++++++++++++++++++++++
+ drivers/net/wireless/scsc/ioctl.h |  1 +
+ drivers/net/wireless/scsc/netif.c | 22 ++++++++++++++++++++++
+ 3 files changed, 53 insertions(+)
+
+diff --git a/drivers/net/wireless/scsc/ioctl.c b/drivers/net/wireless/scsc/ioctl.c
+index 0b8adc1d7..41b1264c3 100755
+--- a/drivers/net/wireless/scsc/ioctl.c
++++ b/drivers/net/wireless/scsc/ioctl.c
+@@ -3735,6 +3735,36 @@ static int slsi_enhanced_arp_get_stats(struct net_device *dev, char *command, in
+ }
+ #endif
+ 
++/*
++ * The one private command reachable since Linux 5.15, where SIOCDEVPRIVATE
++ * goes only to ndo_siocdevprivate: "COUNTRY <alpha2>", which userspace sends
++ * before a connection. The caller has checked CAP_NET_ADMIN; the command is
++ * copied once and checked here, so no other command gets through.
++ */
++int slsi_ioctl_country(struct net_device *dev, void __user *data)
++{
++	struct android_wifi_priv_cmd priv_cmd;
++	char command[16];
++	int len;
++
++	if (!data || copy_from_user(&priv_cmd, data, sizeof(priv_cmd)))
++		return -EFAULT;
++	if (priv_cmd.total_len <= 0)
++		return -EINVAL;
++
++	len = min_t(int, priv_cmd.total_len, sizeof(command) - 1);
++	if (copy_from_user(command, (void __user *)priv_cmd.buf, len))
++		return -EFAULT;
++	command[len] = '\0';
++
++	if (strncasecmp(command, CMD_COUNTRY " ", strlen(CMD_COUNTRY) + 1))
++		return -EOPNOTSUPP;
++
++	SLSI_INFO_NODEV("command: %s\n", command);
++
++	return slsi_country_write(dev, command, len);
++}
++
+ int slsi_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
+ {
+ #define MAX_LEN_PRIV_COMMAND    4096 /*This value is the max reply size set in supplicant*/
+diff --git a/drivers/net/wireless/scsc/ioctl.h b/drivers/net/wireless/scsc/ioctl.h
+index 5acce1770..6543717bb 100755
+--- a/drivers/net/wireless/scsc/ioctl.h
++++ b/drivers/net/wireless/scsc/ioctl.h
+@@ -17,6 +17,7 @@ struct android_wifi_priv_cmd {
+ };
+ 
+ int slsi_ioctl(struct net_device *dev, struct ifreq *rq, int cmd);
++int slsi_ioctl_country(struct net_device *dev, void __user *data);
+ int slsi_get_sta_info(struct net_device *dev, char *command, int buf_len);
+ struct slsi_ioctl_args *slsi_get_private_command_args(char *buffer, int buf_len, int max_arg_count);
+ #define SLSI_VERIFY_IOCTL_ARGS(sdev, ioctl_args) \
+diff --git a/drivers/net/wireless/scsc/netif.c b/drivers/net/wireless/scsc/netif.c
+index 24460daf3..2f1797d9b 100755
+--- a/drivers/net/wireless/scsc/netif.c
++++ b/drivers/net/wireless/scsc/netif.c
+@@ -9,6 +9,8 @@
+ #include <linux/rtnetlink.h>
+ #include <net/sch_generic.h>
+ #include <linux/if_ether.h>
++#include <linux/capability.h>
++#include <linux/compat.h>
+ 
+ #include "debug.h"
+ #include "netif.h"
+@@ -293,6 +295,25 @@ static int slsi_net_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
+ 	return -EOPNOTSUPP;
+ }
+ 
++/*
++ * Since Linux 5.15 SIOCDEVPRIVATE reaches only ndo_siocdevprivate, never
++ * ndo_do_ioctl. Of the Android private commands (SIOCDEVPRIVATE + 2) only
++ * the country code is passed on, and only for CAP_NET_ADMIN: the rest set
++ * up interfaces, roaming, filters and frames that the Linux stack does
++ * through nl80211, and the core checks no capability for these ioctls.
++ */
++static int slsi_net_siocdevprivate(struct net_device *dev, struct ifreq *rq,
++				   void __user *data, int cmd)
++{
++	if (cmd != SIOCDEVPRIVATE + 2 || in_compat_syscall())
++		return -EOPNOTSUPP;
++
++	if (!ns_capable(dev_net(dev)->user_ns, CAP_NET_ADMIN))
++		return -EPERM;
++
++	return slsi_ioctl_country(dev, data);
++}
++
+ static struct net_device_stats *slsi_net_get_stats(struct net_device *dev)
+ {
+ 	struct netdev_vif *ndev_vif = netdev_priv(dev);
+@@ -1103,6 +1124,7 @@ static const struct net_device_ops slsi_netdev_ops = {
+ 	.ndo_stop         = slsi_net_stop,
+ 	.ndo_start_xmit   = slsi_net_hw_xmit,
+ 	.ndo_do_ioctl     = slsi_net_ioctl,
++	.ndo_siocdevprivate = slsi_net_siocdevprivate,
+ 	.ndo_get_stats    = slsi_net_get_stats,
+ 	.ndo_select_queue = slsi_net_select_queue,
+ 	.ndo_fix_features = slsi_net_fix_features,
+-- 
+2.53.0
+

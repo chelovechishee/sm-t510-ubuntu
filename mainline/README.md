@@ -22,7 +22,7 @@ one DT, `exynos7885.dts`, between them.
 | — | USB-C host/OTG: S2MM005 CC controller (own `s2mm005` driver), dwc3 role switch, OTG boost of the S2MU005 | **works** |
 | — | Ubuntu 26.04.1 LTS on the 7.3 kernel | **works** |
 | — | Bluetooth: SCSC BT service + own BlueZ driver (`scsc_bluez`) | **works** |
-| — | COD3035 codec: built-in microphone (headphones without jack detection, untried) | **works** |
+| — | COD3035 codec: built-in microphones (MIC1 + MIC2); headset jack detection and buttons since #102, untried | **works** |
 
 The volume keys work together with the sound card (without it Xfce showed
 "no sound").
@@ -73,6 +73,11 @@ only follows it:
   17/18/21 sink, 29 error recovery, 52/64 the two halves of a power role
   swap), bit 25 source, bit 26 DFP. Source states turn the VBUS supply on,
   sink states off; DFP makes dwc3 the host (USB role switch).
+- The source's Type-C current is FUNC_STATE bits 28:27 (1 default USB,
+  2 1.5 A, 3 3.0 A; also under a PD contract, whose 5 V current is not read): a power supply
+  `s2mm005` (`online`, `usb_type`, `current_max`, patch 0059) that the
+  charger reads by name. A C-to-C charger reports 3.0 A, the MUIC sees it
+  as SDP.
 - `0x10` commands: `01` clears the interrupt (after reading the status
   words at `0x30`), `0f 06` turns on the automatic low-power mode (the vendor
   kernel sends it at probe and after a controller reset, bit 31 of
@@ -107,28 +112,88 @@ firmware is not touched. Rotation: `t510-rotate` matches the touchscreen with
 
 The S2MU005 fuel gauge (`i2c_0`, `0x3b`) runs on mainline's `s2mu005-battery`
 driver: `/sys/class/power_supply/s2mu005-fuel-gauge` (charge, current,
-voltage, status). Its interrupt (`gpa2-4`) is not wired up yet. A
-`simple-battery` node (6000 mAh, Li-ion, 3.4–4.35 V) as `monitored-battery`
-lets the kernel report technology and capacity, and UPower its estimate.
+voltage, status, `temp`, `temp_ambient`). Its alert line is `gpa2-4` (both
+edges, as the vendor DT); the handler clears the alert and reports a change.
+A `simple-battery` node (6000 mAh, Li-ion, 3.4 V, charged to **4.30 V**,
+below the cell's 4.35 V for its life; end of charge 300 mA; charging only in
+0–50 °C, reduced in 15–41 °C) is the `monitored-battery` of the gauge and the
+charger.
+
+Temperatures come from the vendor's thermistors on the general purpose ADC
+(`adc@120a0000`, ADC v3 of the 7885, 12 channels, raw codes; patch 0057,
+its `CMU_CORE` gate in 0056): channel 1 battery, 0 next to the SoC, 6 board; 2 is
+`adc-in-bat`, 3 the headset jack, 7 its ground detection. Each is a
+`generic-adc-thermal` sensor with the vendor table, in a thermal zone read
+on demand (`battery-thermal`, `ap-thermal`, `board-thermal`, no trips).
+Channel 4, the vendor's "PA" NTC, is not fitted on this Wi-Fi board (#101
+dropped its zone, which read 5–6 °C below the others): it floats about mid
+scale like the unused channel 5, noisy, and follows the previously converted
+channel by ~100 codes where the fitted NTCs move by ~5. The gauge reads `temp` from the `battery-thermal` zone by name
+(`samsung,battery-thermal-zone`), at each read, so it never waits for the
+ADC. An open thermistor reads −20 °C, a shorted one 90 °C: both stop
+charging. Without the zone the gauge's `temp_ambient` (its own die,
+`MONOUTSEL` `0x10`) stands in.
+
+The gauge also has `charge_control_start_threshold` /
+`charge_control_end_threshold` (per cent, default 0/100: off): charging stops
+at the end and starts again below the start (or 2 % below the end when the
+start is 0). UPower reads them (GNOME's battery-health switch); its udev
+property `CHARGE_LIMIT` sets the values it writes.
 
 The S2MU005 charger (`0x3d`) sits on another bus, `i2c_1` (`13840000.i2c`,
 `i2c-2` in Linux), node `pmic@3d` with interrupt `gpa2-2`. S-Boot leaves the
 input at 500 mA (`CTRL2 = 0x08`), the charge current at 450 mA (`CTRL7`) and
-4.30 V (`CTRL8`) — about 0.25 A reached the battery with any adapter.
-Mainline's `s2m-charger` waited for a MUIC extcon and set no currents; patch
-0032: without a `muic` node (the USB-C port is behind the S2MM005 CCIC) the
-driver reads VBUS (`STATUS0` bit 7) and the BC1.2 result of the MUIC (`DEV1`:
-`0x40` DCP, `0x20` CDP, `0x04` SDP) on the vbus/attach/detach interrupts and
-sets Samsung's stock currents (`cable-info`): adapter 1500/2300 mA, CDP
-1500/1500, PC and unknown 500/500, no VBUS 500; the voltage comes from
-`monitored-battery` (4.35 V). `/sys/class/power_supply/s2mu005-charger`:
-`online`, `usb_type`, `input_current_limit`, `constant_charge_*`; UPower sees
-mains power. With an adapter 1.1–1.25 A go into the battery. 5 V only: the
-SM-T510 has `max_input_voltage = 5000`, no 9 V AFC. The charging watchdog is
-off (`CTRL12 = 0x81`). USB-C PD is not supported — C-to-C charging without
-BC1.2 gets 500 mA.
+4.30 V (`CTRL8`). Mainline's `s2m-charger` waited for a MUIC extcon and set
+no currents; patches 0032 and 0060: without a `muic` node (the USB-C port is
+behind the S2MM005 CCIC) the driver reads VBUS (`STATUS0` bit 7) and the
+BC1.2 result of the MUIC (`DEV1`: `0x40` DCP, `0x20` CDP, `0x04` SDP) and the
+source's Type-C current from the S2MM005 (looked up by name, below), and sets
+Samsung's currents (input/charge): adapter (DCP) 1500/2300 mA, Type-C 3.0 A
+2000/2300, Type-C 1.5 A and CDP 1500/1500, PC and unknown 500/500, no VBUS
+500. 5 V only: the SM-T510 has `max_input_voltage = 5000`, no 9 V AFC, no PD
+power contract as a sink.
 
-The real-time clock is the RTC in the S2MPU08 PMIC on the SPEEDY bus (below).
+No `power-supplies` between these three in the DT: the S2MM005 takes VBUS
+from the charger's `otg-vbus` regulator, so with the charger also waiting
+for the S2MM005 (kernel #99) neither probed, nor the gauge after them, and
+there was no `/sys/class/power_supply`. The charger finds `s2mm005` with
+`power_supply_get_by_name()` and its power supply notifier, and names
+`s2mu005-fuel-gauge` as its supplicant (`supplied_to`): the gauge's status
+and `external_power_changed` work as before, and a missing S2MM005 or ADC
+blocks neither the charger nor the gauge.
+
+Charger settings after the vendor kernel: input voltage regulation (MIVR)
+4.4 V (`CTRL12` bit 7 on, `CTRL1` drop field 2), top-off from `charge-term-current`, the
+top-off timer 90 min (`CTRL18`), the chip's fast-charge timer off (`TEST7`
+bit 7) and the charging watchdog off; the driver keeps its own timers
+instead: 10 h at 500 mA, 5 h faster, 1.5 h for a top-up, then
+`health = Safety timer expire` until VBAT falls 100 mV.
+
+The temperature policy (vendor values, every 30 s while VBUS is there and on
+each gauge change): below 0 °C and above 50 °C charging stops
+(`health = Cold`/`Overheat`, back at 5 °C past the limit); 41–50 °C 0.3 C
+(1800 mA) to 4.15 V; 15–5 °C 0.2 C (1200 mA); 5–0 °C 0.2 C to 4.15 V. In the
+4.15 V zones a battery above 4.15 V is not charged until it is below
+4.0 V. Charging "off" is operating mode 0 (this board's vendor kernel has
+`S2MU005_DISABLE_BUCK_MODE`), with the vendor's input current dance so the
+MUIC keeps its BC1.2 result. `/sys/class/power_supply/s2mu005-charger`:
+`online`, `status`, `health`, `usb_type`, `input_current_limit`,
+`constant_charge_*`.
+
+The real-time clock is the RTC in the S2MPU08 PMIC on the SPEEDY bus (below). It
+has `/sys/class/rtc/rtc0` (`RTC_INTF_SYSFS`), and the kernel writes the
+system time back to it every 11 minutes while NTP keeps the clock in sync
+(`RTC_SYSTOHC`).
+
+The hardware watchdog (`watchdog@10060000`, `s3c2410_wdt` with an Exynos7885
+variant, patch 0061: PMU mask and auto-disable bit 24 at `0x40c`/`0x408`, the
+counter on the 26 MHz oscillator, up to about 82 s) is stopped at boot and
+runs only while userspace holds `/dev/watchdog0` open (systemd's
+`RuntimeWatchdogSec=`, off by default; its `RebootWatchdogSec=` 10 min is
+above the maximum, which the kernel refuses; the driver's shutdown stops the
+counter before power-off either way). Its restart handler
+(priority 128) stays below PSCI's (129), and the PMU reboot notifier writes
+the "reboot charge" mark before either.
 
 Samsung's DT has `/memreserve/ 0xe0000000 0xd00000` (secure world); in our DT
 that is `secure@e0000000` with `no-map`.
@@ -149,17 +214,32 @@ On 4.4 the PMIC was driven through the ACPM firmware (`exynos_acpm_read_reg`),
 and only the codec used SPEEDY directly; on mainline the PMIC goes directly
 through the batcher.
 
-- MFD: S2MPU08 added to `sec-*` (`samsung,s2mpu08-pmic`, node `pmic@1`), no
-  interrupts yet.
+- MFD: S2MPU08 added to `sec-*` (`samsung,s2mpu08-pmic`, node `pmic@1`).
+  Interrupts: one line, `gpa2-0` (active low, pulled up), for the PMIC and
+  the codec. The TOP block (device 0: source `0x01`, mask `0x02`) says which;
+  I2C clients cannot have address 0, so its regmap ("common") uses SMBus
+  transfers on the adapter. Two regmap IRQ chips: TOP (0 PMIC, 1 codec) in
+  the domain of the PMIC's node, so the codec node takes
+  `interrupts-extended = <&pmic 1>`; the PMIC's INT1–INT3 (clear on read)
+  chained to it, for the MFD cells (RTC alarm 0).
 - RTC: `rtc-s5m` with the S2MPU08 layout (update bits as on the S2MPS15, but
   time and alarms one register further — there is a millisecond register).
-  `rtc0`; the time at boot comes from the PMIC.
+  `rtc0`; the time at boot comes from the PMIC. With the alarm interrupt it
+  has `wakealarm` and wakes the system (`rtcwake`). SMPL (start again after
+  a short loss of the battery) is on, as in the vendor kernel
+  (`samsung,smpl-enable`); WTSR (power cycle after a watchdog reset,
+  `samsung,wtsr-enable`) is off: it may turn the warm reset after a panic,
+  which keeps ramoops, into a power cycle. The shutdown turns both off.
 - Regulators: S2MPU08 in `s2mps11.c` (LDO1–14, 33–37, BUCK1–8). The DT lists
-  only regulators with consumers (ldo2 `vqmmc_sd` 1.8–2.8 V, ldo35 `vmmc_sd`
-  3.0 V): the kernel leaves the rest alone. BUCK1–5 are the DVFS rails (MIF,
+  only regulators with consumers (ldo2 `vqmmc_sd` 1.8–3.375 V as stock, ldo35
+  `vmmc_sd` 3.0 V): the kernel leaves the rest alone. BUCK1–5 are the DVFS rails (MIF,
   CPU, INT, G3D) and belong to ACPM.
 - microSD: `mmc@13550000` (MMC_CARD clocks, sd2 pins, card detect `gpa0-7`
-  active low), high-speed 50 MHz; needs `CONFIG_MSDOS_PARTITION` (MBR on the card).
+  active low); needs `CONFIG_MSDOS_PARTITION` (MBR on the card). UHS-I up to
+  SDR104 (#101, as stock): 3.3 V signalling, then 1.8 V from ldo2 and tuning,
+  200 MHz from the 800 MHz CIU clock. Until #100 ldo2 was capped at 2.8 V,
+  the 3.3 V request failed (`vqmmc_sd: unsupportable voltage range`) and the
+  card stayed in high speed, 50 MHz.
 
 Sound: without ABOX (the DSP subsystem with firmware: DMA, UAIF/I2S, routing)
 mainline has no audio channel at all — the codec driver alone is useless (see
@@ -389,6 +469,12 @@ driver runs the DSP around the clk API), bus gates of unused UART/SPI/I2C/USI.
   - A forced reset (power + volume down) wipes ramoops — catch the log of a
     hang with netconsole.
   - Reading the CHIPID registers (0x10000000) through `/dev/mem` hangs the tablet.
+- Country code: the driver's Android private command `COUNTRY XX`
+  (`SIOCDEVPRIVATE + 2`, a `struct android_wifi_priv_cmd`) sets the
+  firmware's regulatory domain. Since 5.15 the kernel passes these ioctls to
+  `ndo_siocdevprivate` only; patch 0062 routes that one command there (root,
+  `CAP_NET_ADMIN`; the other private commands stay unreachable). Userspace
+  sends it before each connection; `iw reg get` shows the domain of `phy#0`.
 
 ## Bluetooth: SCSC BT service and the scsc_bluez driver
 
@@ -474,9 +560,24 @@ ABOX DSP, whose Bluetooth side is not ported.
   CTRL0); with ABOX never suspended and LDO36/LDO37 always on the codec
   stays powered — no runtime PM or cache restore. The mic biases are DAPM
   supplies (`MICBIAS1`/`MICBIAS2`). PMIC register 0x59 bit 7 marks the
-  Lassen A02 revision (this tablet: 2). Not ported: jack, button and water
-  detection (PMIC interrupt + GPADC). The downstream write of 0x7D is
+  Lassen A02 revision (this tablet: 2). The downstream write of 0x7D is
   dropped (outside the register map, so it never reached the codec).
+- **Headset jack** (own code after the vendor's state machine): the codec
+  interrupt comes through the PMIC's TOP block (`interrupts-extended =
+  <&pmic 1>`). On an "AP check" the driver measures the ground contact on
+  ADC 7 (0x85 = 0xC0 while measuring): below 15 a plug, up to 120 a plug half
+  way in (again after 1 s), up to 3280 water (the codec polls until it is
+  dry), above that nothing (made sure over three readings). With a plug in,
+  the mic contact on ADC 3 above 1404 means a headset (0x94 = 0x30, the
+  headset mic boost gets a reset), otherwise headphones (0x94 = 0x20).
+  Buttons read the mic contact: 0–376 play/pause, 377–447 voice command,
+  448–627 volume up, 628–1161 volume down (`KEY_*` on BTN_0..3). The card
+  makes the "Headset Jack" control and the input device "SM-T510 Headset
+  Jack" (SW_HEADPHONE_INSERT / SW_MICROPHONE_INSERT and the keys);
+  `t510-audio` switches the output and the mic on it. The values come from
+  the vendor DT; `dmesg` shows "jack in: headset (mic contact N)" and "jack
+  out". Not used: the headphone impedance measurement (the vendor's
+  `jack-imp-tuning`), the mic mute during a button press.
 - **PipeWire**: WirePlumber 0.5 does not read `main.lua.d` — the rule "no
   automatic card setup" is in `/etc/wireplumber/wireplumber.conf.d/51-t510.conf`,
   otherwise WirePlumber tries every format (the DSP firmware crashes) and makes
@@ -494,7 +595,11 @@ ABOX DSP, whose Bluetooth side is not ported.
   +0x2008, HSI2C with 8895 timings). Axes: portrait — gravity along −x, upside
   down +x, on the right side −y (`landscape-ccw`). `t510-rotate auto` takes
   any of the four from the sensor (lying flat: no change), `portrait` and
-  `landscape` pick only the side, upside down selects `portrait-inverted`, `t510-rotate status` prints the position. A
+  `landscape` pick only the side, upside down selects `portrait-inverted`, `t510-rotate status` prints the position.
+  From build #98 the device tree gives the sensor's `mount-matrix`
+  (`0 -1 0; 1 0 0; 0 0 1`, from these axes), which iio-sensor-proxy (GNOME's
+  automatic rotation) applies; the raw values `t510-rotate` reads stay as
+  they are. A
   rotation hint icon for the tray (`t510-rotate-hint`) exists but is off; its
   autostart file is in `/usr/share/t510/`.
 - **Applications hanging for minutes** — PipeWire crashed in a loop: the
@@ -619,11 +724,37 @@ tablet needs (the fragment has them from #96 on):
 
 Build #97 adds `SCHED_MC` (a domain per cluster under the one over all 8
 cores) and `STACKPROTECTOR_STRONG`. Still off: `BLK_DEV_WRITE_MOUNTED`
-(hence `t510-resize-rootfs`), and energy-aware scheduling: it needs an
-energy model, and the OPP tables have no voltages (ACPM picks them) for one
-from `dynamic-power-coefficient`; without measured power per frequency there
-is nothing honest to put in `opp-microwatt`. To
-see what a new kernel line turns on by default that the fragment does not
+(hence `t510-resize-rootfs`).
+
+Build #98 adds energy-aware scheduling, utilization clamping and the LSMs
+of Ubuntu's kernels:
+
+- `ENERGY_MODEL`, `UCLAMP_TASK`, `UCLAMP_TASK_GROUP` (cgroup v2
+  `cpu.uclamp.min`/`max`; schedutil stays the governor). EAS starts when the
+  clusters differ in capacity (`capacity-dmips-mhz`, 1024 for the A73, 485
+  for the A53) and cpufreq-dt registers an energy model from each CPU's
+  `dynamic-power-coefficient` and the OPPs' `opp-microvolt`
+  (P = C · V² · f). Neither number is measured on the 7904: ACPM picks the
+  voltages at run time and Samsung's 4.4 kernel scheduled with HMP, without
+  an energy table. The coefficients are the ones published for the same
+  cores in the Kirin 960 (Hi3660: A53 110, A73 550); the voltages are a
+  straight line per cluster between ends typical of 14 nm parts (A53
+  650–1050 mV over 449–1690 MHz, A73 700–969 mV over 936–1768 MHz), on
+  the PMIC's 6.25 mV steps. The voltages feed only the energy model: no
+  regulator is named, ACPM still sets the real ones. The ratio between the
+  clusters is what EAS uses, and it gives the expected picture (an A73 at
+  its lowest OPP costs about what an A53 at its highest does, for a little
+  more capacity). The real voltages per OPP can be read from the PMIC's
+  BUCK2 (A73) and BUCK3 (A53) while each OPP is pinned, which would replace
+  the line. `sysctl kernel.sched_energy_aware=0` turns EAS off at run time.
+- `SECURITY_APPARMOR`, `SECURITY_LANDLOCK`, `SECURITY_YAMA` with
+  `LSM="landlock,yama,apparmor"`, and `AUDIT` (AppArmor's messages):
+  Ubuntu's profiles in `/etc/apparmor.d` load at boot, bubblewrap, snaps
+  and browsers get the confinement they expect. The upstream kernel has
+  no `kernel.apparmor_restrict_unprivileged_userns` (an Ubuntu patch), so
+  unprivileged user namespaces stay as they were.
+
+To see what a new kernel line turns on by default that the fragment does not
 ask for (run in the kernel tree; neither touches its `.config`):
 
 ```bash
@@ -655,7 +786,12 @@ LC_ALL=C comm -13 <(grep ^CONFIG /tmp/no.config | LC_ALL=C sort) <(grep ^CONFIG 
 - `systemctl reboot recovery` does not work, use `--reboot-argument=`.
 - A background command in an ssh session dies with it — use `systemd-run`.
 - The eMMC shows up ~0.3 s after init starts — wait for `/dev/mmcblk0p33`.
-- HS400 is off in the DT for now (HS200 works, 200 MHz).
+- eMMC: HS400 since #101 (tuned in HS200, then 200 MHz DDR on 8 bits), with
+  the downstream DT's values: HS400 timing `<0 2>`, read strobe delay `0x60`,
+  write CRC timer `0x13`/`0x15` and FIFO clock delay 2 (two optional
+  properties of our `dw_mmc-exynos` patch; without them the values the
+  bootloader left stay). Stock also used enhanced strobe and CMDQ: dw_mmc has
+  neither. Until #100: HS200.
 - In 7.3 `/dev/fb0` is a separate option, `CONFIG_FB_DEVICE` (Xorg fbdev does
   not start without it).
 - `CONFIG_DEVMEM` is on for debugging (devmem in the bring-up init,

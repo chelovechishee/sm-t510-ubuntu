@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 75/75] arm64: dts: gta3xlwifi: the headset jack
+
+The codec's interrupt through the PMIC, the jack's mic contact on ADC 3
+and its ground contact on ADC 7, the headset threshold and the button
+ranges of the vendor DT (send/end, assistant, volume up, volume down).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts b/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
+index c4c18cf52..77a03495d 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
++++ b/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
+@@ -974,6 +974,19 @@ audio_codec: codec@3 {
+ 		samsung,jackin-dbnc-time = <0xd0>;
+ 		samsung,jackout-dbnc-time = <0x04>;
+ 		samsung,lassen-a;
++
++		/*
++		 * The headset jack: the codec's interrupt through the PMIC, ADC 3
++		 * on the mic contact, ADC 7 on the ground contact. Above 1404 on
++		 * the mic contact a headset, at or below it a button: send/end,
++		 * assistant, volume up, volume down.
++		 */
++		interrupts-extended = <&pmic 1>;
++		io-channels = <&adc 3>, <&adc 7>;
++		io-channel-names = "adc-ear", "adc-gdet";
++		samsung,mic-adc-min = <1404>;
++		samsung,button-release-adc = <1404>;
++		samsung,button-adc-ranges = <0 376>, <377 447>, <448 627>, <628 1161>;
+ 	};
+ };
+ 
+-- 
+2.53.0
+

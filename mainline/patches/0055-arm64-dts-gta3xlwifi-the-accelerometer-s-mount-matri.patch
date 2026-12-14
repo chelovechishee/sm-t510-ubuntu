@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 55/75] arm64: dts: gta3xlwifi: the accelerometer's mount
+ matrix
+
+iio-sensor-proxy (GNOME's screen rotation) reads the device's axes
+from the mount matrix, which was the identity. t510-rotate's table,
+measured in daily use, has upright portrait at chip -x and the right
+edge down at chip -y; lying on its back the chip reads -z. In the
+frame iio-sensor-proxy takes (x right, y up, z out of the screen,
+the gravity vector: upright is y < 0, left edge up x > 0) that is
+x = -chip y, y = chip x, z = chip z.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts b/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
+index 6f2de6a15..2bc721a8c 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
++++ b/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
+@@ -470,6 +470,16 @@ &hsi2c_9 {
+ 	accelerometer@1d {
+ 		compatible = "st,lis2ds12";
+ 		reg = <0x1d>;
++		/*
++		 * Still readings: upright (portrait, USB port down) -x, lying
++		 * on its right edge -y, screen up -z. Mapped to the frame
++		 * iio-sensor-proxy works in (x right, y up, z out of the
++		 * screen; the gravity vector, so upright gives y = -1 g):
++		 * chip x to y, chip -y to x, chip z to z.
++		 */
++		mount-matrix = "0", "-1", "0",
++			       "1", "0", "0",
++			       "0", "0", "1";
+ 	};
+ };
+ 
+-- 
+2.53.0
+

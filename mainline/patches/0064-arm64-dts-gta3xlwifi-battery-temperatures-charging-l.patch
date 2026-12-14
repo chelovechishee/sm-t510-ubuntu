@@ -1,0 +1,274 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 64/75] arm64: dts: gta3xlwifi: battery temperatures, charging
+ limits, the gauge IRQ
+
+- The four thermistors of the vendor kernel on ADC channels 0, 1, 4 and
+  6 (SoC, battery, "PA", board) as generic-adc-thermal sensors with
+  their tables, each in a thermal zone read on demand. The battery
+  zone is also the fuel gauge's temperature (samsung,battery-thermal-
+  zone, which no device waits for).
+- The battery: the charge stops at 4.30 V and ends at 300 mA; it stops
+  outside 0..50 C and slows outside 15..41 C, after the vendor policy.
+- The fuel gauge's alert line, gpa2-4, both edges.
+- No power-supplies between the CC controller, the charger and the
+  gauge: the CC controller takes VBUS from the charger's otg-vbus, and
+  a link back made both wait for each other (no battery, no charger).
+  The drivers find each other by name.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../boot/dts/exynos/exynos7904-gta3xlwifi.dts | 203 +++++++++++++++++-
+ 1 file changed, 201 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts b/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
+index 2bc721a8c..3be1e71e9 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
++++ b/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
+@@ -212,14 +212,191 @@ wlbt@120c0000 {
+ 		samsung,syscon-phandle = <&pmu_system_controller>;
+ 	};
+ 
+-	/* 6000 mAh Li-ion, values from the downstream battery node */
++	/*
++	 * 6000 mAh Li-ion, values from the downstream battery node. The
++	 * charger stops at 4.30 V, below the cell's 4.35 V, for the cell's
++	 * life; it ends at 300 mA. Charging stops outside 0..50 C and runs
++	 * at reduced current below 15 C and above 41 C, as the vendor kernel.
++	 */
+ 	battery: battery {
+ 		compatible = "simple-battery";
+ 		device-chemistry = "lithium-ion";
+ 		charge-full-design-microamp-hours = <6000000>;
+ 		energy-full-design-microwatt-hours = <23100000>;
+ 		voltage-min-design-microvolt = <3400000>;
+-		voltage-max-design-microvolt = <4350000>;
++		voltage-max-design-microvolt = <4300000>;
++		charge-term-current-microamp = <300000>;
++		operating-range-celsius = <0 50>;
++		alert-celsius = <15 41>;
++	};
++
++	/*
++	 * Battery NTC, also the fuel gauge's temperature (through its zone,
++	 * looked up by name: the gauge does not wait for it). The code falls
++	 * as the cell warms: an open sensor reads -20 C, a short 90 C, both
++	 * stop charging.
++	 */
++	battery_ntc: thermal-sensor-battery {
++		compatible = "generic-adc-thermal";
++		#thermal-sensor-cells = <0>;
++		io-channels = <&adc 1>;
++		io-channel-names = "sensor-channel";
++		temperature-lookup-table = <(-20000) 3717
++					    (-15000) 3615
++					    (-10000) 3492
++					    (-5000) 3342
++					    (-4000) 3309
++					    (-3000) 3275
++					    (-2000) 3239
++					    (-1000) 3205
++					    0 3166
++					    2000 3091
++					    5000 2964
++					    7000 2873
++					    10000 2742
++					    12000 2656
++					    15000 2518
++					    17000 2416
++					    20000 2289
++					    25000 2056
++					    30000 1822
++					    31000 1700
++					    32000 1644
++					    33000 1596
++					    34000 1563
++					    35000 1533
++					    36000 1508
++					    37000 1488
++					    38000 1468
++					    39000 1446
++					    40000 1401
++					    41000 1359
++					    45000 1220
++					    48000 1079
++					    50000 1052
++					    55000 899
++					    60000 775
++					    65000 670
++					    70000 565
++					    75000 481
++					    80000 411
++					    85000 353
++					    90000 305>;
++	};
++
++	/* NTC next to the SoC */
++	ap_ntc: thermal-sensor-ap {
++		compatible = "generic-adc-thermal";
++		#thermal-sensor-cells = <0>;
++		io-channels = <&adc 0>;
++		io-channel-names = "sensor-channel";
++		temperature-lookup-table = <(-20000) 3537
++					    (-15000) 3449
++					    (-10000) 3336
++					    (-5000) 3197
++					    0 3033
++					    5000 2848
++					    10000 2641
++					    15000 2429
++					    20000 2215
++					    25000 1996
++					    30000 1767
++					    35000 1555
++					    40000 1357
++					    45000 1178
++					    50000 1006
++					    55000 854
++					    60000 727
++					    65000 620
++					    70000 515
++					    75000 435
++					    80000 368
++					    85000 311
++					    90000 265>;
++	};
++
++	/* the vendor's "PA" NTC: its code rises with temperature */
++	pa_ntc: thermal-sensor-pa {
++		compatible = "generic-adc-thermal";
++		#thermal-sensor-cells = <0>;
++		io-channels = <&adc 4>;
++		io-channel-names = "sensor-channel";
++		temperature-lookup-table = <90000 3794
++					    85000 3745
++					    80000 3685
++					    75000 3613
++					    70000 3527
++					    65000 3423
++					    60000 3311
++					    55000 3183
++					    50000 3027
++					    45000 2859
++					    40000 2673
++					    35000 2465
++					    30000 2252
++					    25000 2023
++					    20000 1794
++					    15000 1570
++					    10000 1356
++					    5000 1147
++					    0 958
++					    (-5000) 794
++					    (-10000) 651
++					    (-15000) 539
++					    (-20000) 445>;
++	};
++
++	/* NTC on the back of the board */
++	board_ntc: thermal-sensor-board {
++		compatible = "generic-adc-thermal";
++		#thermal-sensor-cells = <0>;
++		io-channels = <&adc 6>;
++		io-channel-names = "sensor-channel";
++		temperature-lookup-table = <(-20000) 3612
++					    (-15000) 3520
++					    (-10000) 3407
++					    (-5000) 3265
++					    0 3103
++					    5000 2912
++					    10000 2702
++					    15000 2491
++					    20000 2269
++					    25000 2045
++					    30000 1818
++					    35000 1607
++					    40000 1405
++					    45000 1224
++					    50000 1056
++					    55000 902
++					    60000 775
++					    65000 669
++					    70000 560
++					    75000 474
++					    80000 402
++					    85000 343
++					    90000 294>;
++	};
++
++	/*
++	 * Read on demand: no trips, the charger does the battery policy and
++	 * the CPU zones do the throttling.
++	 */
++	thermal-zones {
++		battery_zone: battery-thermal {
++			thermal-sensors = <&battery_ntc>;
++		};
++
++		ap-thermal {
++			thermal-sensors = <&ap_ntc>;
++		};
++
++		pa-thermal {
++			thermal-sensors = <&pa_ntc>;
++		};
++
++		board-thermal {
++			thermal-sensors = <&board_ntc>;
++		};
+ 	};
+ 
+ 	/*
+@@ -416,13 +593,22 @@ power-key {
+ 	};
+ };
+ 
++&adc {
++	status = "okay";
++};
++
+ &i2c_0 {
+ 	status = "okay";
+ 
+ 	fuel-gauge@3b {
+ 		compatible = "samsung,s2mu005-fuel-gauge";
+ 		reg = <0x3b>;
++		interrupt-parent = <&gpa2>;
++		interrupts = <4 IRQ_TYPE_EDGE_BOTH>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&fuel_irq>;
+ 		monitored-battery = <&battery>;
++		samsung,battery-thermal-zone = <&battery_zone>;
+ 	};
+ };
+ 
+@@ -442,6 +628,11 @@ pmic@3d {
+ 		pinctrl-names = "default";
+ 		pinctrl-0 = <&if_pmic_irq>;
+ 		monitored-battery = <&battery>;
++		/*
++		 * No power-supplies to the S2MM005: it takes VBUS from our
++		 * otg-vbus, so each would wait for the other. The charger reads
++		 * its Type-C current by name.
++		 */
+ 		/*
+ 		 * A cable plugged in or out during sleep wakes the tablet, so the
+ 		 * charger sets the input current for it; asleep it stays at 500 mA.
+@@ -852,6 +1043,14 @@ ccic_irq: ccic-irq-pins {
+ 	};
+ 
+ 	/* open drain, pulled up on the board: the bootloader's pull-down holds it low */
++	/* the vendor kernel writes the reserved pull value 2 here */
++	fuel_irq: fuel-irq-pins {
++		samsung,pins = "gpa2-4";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
++		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
++	};
++
+ 	if_pmic_irq: if-pmic-irq-pins {
+ 		samsung,pins = "gpa2-2";
+ 		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+-- 
+2.53.0
+

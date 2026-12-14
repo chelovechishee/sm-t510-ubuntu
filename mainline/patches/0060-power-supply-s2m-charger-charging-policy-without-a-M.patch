@@ -1,0 +1,877 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 60/75] power: supply: s2m-charger: charging policy without a
+ MUIC node
+
+Without a MUIC node the driver set the currents from BC1.2 and nothing
+else. A charging policy now runs on the cable events, on changes of the
+battery and of the CC controller and every 30 s while VBUS is there,
+after the vendor kernel of the Galaxy Tab A 10.1 2019:
+
+- Rp: the CC controller reports the source's Rp current (current_max);
+  the larger of it and BC1.2 wins: 3.0 A gives 2000 mA input and
+  2300 mA charge, 1.5 A 1500/1500. The CC controller takes its VBUS
+  from our otg-vbus regulator, so a power-supplies link from us to it
+  would make each wait for the other (fw_devlink holds both): without
+  power-supplies in the DT it is read by its name, "s2mm005", each time
+  and never waited for; without it BC1.2 alone sets the current.
+- The battery we supply: power-supplies in the DT, else the gauge of
+  this PMIC by name (supplied_to "s2mu005-fuel-gauge"), so that the
+  gauge does not wait for the charger either.
+- Temperature of that battery (its temp, else temp_ambient)
+  against monitored-battery's operating-range-celsius and alert-celsius:
+  off outside the range (back 5 degC inside); above the high alert
+  0.3 C and 4.15 V (back 2 degC below); below the low alert 0.2 C (back
+  5 degC above), within 5 degC of the minimum also 4.15 V (back 5 degC
+  above). Entering warm or very cool stops charging until VBAT is under
+  4.0 V, and a finished charge there waits for it again. health reports
+  overheat and cold.
+- charge_control_end_threshold of the battery: charging stops at it and
+  starts again below charge_control_start_threshold (or 2 % below the
+  end if the start is 0 or not below the end).
+- A charging time limit, 10 h at 500 mA input, 5 h above, 1.5 h for a
+  top-up after the charger finished or the limit ran out; it starts
+  again below the float voltage - 100 mV. The chip's own fast-charge
+  timer is off, as the vendor kernel has it.
+- Hardware: input voltage regulation at 4.4 V, top-off current from
+  charge-term-current-microamp, 90 min after top-off, CHG_EN set, float
+  voltage from monitored-battery.
+- Off is the all-off mode (this board has no buck-only mode in the
+  vendor kernel), with the input limit stepped down around it so that
+  the MUIC does not restart BC1.2; OTG keeps the mode while it is on.
+- status (charging, not charging, full) and health, which the battery
+  reports in turn; online stays 1 while the policy holds charging off.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/power/supply/s2m-charger.c | 650 +++++++++++++++++++++++++++--
+ 1 file changed, 626 insertions(+), 24 deletions(-)
+
+diff --git a/drivers/power/supply/s2m-charger.c b/drivers/power/supply/s2m-charger.c
+index dd30e9b1a..730e12440 100644
+--- a/drivers/power/supply/s2m-charger.c
++++ b/drivers/power/supply/s2m-charger.c
+@@ -10,9 +10,12 @@
+ #include <linux/devm-helpers.h>
+ #include <linux/extcon.h>
+ #include <linux/interrupt.h>
++#include <linux/jiffies.h>
+ #include <linux/mfd/samsung/core.h>
+ #include <linux/mfd/samsung/s2mu005.h>
++#include <linux/minmax.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <linux/of_graph.h>
+ #include <linux/platform_device.h>
+@@ -21,6 +24,16 @@
+ #include <linux/regulator/driver.h>
+ #include <linux/regulator/of_regulator.h>
+ 
++/* battery temperature zones, after the vendor's charging policy */
++enum s2mu005_zone {
++	S2MU005_ZONE_NORMAL,
++	S2MU005_ZONE_COOL,	/* below the low alert: reduced current */
++	S2MU005_ZONE_COLDER,	/* near the minimum: also lower float, held */
++	S2MU005_ZONE_COLD,	/* below the operating range: off */
++	S2MU005_ZONE_WARM,	/* above the high alert: reduced, lower float, held */
++	S2MU005_ZONE_HOT,	/* above the operating range: off */
++};
++
+ struct s2m_chgr {
+ 	struct device *dev;
+ 	struct regmap *regmap;
+@@ -32,12 +45,69 @@ struct s2m_chgr {
+ 	/* without a MUIC node: BC1.2 result read by this driver */
+ 	struct delayed_work detect_work;
+ 	int usb_type;
++
++	/*
++	 * Charging policy of the standalone mode, run by detect_work on cable
++	 * events and every S2MU005_POLL_MS while VBUS is there.
++	 */
++	struct mutex lock;		/* CTRL0 between the policy and OTG */
++	bool ready;			/* detect_work and the policy set up */
++	bool otg;
++	bool vbus;
++	struct power_supply *battery;	/* the one we supply, once it is there */
++	struct notifier_block psy_nb;
++	unsigned long last_update;
++	bool kicked;			/* a battery change is queued */
++	bool no_temp_warned;
++
++	/* from monitored-battery */
++	int float_mv;
++	int warm_ma, cool_ma;
++	bool temp_limits;
++	int temp_min, temp_max;		/* charging stops outside, 0.1 degC */
++	int temp_alert_min, temp_alert_max;
++
++	enum s2mu005_zone zone;
++	bool swelling_hold;	/* warm or very cool: wait for VBAT to drop */
++	bool threshold_hold;	/* charge_control_end_threshold reached */
++	bool timer_hold;	/* the safety timer ran out */
++	bool recharge;		/* the timer runs the shorter top-up window */
++	unsigned long charge_since;	/* jiffies, 0 while not charging */
++
++	/* what was last written and reported */
++	bool charging;
++	int input_ma, charge_ma, cur_float_mv;
++	int status, health;
+ };
+ 
+ /* S2MU005 test registers the vendor kernel touches around OTG */
+ #define S2MU005_REG_CHGR_OTG_OCP_DEB	0x88
+ #define S2MU005_CHGR_OTG_OCP_DEB	GENMASK(3, 2)
+ 
++/* the USB-C CC controller's power supply, without a MUIC node */
++#define S2MU005_CC_PSY			"s2mm005"
++
++/* CTRL1: input voltage regulation (MIVR) 4.2 V + 0.1 V steps */
++#define S2MU005_CHGR_VIN_DROP_4P4V	2
++/* CTRL12: input voltage regulation on */
++#define S2MU005_CHGR_IVR_EN		BIT(7)
++/* CTRL18: time the charger goes on after top-off, 3: 30 min ... 6: 90 min */
++#define S2MU005_CHGR_TOPOFF_TIMER	GENMASK(5, 3)
++#define S2MU005_CHGR_TOPOFF_TIMER_90MIN	6
++/* TEST7: the hardware fast/pre-charge timers */
++#define S2MU005_CHGR_FC_TIMER_EN	BIT(7)
++
++#define S2MU005_OP_MODE_OFF		0
++
++#define S2MU005_POLL_MS			30000
++/* the vendor's charging time limits */
++#define S2MU005_TIME_SLOW		(10 * 3600 * HZ)	/* input <= 500 mA */
++#define S2MU005_TIME_FAST		(5 * 3600 * HZ)
++#define S2MU005_TIME_RECHARGE		(90 * 60 * HZ)
++/* lower float voltage while warm or very cool; charging again below */
++#define S2MU005_SWELLING_FLOAT_MV	4150
++#define S2MU005_SWELLING_RECHARGE_MV	4000
++
+ static int s2mu005_chgr_get_online(struct s2m_chgr *priv, int *value)
+ {
+ 	u32 val;
+@@ -49,7 +119,9 @@ static int s2mu005_chgr_get_online(struct s2m_chgr *priv, int *value)
+ 		return ret;
+ 	}
+ 
+-	*value = !!(val & S2MU005_CHGR_CHG);
++	/* a charger held off by the policy is still a charger */
++	*value = (val & S2MU005_CHGR_CHG) ||
++		 ((val & S2MU005_CHGR_VBUS) && !priv->otg && priv->vbus);
+ 
+ 	return 0;
+ }
+@@ -107,6 +179,12 @@ static int s2mu005_chgr_get_property(struct power_supply *psy,
+ 			return ret;
+ 		val->intval = (3900 + 10 * FIELD_GET(S2MU005_CHGR_VF_VBAT, reg)) * 1000;
+ 		break;
++	case POWER_SUPPLY_PROP_STATUS:
++		val->intval = READ_ONCE(priv->status);
++		break;
++	case POWER_SUPPLY_PROP_HEALTH:
++		val->intval = READ_ONCE(priv->health);
++		break;
+ 	default:
+ 		return -EINVAL;
+ 	}
+@@ -248,53 +326,421 @@ static void s2mu005_chgr_extcon_work(struct work_struct *work)
+  * 10.1 2019) have no MUIC node: the MUIC still runs BC1.2 detection on its
+  * own, so read its result on VBUS/attach/detach and set the input and charge
+  * currents the vendor kernel uses for that cable. The bootloader leaves the
+- * input limit at 500 mA whatever is plugged in.
++ * input limit at 500 mA whatever is plugged in. A USB-C source on a C-to-C
++ * cable runs no BC1.2: the CC controller, listed in power-supplies, reports
++ * its Rp current, and the larger of the two wins.
++ *
++ * The same work runs the charging policy: battery temperature, the charge
++ * thresholds of the battery we supply, and a charging time limit.
+  */
+-static void s2mu005_chgr_set_currents(struct s2m_chgr *priv, unsigned int input_ma,
+-				      unsigned int charge_ma)
++static void s2mu005_chgr_set_input(struct s2m_chgr *priv, int input_ma)
+ {
+ 	regmap_update_bits(priv->regmap, S2MU005_REG_CHGR_CTRL2,
+ 			   S2MU005_CHGR_IN_CURR_LIM,
+ 			   FIELD_PREP(S2MU005_CHGR_IN_CURR_LIM, (input_ma - 100) / 50));
+-	regmap_update_bits(priv->regmap, S2MU005_REG_CHGR_CTRL7,
+-			   S2MU005_CHGR_FAST_CHG_CURR,
+-			   FIELD_PREP(S2MU005_CHGR_FAST_CHG_CURR, (charge_ma - 100) / 50 + 1));
++}
++
++static void s2mu005_chgr_set_currents(struct s2m_chgr *priv, int input_ma, int charge_ma)
++{
++	if (input_ma != priv->input_ma)
++		s2mu005_chgr_set_input(priv, input_ma);
++	if (charge_ma != priv->charge_ma)
++		regmap_update_bits(priv->regmap, S2MU005_REG_CHGR_CTRL7,
++				   S2MU005_CHGR_FAST_CHG_CURR,
++				   FIELD_PREP(S2MU005_CHGR_FAST_CHG_CURR,
++					      (charge_ma - 100) / 50 + 1));
++	priv->input_ma = input_ma;
++	priv->charge_ma = charge_ma;
++}
++
++static void s2mu005_chgr_set_float(struct s2m_chgr *priv, int mv)
++{
++	if (mv == priv->cur_float_mv)
++		return;
++
++	regmap_update_bits(priv->regmap, S2MU005_REG_CHGR_CTRL8, S2MU005_CHGR_VF_VBAT,
++			   FIELD_PREP(S2MU005_CHGR_VF_VBAT, (mv - 3900) / 10));
++	priv->cur_float_mv = mv;
++}
++
++/* called with priv->lock held; OTG owns the operation mode while it is on */
++static void s2mu005_chgr_enable(struct s2m_chgr *priv, bool on)
++{
++	if (priv->otg || on == priv->charging)
++		return;
++
++	if (on) {
++		regmap_update_bits(priv->regmap, S2MU005_REG_CHGR_CTRL0, S2MU005_CHGR_OP_MODE,
++				   FIELD_PREP(S2MU005_CHGR_OP_MODE, S2MU005_CHGR_OP_MODE_CHG));
++	} else {
++		/*
++		 * This board's vendor kernel has no buck-only mode: the charger
++		 * goes all off and the system runs from the battery. The input
++		 * limit is stepped down around it, so that the MUIC does not
++		 * see the load go away at once and start BC1.2 again.
++		 */
++		s2mu005_chgr_set_input(priv, 500);
++		usleep_range(2000, 2100);
++		s2mu005_chgr_set_input(priv, 100);
++		usleep_range(2000, 2100);
++		regmap_update_bits(priv->regmap, S2MU005_REG_CHGR_CTRL0, S2MU005_CHGR_OP_MODE,
++				   S2MU005_OP_MODE_OFF);
++		s2mu005_chgr_set_input(priv, priv->input_ma);
++	}
++
++	priv->charging = on;
++}
++
++struct s2mu005_battery_search {
++	struct power_supply *charger;
++	const char *battery;
++};
++
++static int s2mu005_find_battery(struct power_supply *psy, void *data)
++{
++	struct s2mu005_battery_search *search = data;
++	struct power_supply *chgr = search->charger;
++	bool found = false;
++	int i;
++
++	if (psy->desc->type != POWER_SUPPLY_TYPE_BATTERY)
++		return 0;
++
++	/* it names us as its supplier, or we name it as ours to supply */
++	for (i = 0; i < psy->num_supplies && !found; i++)
++		found = !strcmp(psy->supplied_from[i], chgr->desc->name);
++	for (i = 0; i < chgr->num_supplicants && !found; i++)
++		found = !strcmp(chgr->supplied_to[i], psy->desc->name);
++	if (!found)
++		return 0;
++
++	search->battery = psy->desc->name;
++	return 1;
++}
++
++static void s2mu005_put_battery(void *data)
++{
++	struct s2m_chgr *priv = data;
++
++	if (priv->battery)
++		power_supply_put(priv->battery);
++}
++
++/* the battery we supply, once it is registered */
++static struct power_supply *s2mu005_chgr_battery(struct s2m_chgr *priv)
++{
++	struct s2mu005_battery_search search = { .charger = priv->psy };
++
++	if (priv->battery)
++		return priv->battery;
++
++	if (power_supply_for_each_psy(&search, s2mu005_find_battery) != 1)
++		return NULL;
++
++	priv->battery = power_supply_get_by_name(search.battery);
++	if (priv->battery)
++		dev_info(priv->dev, "charging %s\n", search.battery);
++
++	return priv->battery;
++}
++
++/*
++ * Battery temperature zones with the vendor's hysteresis: off outside the
++ * operating range (back 5 degC inside it); above the high alert reduced
++ * current and float voltage (back 2 degC below); below the low alert reduced
++ * current (back 5 degC above), and within 5 degC of the minimum also the
++ * lower float voltage (back 5 degC above).
++ */
++static enum s2mu005_zone s2mu005_next_zone(struct s2m_chgr *priv, int t)
++{
++	enum s2mu005_zone z = priv->zone;
++
++	if (t >= priv->temp_max || (z == S2MU005_ZONE_HOT && t > priv->temp_max - 50))
++		return S2MU005_ZONE_HOT;
++	if (t <= priv->temp_min || (z == S2MU005_ZONE_COLD && t < priv->temp_min + 50))
++		return S2MU005_ZONE_COLD;
++	if (t >= priv->temp_alert_max ||
++	    ((z == S2MU005_ZONE_WARM || z == S2MU005_ZONE_HOT) && t > priv->temp_alert_max - 20))
++		return S2MU005_ZONE_WARM;
++	if (t <= priv->temp_min + 50 ||
++	    ((z == S2MU005_ZONE_COLDER || z == S2MU005_ZONE_COLD) && t < priv->temp_min + 100))
++		return S2MU005_ZONE_COLDER;
++	if (t <= priv->temp_alert_min ||
++	    (z >= S2MU005_ZONE_COOL && z <= S2MU005_ZONE_COLD && t < priv->temp_alert_min + 50))
++		return S2MU005_ZONE_COOL;
++
++	return S2MU005_ZONE_NORMAL;
++}
++
++static bool s2mu005_zone_swelling(enum s2mu005_zone z)
++{
++	return z == S2MU005_ZONE_WARM || z == S2MU005_ZONE_COLDER;
++}
++
++static int s2mu005_battery_prop(struct power_supply *bat, enum power_supply_property psp,
++				int *val)
++{
++	union power_supply_propval v;
++	int ret;
++
++	ret = power_supply_get_property(bat, psp, &v);
++	if (!ret)
++		*val = v.intval;
++
++	return ret;
++}
++
++static const char * const s2mu005_zone_names[] = {
++	[S2MU005_ZONE_NORMAL] = "normal",
++	[S2MU005_ZONE_COOL] = "cool",
++	[S2MU005_ZONE_COLDER] = "colder",
++	[S2MU005_ZONE_COLD] = "cold",
++	[S2MU005_ZONE_WARM] = "warm",
++	[S2MU005_ZONE_HOT] = "hot",
++};
++
++/* with VBUS on and priv->lock held: decide and apply */
++/*
++ * The current the Type-C source offers: from a supplier in the DT, else from
++ * the S2MM005 CC controller by name. Looked up each time and never waited
++ * for: without it the BC1.2 result alone sets the current.
++ */
++static int s2mu005_chgr_typec_current(struct s2m_chgr *priv,
++				      union power_supply_propval *val)
++{
++	struct power_supply *cc;
++	int ret;
++
++	if (priv->psy->num_supplies)
++		return power_supply_get_property_from_supplier(priv->psy,
++							       POWER_SUPPLY_PROP_CURRENT_MAX,
++							       val);
++
++	cc = power_supply_get_by_name(S2MU005_CC_PSY);
++	if (!cc)
++		return -ENODEV;
++	ret = power_supply_get_property(cc, POWER_SUPPLY_PROP_CURRENT_MAX, val);
++	power_supply_put(cc);
++
++	return ret;
++}
++
++static void s2mu005_chgr_policy(struct s2m_chgr *priv, unsigned int status0,
++				int input_ma, int charge_ma)
++{
++	struct power_supply *bat = s2mu005_chgr_battery(priv);
++	int t = 0, cap = -1, vbat_uv = 0, start = 0, end = 100;
++	int float_mv = priv->float_mv;
++	unsigned int stat = FIELD_GET(S2MU005_CHGR_STAT, status0);
++	bool done = stat == S2MU005_CHGR_STAT_DONE;
++	enum s2mu005_zone zone = priv->zone;
++	unsigned long limit;
++	bool on;
++
++	if (bat) {
++		s2mu005_battery_prop(bat, POWER_SUPPLY_PROP_CAPACITY, &cap);
++		s2mu005_battery_prop(bat, POWER_SUPPLY_PROP_VOLTAGE_NOW, &vbat_uv);
++		s2mu005_battery_prop(bat, POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD,
++				     &start);
++		s2mu005_battery_prop(bat, POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD,
++				     &end);
++	}
++
++	/* temperature: the battery's thermistor, else the gauge's own sensor */
++	if (priv->temp_limits) {
++		if (bat && (!s2mu005_battery_prop(bat, POWER_SUPPLY_PROP_TEMP, &t) ||
++			    !s2mu005_battery_prop(bat, POWER_SUPPLY_PROP_TEMP_AMBIENT, &t))) {
++			zone = s2mu005_next_zone(priv, t);
++		} else if (!priv->no_temp_warned) {
++			dev_warn(priv->dev, "no battery temperature yet\n");
++			priv->no_temp_warned = true;
++		}
++	}
++
++	if (zone != priv->zone) {
++		dev_info(priv->dev, "battery %s%d.%d degC: %s\n", t < 0 ? "-" : "",
++			 abs(t) / 10, abs(t) % 10, s2mu005_zone_names[zone]);
++		/* entering: stop, and charge again only once VBAT is down */
++		priv->swelling_hold = s2mu005_zone_swelling(zone);
++		priv->zone = zone;
++	}
++
++	switch (zone) {
++	case S2MU005_ZONE_WARM:
++		charge_ma = min(charge_ma, priv->warm_ma);
++		float_mv = min(float_mv, S2MU005_SWELLING_FLOAT_MV);
++		break;
++	case S2MU005_ZONE_COLDER:
++		float_mv = min(float_mv, S2MU005_SWELLING_FLOAT_MV);
++		fallthrough;
++	case S2MU005_ZONE_COOL:
++		charge_ma = min(charge_ma, priv->cool_ma);
++		break;
++	default:
++		break;
++	}
++
++	if (s2mu005_zone_swelling(zone)) {
++		if (priv->charging && done)
++			priv->swelling_hold = true;
++		else if (vbat_uv && vbat_uv < S2MU005_SWELLING_RECHARGE_MV * 1000)
++			priv->swelling_hold = false;
++	} else {
++		priv->swelling_hold = false;
++	}
++
++	/* charge thresholds: stop at the end, start again below the start */
++	if (end >= 100 || cap < 0) {
++		priv->threshold_hold = false;
++	} else if (cap >= end) {
++		priv->threshold_hold = true;
++	} else if (priv->threshold_hold) {
++		int resume = start > 0 && start < end ? start : end - 2;
++
++		if (cap < resume)
++			priv->threshold_hold = false;
++	}
++
++	/* safety timer: charging time without the charger finishing */
++	if (priv->timer_hold && vbat_uv && vbat_uv < (float_mv - 100) * 1000) {
++		priv->timer_hold = false;
++		priv->recharge = true;
++	}
++	if (priv->charging && !done && !priv->timer_hold) {
++		limit = priv->recharge ? S2MU005_TIME_RECHARGE :
++			input_ma <= 500 ? S2MU005_TIME_SLOW : S2MU005_TIME_FAST;
++		if (!priv->charge_since) {
++			priv->charge_since = jiffies;
++		} else if (time_after(jiffies, priv->charge_since + limit)) {
++			dev_warn(priv->dev, "charging for %lu min without end, stopping\n",
++				 limit / HZ / 60);
++			priv->timer_hold = true;
++		}
++	}
++	if (done) {
++		/* the charger finished; a top-up after it gets the short window */
++		priv->recharge = true;
++		priv->charge_since = 0;
++	}
++
++	on = zone != S2MU005_ZONE_HOT && zone != S2MU005_ZONE_COLD &&
++	     !priv->swelling_hold && !priv->threshold_hold && !priv->timer_hold;
++	if (!on)
++		priv->charge_since = 0;
++
++	s2mu005_chgr_set_currents(priv, input_ma, charge_ma);
++	s2mu005_chgr_set_float(priv, float_mv);
++	s2mu005_chgr_enable(priv, on);
++
++	if (zone == S2MU005_ZONE_HOT)
++		priv->health = POWER_SUPPLY_HEALTH_OVERHEAT;
++	else if (zone == S2MU005_ZONE_COLD)
++		priv->health = POWER_SUPPLY_HEALTH_COLD;
++	else if (priv->timer_hold)
++		priv->health = POWER_SUPPLY_HEALTH_SAFETY_TIMER_EXPIRE;
++	else
++		priv->health = POWER_SUPPLY_HEALTH_GOOD;
++
++	if (!priv->charging)
++		priv->status = POWER_SUPPLY_STATUS_NOT_CHARGING;
++	else if (done)
++		priv->status = POWER_SUPPLY_STATUS_FULL;
++	else
++		priv->status = POWER_SUPPLY_STATUS_CHARGING;
+ }
+ 
+ static void s2mu005_chgr_detect_work(struct work_struct *work)
+ {
+ 	struct s2m_chgr *priv = container_of(to_delayed_work(work), struct s2m_chgr,
+ 					     detect_work);
++	int old_status = priv->status, old_health = priv->health;
++	int old_input = priv->input_ma, old_charge = priv->charge_ma;
++	bool old_vbus = priv->vbus, old_charging = priv->charging;
++	int old_type = priv->usb_type;
++	union power_supply_propval rp;
+ 	unsigned int status, dev1;
+-	int type;
++	int type, input_ma, charge_ma;
++
++	WRITE_ONCE(priv->kicked, false);
+ 
+ 	if (regmap_read(priv->regmap, S2MU005_REG_CHGR_STATUS0, &status) ||
+ 	    regmap_read(priv->regmap, S2MU005_REG_MUIC_DEV1, &dev1)) {
+ 		dev_err(priv->dev, "failed to read cable state\n");
++		if (old_vbus)
++			schedule_delayed_work(&priv->detect_work,
++					      msecs_to_jiffies(S2MU005_POLL_MS));
+ 		return;
+ 	}
+ 
++	mutex_lock(&priv->lock);
++	WRITE_ONCE(priv->last_update, jiffies);
++
+ 	if (!(status & S2MU005_CHGR_VBUS)) {
+ 		/* the next plug starts from the USB default */
+ 		type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+-		s2mu005_chgr_set_currents(priv, 500, 500);
++		input_ma = charge_ma = 500;
+ 	} else if (dev1 & (S2MU005_MUIC_DCP | S2MU005_MUIC_T1_T2_CHG)) {
+ 		type = POWER_SUPPLY_USB_TYPE_DCP;
+-		s2mu005_chgr_set_currents(priv, 1500, 2300);
++		input_ma = 1500;
++		charge_ma = 2300;
+ 	} else if (dev1 & S2MU005_MUIC_CDP) {
+ 		type = POWER_SUPPLY_USB_TYPE_CDP;
+-		s2mu005_chgr_set_currents(priv, 1500, 1500);
++		input_ma = charge_ma = 1500;
+ 	} else {
+ 		type = dev1 & S2MU005_MUIC_SDP ? POWER_SUPPLY_USB_TYPE_SDP :
+ 						 POWER_SUPPLY_USB_TYPE_UNKNOWN;
+-		s2mu005_chgr_set_currents(priv, 500, 500);
++		input_ma = charge_ma = 500;
++	}
++
++	if ((status & S2MU005_CHGR_VBUS) && !s2mu005_chgr_typec_current(priv, &rp)) {
++		if (rp.intval >= 3000000) {
++			input_ma = max(input_ma, 2000);
++			charge_ma = max(charge_ma, 2300);
++		} else if (rp.intval >= 1500000) {
++			input_ma = max(input_ma, 1500);
++			charge_ma = max(charge_ma, 1500);
++		}
+ 	}
+ 
+ 	if (type != priv->usb_type)
+ 		dev_info(priv->dev, "VBUS %s, MUIC DEV1 0x%02x\n",
+ 			 status & S2MU005_CHGR_VBUS ? "on" : "off", dev1);
+ 	priv->usb_type = type;
+-	power_supply_changed(priv->psy);
++
++	/* our own OTG boost is not a charger */
++	priv->vbus = (status & S2MU005_CHGR_VBUS) && !priv->otg;
++	if (priv->vbus) {
++		if (!old_vbus) {
++			/* a new plug: a new session, warm or cold waits again */
++			priv->swelling_hold = s2mu005_zone_swelling(priv->zone);
++			priv->timer_hold = false;
++			priv->recharge = false;
++			priv->charge_since = 0;
++		}
++		s2mu005_chgr_policy(priv, status, input_ma, charge_ma);
++		schedule_delayed_work(&priv->detect_work, msecs_to_jiffies(S2MU005_POLL_MS));
++	} else {
++		/* unplugged: plain charging at the USB default for the next plug */
++		s2mu005_chgr_set_currents(priv, input_ma, charge_ma);
++		s2mu005_chgr_set_float(priv, priv->float_mv);
++		s2mu005_chgr_enable(priv, true);
++		priv->threshold_hold = false;
++		priv->timer_hold = false;
++		priv->swelling_hold = false;
++		priv->charge_since = 0;
++		priv->status = POWER_SUPPLY_STATUS_DISCHARGING;
++		priv->health = POWER_SUPPLY_HEALTH_GOOD;
++	}
++
++	if (priv->charging != old_charging)
++		dev_info(priv->dev, "charging %s\n", priv->charging ? "on" : "off");
++
++	mutex_unlock(&priv->lock);
++
++	if (priv->status != old_status || priv->health != old_health ||
++	    priv->input_ma != old_input || priv->charge_ma != old_charge ||
++	    priv->vbus != old_vbus || type != old_type)
++		power_supply_changed(priv->psy);
+ }
+ 
+ static irqreturn_t s2mu005_chgr_cable_irq(int irq, void *data)
+@@ -319,6 +765,9 @@ static int s2mu005_otg_vbus_enable(struct regulator_dev *rdev)
+ 	struct regmap *map = priv->regmap;
+ 	int ret;
+ 
++	guard(mutex)(&priv->lock);
++	priv->otg = true;
++
+ 	ret = regmap_clear_bits(map, S2MU005_REG_CHGR_CTRL15, S2MU005_CHGR_OTG_EN) ?:
+ 	      regmap_set_bits(map, S2MU005_REG_CHGR_CTRL4, S2MU005_CHGR_OTG_OCP_ON) ?:
+ 	      regmap_update_bits(map, S2MU005_REG_CHGR_CTRL0, S2MU005_CHGR_OP_MODE,
+@@ -352,6 +801,7 @@ static int s2mu005_otg_vbus_enable(struct regulator_dev *rdev)
+ 	return 0;
+ 
+ err:
++	priv->otg = false;
+ 	dev_err(priv->dev, "failed to turn on OTG VBUS (%d)\n", ret);
+ 	return ret;
+ }
+@@ -361,16 +811,27 @@ static int s2mu005_otg_vbus_disable(struct regulator_dev *rdev)
+ 	struct s2m_chgr *priv = rdev_get_drvdata(rdev);
+ 	int ret;
+ 
++	mutex_lock(&priv->lock);
+ 	ret = regmap_update_bits(priv->regmap, S2MU005_REG_CHGR_CTRL0, S2MU005_CHGR_OP_MODE,
+ 				 S2MU005_CHGR_OP_MODE_CHG) ?:
+ 	      regmap_update_bits(priv->regmap, S2MU005_REG_CHGR_OTG_OCP_DEB,
+ 				 S2MU005_CHGR_OTG_OCP_DEB,
+ 				 FIELD_PREP(S2MU005_CHGR_OTG_OCP_DEB, 2));
++	if (!ret) {
++		priv->otg = false;
++		priv->charging = true;
++	}
++	mutex_unlock(&priv->lock);
++
+ 	if (ret) {
+ 		dev_err(priv->dev, "failed to turn off OTG VBUS (%d)\n", ret);
+ 		return ret;
+ 	}
+ 
++	/* the policy decides again what a charger, if any, gets */
++	if (READ_ONCE(priv->ready))
++		mod_delayed_work(system_wq, &priv->detect_work, msecs_to_jiffies(100));
++
+ 	dev_info(priv->dev, "OTG VBUS off\n");
+ 	return 0;
+ }
+@@ -424,11 +885,132 @@ static int s2mu005_otg_vbus_register(struct s2m_chgr *priv)
+ 	return PTR_ERR_OR_ZERO(rdev);
+ }
+ 
++/*
++ * The battery's limits: float voltage, top-off current, the temperature
++ * range (operating-range-celsius, charging stops outside) and alerts
++ * (alert-celsius, reduced current outside). Reduced currents are 0.3 C warm
++ * and 0.2 C cool, as the vendor's 1800 and 1200 mA for a 6000 mAh battery.
++ */
++static void s2mu005_chgr_battery_info(struct s2m_chgr *priv)
++{
++	struct power_supply_battery_info *info;
++	int uv, ma, cap_mah = 3000;
++
++	priv->float_mv = 4200;
++	priv->status = POWER_SUPPLY_STATUS_DISCHARGING;
++	priv->health = POWER_SUPPLY_HEALTH_GOOD;
++
++	if (power_supply_get_battery_info(priv->psy, &info)) {
++		dev_warn(priv->dev, "no monitored-battery, 4.2 V, no temperature limits\n");
++		return;
++	}
++
++	uv = info->constant_charge_voltage_max_uv > 0 ?
++	     info->constant_charge_voltage_max_uv : info->voltage_max_design_uv;
++	if (uv >= 3900000 && uv <= 4400000)
++		priv->float_mv = uv / 1000;
++
++	/* first top-off current, 100 mA + 25 mA steps */
++	if (info->charge_term_current_ua > 0) {
++		ma = clamp(info->charge_term_current_ua / 1000, 100, 475);
++		regmap_update_bits(priv->regmap, S2MU005_REG_CHGR_CTRL10,
++				   S2MU005_CHGR_TOPOFF_CURR(0),
++				   FIELD_PREP(S2MU005_CHGR_TOPOFF_CURR(0), (ma - 100) / 25));
++	}
++
++	if (info->charge_full_design_uah > 0)
++		cap_mah = info->charge_full_design_uah / 1000;
++	priv->warm_ma = clamp(cap_mah * 3 / 10, 100, 2300);
++	priv->cool_ma = clamp(cap_mah * 2 / 10, 100, 2300);
++
++	if (info->temp_min != INT_MIN && info->temp_max != INT_MAX) {
++		priv->temp_limits = true;
++		priv->temp_min = info->temp_min * 10;
++		priv->temp_max = info->temp_max * 10;
++		priv->temp_alert_min = info->temp_alert_min != INT_MIN ?
++				       info->temp_alert_min * 10 : priv->temp_min;
++		priv->temp_alert_max = info->temp_alert_max != INT_MAX ?
++				       info->temp_alert_max * 10 : priv->temp_max;
++	}
++
++	dev_info(priv->dev, "float %d mV, temperature %s\n", priv->float_mv,
++		 priv->temp_limits ? "limits on" : "unlimited");
++}
++
++static void s2mu005_chgr_init_hw(struct s2m_chgr *priv)
++{
++	unsigned int ctrl0;
++
++	/* hold the input at 4.4 V: a weak charger is loaded only that far */
++	regmap_set_bits(priv->regmap, S2MU005_REG_CHGR_CTRL12, S2MU005_CHGR_IVR_EN);
++	regmap_update_bits(priv->regmap, S2MU005_REG_CHGR_CTRL1, S2MU005_CHGR_VIN_DROP,
++			   FIELD_PREP(S2MU005_CHGR_VIN_DROP, S2MU005_CHGR_VIN_DROP_4P4V));
++
++	/* after top-off the charger goes on for 90 min, then it is done */
++	regmap_update_bits(priv->regmap, S2MU005_REG_CHGR_CTRL18, S2MU005_CHGR_TOPOFF_TIMER,
++			   FIELD_PREP(S2MU005_CHGR_TOPOFF_TIMER,
++				      S2MU005_CHGR_TOPOFF_TIMER_90MIN));
++
++	/* the charging time limit is ours (it knows the cable), not the chip's */
++	regmap_clear_bits(priv->regmap, S2MU005_REG_CHGR_TEST7, S2MU005_CHGR_FC_TIMER_EN);
++
++	regmap_set_bits(priv->regmap, S2MU005_REG_CHGR_CTRL0, S2MU005_CHGR_CHG_EN);
++
++	priv->usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
++	priv->input_ma = priv->charge_ma = -1;
++	priv->cur_float_mv = -1;
++	if (!regmap_read(priv->regmap, S2MU005_REG_CHGR_CTRL0, &ctrl0))
++		priv->charging = FIELD_GET(S2MU005_CHGR_OP_MODE, ctrl0) ==
++				 S2MU005_CHGR_OP_MODE_CHG;
++}
++
++static void s2mu005_chgr_unreg_notifier(void *data)
++{
++	struct s2m_chgr *priv = data;
++
++	power_supply_unreg_notifier(&priv->psy_nb);
++}
++
++/* the battery or the source changed: look again, at most each second */
++static int s2mu005_chgr_psy_notifier(struct notifier_block *nb, unsigned long event,
++				     void *data)
++{
++	struct s2m_chgr *priv = container_of(nb, struct s2m_chgr, psy_nb);
++	struct power_supply *psy = data;
++
++	if (event != PSY_EVENT_PROP_CHANGED || psy == priv->psy || !READ_ONCE(priv->ready) ||
++	    !READ_ONCE(priv->vbus))
++		return NOTIFY_DONE;
++	/* the battery, or the CC controller we read by name (no supplier link) */
++	if (psy->desc->type != POWER_SUPPLY_TYPE_BATTERY &&
++	    (priv->psy->num_supplies || strcmp(psy->desc->name, S2MU005_CC_PSY)))
++		return NOTIFY_DONE;
++
++	/* one queued look at a time, so that a stream of changes cannot delay it */
++	if (xchg(&priv->kicked, true))
++		return NOTIFY_OK;
++
++	mod_delayed_work(system_wq, &priv->detect_work,
++			 time_after(jiffies, READ_ONCE(priv->last_update) + HZ) ? 0 : HZ);
++
++	return NOTIFY_OK;
++}
++
++static void s2mu005_chgr_external_power_changed(struct power_supply *psy)
++{
++	struct s2m_chgr *priv = power_supply_get_drvdata(psy);
++
++	/* the CC controller found a source's Rp, or lost it */
++	if (READ_ONCE(priv->ready))
++		mod_delayed_work(system_wq, &priv->detect_work, msecs_to_jiffies(100));
++}
++
++static const char * const s2mu005_chgr_supplicants[] = { "s2mu005-fuel-gauge" };
++
+ static int s2mu005_chgr_probe_standalone(struct s2m_chgr *priv,
+ 					 struct platform_device *pdev)
+ {
+ 	static const char * const irqs[] = { "vbus", "attach", "detach" };
+-	struct power_supply_battery_info *info;
+ 	int i, irq, ret;
+ 
+ 	ret = s2mu005_otg_vbus_register(priv);
+@@ -440,17 +1022,20 @@ static int s2mu005_chgr_probe_standalone(struct s2m_chgr *priv,
+ 	if (ret)
+ 		return ret;
+ 
+-	if (!power_supply_get_battery_info(priv->psy, &info)) {
+-		int uv = info->constant_charge_voltage_max_uv > 0 ?
+-			 info->constant_charge_voltage_max_uv :
+-			 info->voltage_max_design_uv;
++	ret = devm_add_action_or_reset(priv->dev, s2mu005_put_battery, priv);
++	if (ret)
++		return ret;
+ 
+-		if (uv >= 3900000 && uv <= 4400000)
+-			regmap_update_bits(priv->regmap, S2MU005_REG_CHGR_CTRL8,
+-					   S2MU005_CHGR_VF_VBAT,
+-					   FIELD_PREP(S2MU005_CHGR_VF_VBAT,
+-						      (uv / 1000 - 3900) / 10));
+-	}
++	s2mu005_chgr_battery_info(priv);
++	s2mu005_chgr_init_hw(priv);
++
++	priv->psy_nb.notifier_call = s2mu005_chgr_psy_notifier;
++	ret = power_supply_reg_notifier(&priv->psy_nb);
++	if (ret)
++		return ret;
++	ret = devm_add_action_or_reset(priv->dev, s2mu005_chgr_unreg_notifier, priv);
++	if (ret)
++		return ret;
+ 
+ 	for (i = 0; i < ARRAY_SIZE(irqs); i++) {
+ 		irq = platform_get_irq_byname(pdev, irqs[i]);
+@@ -471,6 +1056,7 @@ static int s2mu005_chgr_probe_standalone(struct s2m_chgr *priv,
+ 	 */
+ 	regmap_clear_bits(priv->regmap, S2MU005_REG_MUIC_CTRL1, S2MU005_MUIC_IRQ);
+ 
++	WRITE_ONCE(priv->ready, true);
+ 	schedule_delayed_work(&priv->detect_work, 0);
+ 
+ 	return 0;
+@@ -482,6 +1068,8 @@ static const enum power_supply_property s2mu005_chgr_properties[] = {
+ 	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
+ 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
+ 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE,
++	POWER_SUPPLY_PROP_STATUS,
++	POWER_SUPPLY_PROP_HEALTH,
+ };
+ 
+ static const struct power_supply_desc s2mu005_chgr_psy_desc = {
+@@ -490,6 +1078,7 @@ static const struct power_supply_desc s2mu005_chgr_psy_desc = {
+ 	.properties = s2mu005_chgr_properties,
+ 	.num_properties = ARRAY_SIZE(s2mu005_chgr_properties),
+ 	.get_property = s2mu005_chgr_get_property,
++	.external_power_changed = s2mu005_chgr_external_power_changed,
+ 	.usb_types = BIT(POWER_SUPPLY_USB_TYPE_CDP) |
+ 		     BIT(POWER_SUPPLY_USB_TYPE_SDP) |
+ 		     BIT(POWER_SUPPLY_USB_TYPE_DCP) |
+@@ -524,6 +1113,9 @@ static int s2m_chgr_probe(struct platform_device *pdev)
+ 	platform_set_drvdata(pdev, priv);
+ 	priv->dev = dev;
+ 	priv->regmap = pmic_drvdata->regmap_pmic;
++	ret = devm_mutex_init(dev, &priv->lock);
++	if (ret)
++		return ret;
+ 
+ 	switch (platform_get_device_id(pdev)->driver_data) {
+ 	case S2MU005:
+@@ -542,6 +1134,16 @@ static int s2m_chgr_probe(struct platform_device *pdev)
+ 		priv->extcon = extcon_find_edev_by_node(extcon_node);
+ 		if (IS_ERR(priv->extcon))
+ 			return -EPROBE_DEFER;
++	} else if (!device_property_present(dev->parent, "power-supplies")) {
++		/*
++		 * Without a MUIC the port is behind a CC controller, which
++		 * takes its VBUS from our OTG regulator: power-supplies links
++		 * would make each wait for the other. The supplies go by name
++		 * instead, which waits for nothing: we charge the gauge of this
++		 * PMIC, and read the CC controller's current when it is there.
++		 */
++		psy_cfg.supplied_to = (char **)s2mu005_chgr_supplicants;
++		psy_cfg.num_supplicants = ARRAY_SIZE(s2mu005_chgr_supplicants);
+ 	}
+ 
+ 	priv->usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+-- 
+2.53.0
+
