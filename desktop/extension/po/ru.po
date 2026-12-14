@@ -30,6 +30,12 @@ msgstr "Проведите вверх от полоски внизу — окн�
 msgid "Swipe sideways along the bottom edge: the next app."
 msgstr "Проведите вбок по нижнему краю — соседнее приложение."
 
+msgid "Swipe up from the bottom edge: the windows, once more: all apps."
+msgstr "Проведите вверх от нижнего края — окна, ещё раз — все приложения."
+
+msgid "Swipe sideways along the bottom edge: the next desktop."
+msgstr "Проведите вбок по нижнему краю — соседний рабочий стол."
+
 msgid "The button at the bottom right: the keyboard."
 msgstr "Кнопка справа внизу — клавиатура."
 

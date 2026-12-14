@@ -1,0 +1,37 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Once per account, in its first GNOME sessions: the GNOME keys that Xfce's
+# settings daemon (xfsettingsd) wrote while the tablet ran Xfce go back to
+# GNOME's and the tablet's defaults. xfsettingsd mirrors Xfce's xsettings
+# into GSettings, and a value in the account's own settings hides every
+# package default: a 32-point drag threshold (a window came loose from its
+# tile only after ~36 mm), Xfce's icon theme (missing symbolic icons drawn
+# as red "missing" marks), 'Sans 10', a 48-point cursor. A key is reset
+# only while it still holds the value Xfce left: one the person changed
+# since stays. Run by t510-gnome-from-xfce.desktop (GNOME only).
+set -u
+MARK=${XDG_STATE_HOME:-$HOME/.local/state}/t510/gnome-from-xfce-1
+[ -e "$MARK" ] && exit 0
+
+reset_if() {
+	schema=$1 key=$2 xfce=$3
+	[ "$(gsettings get "$schema" "$key" 2>/dev/null)" = "$xfce" ] || return 0
+	gsettings reset "$schema" "$key" && echo "t510: $schema $key: $xfce -> default"
+}
+
+M=org.gnome.desktop.peripherals.mouse
+I=org.gnome.desktop.interface
+reset_if $M drag-threshold 32
+reset_if $M double-click 600
+reset_if $I icon-theme "'elementary-xfce'"
+reset_if $I gtk-theme "'Adwaita'"
+reset_if $I font-name "'Sans 10'"
+reset_if $I monospace-font-name "'Monospace 10'"
+reset_if $I cursor-size 48
+reset_if $I cursor-blink-time 1200
+reset_if $I cursor-theme "''"
+reset_if $I gtk-key-theme "''"
+reset_if $I toolkit-accessibility true
+reset_if org.gnome.desktop.wm.preferences theme "'Adwaita'"
+
+mkdir -p "${MARK%/*}" && : > "$MARK"

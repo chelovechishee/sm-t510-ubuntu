@@ -10,6 +10,24 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
+## 0.14.2 — several screens, Chrome in its tile, the settings Xfce left (build #98)
+
+Not published yet: a test build for the owner's tablet, on top of 0.14.1.
+
+- Several screens, as on the phone: the swipe along the bottom edge slides
+  to the neighbouring screen under the finger, an empty one always waits
+  at the end; windows move between screens in the overview.
+- Google Chrome keeps within its half of the screen: under Wayland it is
+  started at scale 1 (t510-desktop's wrapper; Google's own script is kept
+  as google-chrome.real), where the text scaling made it wider than the
+  half and its × went off the screen.
+- A window comes loose from its tile or maximized state after ~6 mm.
+- Once per account, the GNOME settings Xfce's settings daemon wrote while
+  the tablet ran Xfce go back to the defaults (only those still at Xfce's
+  value): its 32-point drag threshold (a window came loose only after
+  ~36 mm), its icon theme (missing icons showed as red marks in Settings),
+  'Sans 10', a 48-point cursor.
+
 ## 0.14.1 — a quicker shell, memory, trim and power settings (build #98)
 
 Not published yet: a test build for the owner's tablet, on top of 0.14.0.

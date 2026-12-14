@@ -50,15 +50,15 @@
 // the swipe home starts anywhere along the bottom edge between the bar's
 // two buttons (the camera at the left end, the keyboard at the right, 12
 // mm each), and goes home at 25 mm (or a flick), to the app grid from 50
-// mm; a tap goes home on the handle only. One screen: the swipe sideways
-// along the edge goes to the app used before (finger to the right) and
-// back again (to the left), through the apps in the order they were used
-// while the swipes follow each other within APP_HOLD_MS.
+// mm; a tap goes home on the handle only. The swipe sideways along the
+// edge is the phone's: GNOME's slide to the neighbouring screen (workspace)
+// following the finger, with the rubber band at the ends; a tablet's screen
+// may hold several windows (apps.js), new ones open on the screen shown
+// (the owner, 12-14: several screens, as on the phone).
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Graphene from 'gi://Graphene';
-import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
@@ -97,7 +97,6 @@ const RUBBER_MM = 4;          // past the first or the last screen
 // edge), each button from the edge to 6 mm past its mark
 export const MARK_MM = 10;
 const SIDE_MM = MARK_MM + 6;
-const APP_HOLD_MS = 2500;     // the tablet: the apps' order kept between swipes
 const HANDLE_SHIFT_MM = 6;    // the handle follows a quarter of the finger
 const PRESS_MS = 80;          // the handle's reaction to a touch
 const RELEASE_MS = 200;
@@ -111,10 +110,13 @@ const HINT_SHOWN_S = 6;
 const HINT_STATE = 'a13-phone-hint3-sessions';
 const HINT_GAP = 12;             // bubble to its target, points
 
-// [text, what the arrow points at]
+// [text, what the arrow points at] (the tablet: the swipe up starts
+// anywhere along the edge, and a screen may hold several apps)
 export const HINTS = [
-    [_('Swipe up from the handle: the windows, once more: all apps.'), 'handle'],
-    [_('Swipe sideways along the bottom edge: the next app.'), 'handle'],
+    [pick(_('Swipe up from the handle: the windows, once more: all apps.'),
+        _('Swipe up from the bottom edge: the windows, once more: all apps.')), 'handle'],
+    [pick(_('Swipe sideways along the bottom edge: the next app.'),
+        _('Swipe sideways along the bottom edge: the next desktop.')), 'handle'],
     [_('The button at the bottom right: the keyboard.'), 'keys'],
     [_('Pull the top bar down: notifications on the left, settings on the right.'), 'top'],
 ];
@@ -625,11 +627,7 @@ export class Gestures {
             if (Main.keyboard.visible)
                 Main.keyboard._keyboard?.close(true);
             Frames.begin('app switch swipe');
-            // (the tablet: one screen; the switch comes at the end)
-            if (TABLET)
-                tracker.confirmSwipe(mm(APP_STEP_MM), [-1, 0, 1], 0, 0);
-            else
-                animation()._switchWorkspaceBegin(tracker, monitor);
+            animation()._switchWorkspaceBegin(tracker, monitor);
             tracker.distance = mm(APP_STEP_MM);
         });
         this._appTracker.connect('update', (tracker, progress) => {
@@ -638,24 +636,13 @@ export class Gestures {
             const x = pan.get_centroid_abs().x;
             this._handle.translation_x = Math.clamp((x - this._app.startX) / 4,
                 -mm(HANDLE_SHIFT_MM), mm(HANDLE_SHIFT_MM));
-            if (!TABLET)
-                animation()._switchWorkspaceUpdate(tracker, this._rubberBand(progress, x));
+            animation()._switchWorkspaceUpdate(tracker, this._rubberBand(progress, x));
         });
         this._appTracker.connect('end', (tracker, duration, endProgress) => {
             if (!this._app)
                 return;
             this._app = null;
-            if (TABLET) {
-                // (left to right: a finger moving right, progress -1, goes
-                // to the app used before)
-                let step = -Math.sign(endProgress);
-                if (Clutter.get_default_text_direction() === Clutter.TextDirection.RTL)
-                    step = -step;
-                if (step)
-                    this._switchApp(step);
-            } else {
-                animation()._switchWorkspaceEnd(tracker, duration, endProgress);
-            }
+            animation()._switchWorkspaceEnd(tracker, duration, endProgress);
             Frames.end('app switch swipe');
             this._handle.ease({
                 translation_x: 0,
@@ -663,27 +650,6 @@ export class Gestures {
                 mode: Clutter.AnimationMode.EASE_OUT_BACK,
             });
         });
-    }
-
-    // the tablet: the app used before (step 1) or after (-1) the one in
-    // front, in the order the apps were used when the swipes began
-    _switchApp(step) {
-        const now = GLib.get_monotonic_time() / 1000;
-        if (!this._recent || now - this._recentAt > APP_HOLD_MS) {
-            this._recent = global.display.get_tab_list(Meta.TabList.NORMAL, null)
-                .filter(w => !w.skip_taskbar && !w.get_transient_for());
-            this._recentIndex = 0;
-        }
-        this._recentAt = now;
-        const index = this._recentIndex + step;
-        const window = this._recent[index];
-        if (!window || !window.get_compositor_private()) {
-            tick('confirm');
-            return;
-        }
-        this._recentIndex = index;
-        console.log(`a13-phone: gestures: the app ${step > 0 ? 'before' : 'after'}: ${window.get_wm_class()}`);
-        Main.activateWindow(window);
     }
 
     // past the first or the last screen the slide goes on a third of the

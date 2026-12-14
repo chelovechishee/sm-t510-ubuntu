@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=SM-T510 settings from Xfce
+Comment=Brings this account's GNOME settings that Xfce wrote back to GNOME's defaults (once)
+Exec=/usr/libexec/t510/gnome-from-xfce
+OnlyShowIn=GNOME;
+NoDisplay=true
+X-GNOME-Autostart-Phase=Initialization

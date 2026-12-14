@@ -73,15 +73,19 @@
 // is maximized or given a screen of its own here: mutter maximizes a window
 // that comes nearly as big as its work area (auto-maximize), smaller ones
 // float, and the header's buttons maximize and close (the tablet's gschema
-// override: one screen, edge tiling). After a turn a maximized window gets
-// its work area, a floating one is kept inside it, and dialogs are fitted
-// as on the phone. Upright, a window tiled to a half (a pair from
-// landscape, or a drag to a side edge) is maximized instead; turned back
-// to landscape, the windows that were tiled go back to their halves. The
-// overview comes at the start and at an unlock with no window open; when
-// the last app window closes, nothing is shown for it: closed by its
-// header's × the clean desktop stays (the wallpaper and the top bar),
-// closed in the overview the overview stays (the owner, 12-14).
+// override: edge tiling). The screens (workspaces) are GNOME's dynamic ones,
+// as on the phone (the owner, 12-14), but a screen holds as many windows as
+// the person puts there: a new window opens on the screen shown, also one
+// opened from the app grid, and the overview drags windows between
+// screens. After a turn a maximized window gets its work area, a floating
+// one is kept inside it, and dialogs are fitted as on the phone. Upright,
+// a window tiled to a half (a pair from landscape, or a drag to a side
+// edge) is maximized instead; turned back to landscape, the windows that
+// were tiled go back to their halves. The overview comes at the start and
+// at an unlock with no window open; when the last app window closes,
+// nothing is shown for it: closed by its header's × the clean desktop
+// stays (the wallpaper and the top bar), closed in the overview the
+// overview stays (the owner, 12-14).
 //
 // Not done here: mutter cannot be told from JS to drop a move that a
 // client asked for (no grab-op API in mutter 50's GIR), and the crash seen
@@ -504,7 +508,7 @@ export class Apps {
             !(window.can_maximize() || window.allows_resize?.() || isCalls(window))))
             return;
         this._watch(window);
-        // (the tablet: mutter's auto-maximize, one screen)
+        // (the tablet: mutter's auto-maximize, the screen shown)
         if (TABLET)
             return;
         // once its first size is known
