@@ -1,0 +1,12 @@
+#!/bin/sh
+# t510-face: before its files go
+set -e
+case $1 in
+remove)
+	if [ -d /run/systemd/system ]; then
+		systemctl stop a13-faced.service >/dev/null 2>&1 || true
+	fi
+	rm -rf /usr/lib/a13-face/__pycache__
+	;;
+esac
+exit 0

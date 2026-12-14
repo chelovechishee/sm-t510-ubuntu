@@ -1,0 +1,22 @@
+#!/bin/sh
+# t510-face: after its files are in place
+set -e
+P=/etc/pam.d/gdm-password
+case $1 in
+configure)
+	# face unlock may follow a password accepted by gdm-password (the login
+	# and lock screens), after common-auth: a wrong one never reaches it
+	if [ -f "$P" ] && ! grep -q a13-face-pin "$P"; then
+		sed -i "/^@include common-auth/r /usr/share/a13-face/pam-face.insert" "$P"
+	fi
+	python3 -m compileall -q /usr/lib/a13-face >/dev/null || true
+	systemd-tmpfiles --create a13-face.conf >/dev/null 2>&1 || true
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload >/dev/null 2>&1 || true
+		# a new version: the running daemon (D-Bus starts it) ends, the
+		# next unlock starts the new one
+		systemctl try-restart a13-faced.service >/dev/null 2>&1 || true
+	fi
+	;;
+esac
+exit 0

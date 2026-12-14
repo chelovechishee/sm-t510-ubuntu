@@ -1,0 +1,13 @@
+#!/bin/sh
+# t510-face: gdm-password without face unlock again. The enrolled faces
+# and the models added (/var/lib/a13-face) stay, also on purge: they are
+# the person's, and t510-face installed again finds them
+set -e
+case $1 in
+remove | purge)
+	[ ! -f /etc/pam.d/gdm-password ] ||
+		sed -i -e '/^# face unlock (a13-faced)/d' -e '/a13-face-pin/d' /etc/pam.d/gdm-password
+	[ ! -d /run/systemd/system ] || systemctl daemon-reload >/dev/null 2>&1 || true
+	;;
+esac
+exit 0
