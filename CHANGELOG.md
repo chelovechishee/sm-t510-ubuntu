@@ -10,7 +10,7 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
-## 0.15.0 — modules, and updates as on the phone (build #102)
+## 0.15.0 — modules, and updates as on the phone (build #103)
 
 Test builds for the owner's tablet.
 
@@ -132,6 +132,21 @@ Test builds for the owner's tablet.
   rate) and, if that fails too, reports the error to the app; the camera
   works again the next time it is opened. Also, a camera whose stream
   did not start no longer leaves its program hanging.
+- The rear camera starts with 15 MB less contiguous memory (CMA): the
+  camera receiver no longer takes a spare frame's worth of it at every
+  start, the allocation that failed most often when CMA was short. A
+  frame that comes while the camera's program holds all its buffers is
+  dropped, as before.
+- The rear camera's focus motor is off while the camera is closed. The
+  sound server keeps the cameras' device files open for good, and that
+  kept the motor and its two supplies on, holding the lens wherever the
+  last session left it (libcamera parks it at the end, but a program
+  that ended abruptly could leave it drawing current). Now it is
+  powered with the rear sensor only, and a focus set meanwhile is
+  applied when the camera starts.
+- The kernel no longer logs "waiting for UDR update, reached max number
+  of retries" at each start: the clock's update is given the time it
+  takes.
 - Both built-in microphones record: the bottom one on the left channel,
   the back one on the right, so recordings are stereo. A headset's
   microphone replaces both.
@@ -171,7 +186,9 @@ cycle; t510-boot-image confirms a boot only with the battery and the
 charger), #101 (a test build: HS400, UHS-I, the rear camera's rotation of
 270, no "PA" thermal zone: that thermistor is not fitted), #102 (#101 with
 the PMIC's interrupt, the RTC's wake alarm and SMPL, the headset jack and
-its buttons; patches 0065-0075). The jack's own test builds were compiled
+its buttons; patches 0065-0075), #103 (the rear focus motor powered only
+with its sensor, no spare frame in the camera receiver, the clock's update
+waited for; patches 0076-0078). The jack's own test builds were compiled
 in a copy of the tree and are not listed.
 
 ## 0.14.7 — Resources for the tablet's chip (build #100)

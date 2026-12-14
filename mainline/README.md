@@ -230,6 +230,11 @@ through the batcher.
   (`samsung,smpl-enable`); WTSR (power cycle after a watchdog reset,
   `samsung,wtsr-enable`) is off: it may turn the warm reset after a panic,
   which keeps ramoops, into a power cycle. The shutdown turns both off.
+  After a write of the time or an alarm the update bit is polled every
+  100 µs for up to 5 ms (#103): mainline's five back-to-back reads are over
+  before the S2MPU08 clears it (its vendor driver waits 1 ms), hence
+  "waiting for UDR update, reached max number of retries" at every boot
+  until #102.
 - Regulators: S2MPU08 in `s2mps11.c` (LDO1–14, 33–37, BUCK1–8). The DT lists
   only regulators with consumers (ldo2 `vqmmc_sd` 1.8–3.375 V as stock, ldo35
   `vmmc_sd` 3.0 V): the kernel leaves the rest alone. BUCK1–5 are the DVFS rails (MIF,
@@ -625,6 +630,52 @@ ABOX DSP, whose Bluetooth side is not ported.
   otherwise WirePlumber tries every format (the DSP firmware crashes) and makes
   its own sink the default. The output is the fixed node `t510-output` (`hw:0,0`).
 
+## Cameras: receivers, sensors, the focus motor
+
+- **Receivers** — two CSIS v5.1 (`exynos7885-csis`, patch 0051) write what
+  they receive straight to memory with their own DMA: raw Bayer, RAW10 in
+  16 bit words, for libcamera's simple pipeline and software ISP. CSIS0
+  takes the front S5K5E9 (2 lanes), CSIS1 the rear S5K4HA (4 lanes).
+- **Memory** — the buffers are vb2 dma-contig without an IOMMU, so each is
+  one piece of CMA: a frame of the full readout, 3264×2448×2 = 15.2 MiB at
+  the back, 2592×1944×2 = 9.6 MiB at the front. Until #102 the receiver
+  also took a scratch frame of the same size at every stream start, for
+  frames that came while no buffer was queued: with CMA fragmented that
+  allocation failed (ENOMEM at the first QBUF, and a page allocator
+  warning for an order above the largest). Since #103 such a frame goes
+  into the buffer the DMA is writing: that buffer stays with the DMA, its
+  frame is dropped, and it is given back with the next frame once another
+  buffer has been queued. The DMA's address is changed only in the frame
+  start interrupt, as before (all 8 address slots hold the same one).
+- **CMA** — 256 MB (`CMA_SIZE_MBYTES`). Its users: the display's GEM DMA
+  buffers (scanout, 8.8 MiB a 1200×1920 frame), the CMA dma-heap
+  (libcamera's output buffers), the ABOX firmware area (12 MB) and the
+  camera buffers above; Panfrost's buffers are shmem without
+  `__GFP_MOVABLE`, never in CMA. `CmaFree` in `/proc/meminfo` counts only
+  free pages: movable pages (user memory, page cache) fill CMA when other
+  memory is short and `cma_alloc` migrates them out, so a low `CmaFree` in
+  the session (2–7 MB) is not by itself memory taken (87 MB when idle on
+  #102). The one failure seen (#102, the scratch frame, 3902 pages):
+  24945 of 65536 pages were not allocated (158 MB were, 61 MB of it the
+  camera's four buffers), in 13 pieces, the largest 9154 pages; every
+  aligned window that fitted failed with EBUSY, a page in it could not be
+  migrated. Which pages, and who holds the rest, needs root:
+  `/sys/kernel/debug/dma_buf/bufinfo` (every dma-buf, its size and
+  exporter), `/sys/kernel/debug/dri/*/framebuffer`, `/proc/pagetypeinfo`.
+- **Power** — the sensors are on runtime PM, powered from the stream's
+  start until 1 s after it stops. The rear module's focus motor, a DW9808
+  with the DW9807's registers (`dw9807` on I2C 8), has `cam_afvdd` (2.8 V)
+  and `cam_vddio` (1.8 V, its bus pull-ups); its bus works only while the
+  sensor is powered, so the S5K4HA driver holds the lens (runtime PM, the
+  device behind `lens-focus`) while the sensor is powered. Since #103 an
+  open lens subdev no longer powers it: PipeWire and WirePlumber keep
+  `/dev/v4l-subdev*` open for good, and until #102 that kept the motor,
+  `cam_afvdd` and `cam_vddio` on with the camera closed (runtime usage 2,
+  one per process). A focus set while it is off is written when it is
+  powered; going off, it ramps the lens to 0 in steps of 16 codes
+  (libcamera parks it at 0 when the camera stops). `cam_vddio`'s other
+  users are the two sensors, so it is off with all three.
+
 ## Session: rotation, battery, SSH, hangs
 
 - **Rotation** — `t510-rotate` knows 4 orientations (`portrait`,
@@ -841,7 +892,12 @@ LC_ALL=C comm -13 <(grep ^CONFIG /tmp/no.config | LC_ALL=C sort) <(grep ^CONFIG 
   write CRC timer `0x13`/`0x15` and FIFO clock delay 2 (two optional
   properties of our `dw_mmc-exynos` patch; without them the values the
   bootloader left stay). Stock also used enhanced strobe and CMDQ: dw_mmc has
-  neither. Until #100: HS200.
+  neither. Until #100: HS200. Each boot logs `mmc0: unexpected status
+  0x800900 after switch` once, at the step from HS200 back to HS (52 MHz)
+  on the way to HS400: the card's status after that switch has bit 23,
+  COM_CRC_ERROR (a command before it reached the card with a bad CRC, as
+  the timing changed), in the transfer state and without SWITCH_ERROR. The
+  core only warns, and the switch to HS400 that follows succeeds.
 - In 7.3 `/dev/fb0` is a separate option, `CONFIG_FB_DEVICE` (Xorg fbdev does
   not start without it).
 - `CONFIG_DEVMEM` is on for debugging (devmem in the bring-up init,

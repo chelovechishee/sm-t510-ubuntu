@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 68/75] arm64: dts: gta3xlwifi: the rear camera is mounted at
+Subject: [PATCH 68/78] arm64: dts: gta3xlwifi: the rear camera is mounted at
  270 degrees
 
 Both sensors said 90. With the desktop in portrait (USB port down) the

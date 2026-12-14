@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 61/75] watchdog: s3c2410_wdt: Exynos7885
+Subject: [PATCH 61/78] watchdog: s3c2410_wdt: Exynos7885
 
 The Exynos7885/7904 has one watchdog (0x10060000). Its reset is masked
 and auto-disabled in the PMU registers of the Exynos5/7 layout (0x404

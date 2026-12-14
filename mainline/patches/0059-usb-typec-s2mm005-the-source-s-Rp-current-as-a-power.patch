@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 59/75] usb: typec: s2mm005: the source's Rp current, as a
+Subject: [PATCH 59/78] usb: typec: s2mm005: the source's Rp current, as a
  power supply
 
 As a sink the controller reports the source's Rp in FUNC_STATE bits

@@ -1,0 +1,165 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 77/78] media: samsung: exynos7885-csis: no scratch frame
+
+When no buffer was queued for the next frame, the DMA wrote it into a
+scratch buffer of a frame's size, allocated from CMA at every stream
+start: 15.2 MiB for the rear camera's full readout, on top of its
+buffers. With CMA fragmented that allocation failed, and with it the
+first VIDIOC_QBUF (-ENOMEM, and a page allocator warning for an order
+above the largest).
+
+The DMA now writes such a frame into the buffer it is writing at the
+time, which stays with the DMA and is given back with the next frame
+once another buffer has been queued; the frame in it is dropped, as the
+one in the scratch buffer was. The DMA address is still only changed at
+a frame start, as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../samsung/exynos7885-csis/exynos7885-csis.c | 64 +++++++++----------
+ 1 file changed, 29 insertions(+), 35 deletions(-)
+
+diff --git a/drivers/media/platform/samsung/exynos7885-csis/exynos7885-csis.c b/drivers/media/platform/samsung/exynos7885-csis/exynos7885-csis.c
+index f0429b551..671f3fb28 100644
+--- a/drivers/media/platform/samsung/exynos7885-csis/exynos7885-csis.c
++++ b/drivers/media/platform/samsung/exynos7885-csis/exynos7885-csis.c
+@@ -183,14 +183,15 @@ struct csis {
+ 
+ 	spinlock_t slock;		/* the buffers below, IRQ */
+ 	struct list_head pending;
++	/*
++	 * With no buffer queued for the next frame, the DMA writes it into
++	 * the buffer of the frame it is writing now (next == active), and
++	 * that frame is dropped: no frame-sized scratch buffer in CMA.
++	 */
+ 	struct csis_buffer *active;	/* DMA is writing this frame */
+ 	struct csis_buffer *next;	/* programmed for the next frame */
+ 	u32 sequence;
+ 	u64 timestamp;
+-
+-	void *scratch;			/* frames nobody asked for */
+-	dma_addr_t scratch_addr;
+-	size_t scratch_size;
+ };
+ 
+ static inline void csis_write(struct csis *csis, u32 reg, u32 val)
+@@ -459,29 +460,30 @@ static irqreturn_t csis_irq(int irq, void *data)
+ 	if ((dma & CSIS_DMA_INT_FRM_END0) && csis->active) {
+ 		struct csis_buffer *buf = csis->active;
+ 
+-		buf->vb.vb2_buf.timestamp = csis->timestamp;
+-		buf->vb.sequence = csis->sequence;
+-		buf->vb.field = V4L2_FIELD_NONE;
+-		vb2_buffer_done(&buf->vb.vb2_buf, VB2_BUF_STATE_DONE);
++		/* Kept for the next frame, which writes over this one */
++		if (buf != csis->next) {
++			buf->vb.vb2_buf.timestamp = csis->timestamp;
++			buf->vb.sequence = csis->sequence;
++			buf->vb.field = V4L2_FIELD_NONE;
++			vb2_buffer_done(&buf->vb.vb2_buf, VB2_BUF_STATE_DONE);
++		}
+ 		csis->active = NULL;
+ 	}
+ 
+-	if (dma & CSIS_DMA_INT_FRM_START0) {
++	if ((dma & CSIS_DMA_INT_FRM_START0) && csis->next) {
+ 		/* A frame whose end was not seen */
+-		if (csis->active) {
++		if (csis->active && csis->active != csis->next)
+ 			vb2_buffer_done(&csis->active->vb.vb2_buf,
+ 					VB2_BUF_STATE_ERROR);
+-			csis->active = NULL;
+-		}
+ 
+ 		/* The DMA has taken the address programmed for this frame */
+ 		csis->active = csis->next;
+ 		csis->timestamp = ktime_get_ns();
+ 		csis->sequence++;
+ 
+-		csis->next = csis_take_pending(csis);
+-		csis_set_dma_addr(csis, csis->next ? csis->next->addr :
+-						     csis->scratch_addr);
++		/* None queued: the next frame goes into this buffer again */
++		csis->next = csis_take_pending(csis) ?: csis->active;
++		csis_set_dma_addr(csis, csis->next->addr);
+ 	}
+ 
+ 	spin_unlock(&csis->slock);
+@@ -542,7 +544,7 @@ static void csis_return_buffers(struct csis *csis, enum vb2_buffer_state state)
+ 
+ 	if (csis->active)
+ 		vb2_buffer_done(&csis->active->vb.vb2_buf, state);
+-	if (csis->next)
++	if (csis->next && csis->next != csis->active)
+ 		vb2_buffer_done(&csis->next->vb.vb2_buf, state);
+ 	csis->active = NULL;
+ 	csis->next = NULL;
+@@ -565,24 +567,20 @@ static int csis_start_streaming(struct vb2_queue *q, unsigned int count)
+ 	if (ret)
+ 		goto return_buffers;
+ 
+-	csis->scratch_size = csis->pix.sizeimage;
+-	csis->scratch = dma_alloc_coherent(csis->dev, csis->scratch_size,
+-					   &csis->scratch_addr, GFP_KERNEL);
+-	if (!csis->scratch) {
+-		ret = -ENOMEM;
+-		goto pipeline_stop;
+-	}
+-
++	/* min_queued_buffers: there is one */
+ 	spin_lock_irqsave(&csis->slock, flags);
+ 	csis->sequence = (u32)-1;
+ 	csis->active = NULL;
+ 	csis->next = csis_take_pending(csis);
+ 	spin_unlock_irqrestore(&csis->slock, flags);
++	if (!csis->next) {
++		ret = -EINVAL;
++		goto pipeline_stop;
++	}
+ 
+-	ret = csis_hw_start(csis, csis->next ? csis->next->addr :
+-					       csis->scratch_addr);
++	ret = csis_hw_start(csis, csis->next->addr);
+ 	if (ret)
+-		goto free_scratch;
++		goto pipeline_stop;
+ 
+ 	ret = v4l2_subdev_enable_streams(csis->sensor, csis->sensor_pad,
+ 					 BIT_ULL(0));
+@@ -595,10 +593,6 @@ static int csis_start_streaming(struct vb2_queue *q, unsigned int count)
+ 
+ hw_stop:
+ 	csis_hw_stop(csis);
+-free_scratch:
+-	dma_free_coherent(csis->dev, csis->scratch_size, csis->scratch,
+-			  csis->scratch_addr);
+-	csis->scratch = NULL;
+ pipeline_stop:
+ 	video_device_pipeline_stop(&csis->vdev);
+ return_buffers:
+@@ -618,10 +612,6 @@ static void csis_stop_streaming(struct vb2_queue *q)
+ 
+ 	csis_return_buffers(csis, VB2_BUF_STATE_ERROR);
+ 
+-	dma_free_coherent(csis->dev, csis->scratch_size, csis->scratch,
+-			  csis->scratch_addr);
+-	csis->scratch = NULL;
+-
+ 	video_device_pipeline_stop(&csis->vdev);
+ }
+ 
+@@ -936,6 +926,10 @@ static int csis_probe(struct platform_device *pdev)
+ 	q->mem_ops = &vb2_dma_contig_memops;
+ 	q->timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC;
+ 	q->lock = &csis->lock;
++	/*
++	 * One to start; frames come out once a second buffer is queued (the
++	 * last one stays with the DMA while no other is queued)
++	 */
+ 	q->min_queued_buffers = 1;
+ 	q->dev = dev;
+ 	ret = vb2_queue_init(q);
+-- 
+2.53.0
+

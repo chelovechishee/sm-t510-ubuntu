@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 75/75] arm64: dts: gta3xlwifi: the headset jack
+Subject: [PATCH 75/78] arm64: dts: gta3xlwifi: the headset jack
 
 The codec's interrupt through the PMIC, the jack's mic contact on ADC 3
 and its ground contact on ADC 7, the headset threshold and the button

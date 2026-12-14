@@ -1,0 +1,176 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 76/78] media: i2c: dw9807-vcm: powered with its sensor, not by
+ an open subdev
+
+With supplies of its own the VCM is powered by its sensor's driver (the
+S5K4HA's holds it while the sensor is powered), and opening the subdev
+no longer takes a runtime PM reference. Camera services (PipeWire and
+WirePlumber through libcamera) keep the lens subdev open for good, so
+the coil, its 2.8 V supply and the I/O rail stayed on with the camera
+closed, holding the lens wherever the last session left it.
+
+A focus set while the VCM is off is kept and written when it is powered
+again; the position, the power state and the controls share one lock, so
+a focus set during the soft ramp at resume or suspend is not lost or
+written to a VCM that is going off. Boards whose VCM has no supplies
+keep the previous behaviour.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/media/i2c/dw9807-vcm.c | 44 ++++++++++++++++++++++++++--------
+ 1 file changed, 34 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/media/i2c/dw9807-vcm.c b/drivers/media/i2c/dw9807-vcm.c
+index 2a608b449..cb4561d5b 100644
+--- a/drivers/media/i2c/dw9807-vcm.c
++++ b/drivers/media/i2c/dw9807-vcm.c
+@@ -6,6 +6,7 @@
+ #include <linux/i2c.h>
+ #include <linux/iopoll.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/regulator/consumer.h>
+ #include <media/v4l2-ctrls.h>
+@@ -44,6 +45,14 @@ struct dw9807_device {
+ 	struct v4l2_subdev sd;
+ 	struct regulator *vdd;		/* optional: the VCM */
+ 	struct regulator *vio;		/* optional: I2C I/O, pull-ups */
++	/*
++	 * With supplies of its own the VCM is powered by its sensor's driver,
++	 * which holds it while the sensor is powered: an open subdev does
++	 * not power it (camera services keep it open for good).
++	 */
++	bool sensor_powered;
++	struct mutex lock;		/* the controls, current_val, powered */
++	bool powered;
+ 	u16 current_val;
+ };
+ 
+@@ -123,18 +132,13 @@ static int dw9807_set_ctrl(struct v4l2_ctrl *ctrl)
+ 	if (ctrl->id == V4L2_CID_FOCUS_ABSOLUTE) {
+ 		struct i2c_client *client = v4l2_get_subdevdata(&dev_vcm->sd);
+ 
+-		int ret;
+-
+ 		dev_vcm->current_val = ctrl->val;
+ 
+ 		/* Without power the position is written at the next resume */
+-		if (!pm_runtime_get_if_active(&client->dev))
++		if (!dev_vcm->powered)
+ 			return 0;
+ 
+-		ret = dw9807_set_dac(client, ctrl->val);
+-		pm_runtime_put(&client->dev);
+-
+-		return ret;
++		return dw9807_set_dac(client, ctrl->val);
+ 	}
+ 
+ 	return -EINVAL;
+@@ -146,12 +150,16 @@ static const struct v4l2_ctrl_ops dw9807_vcm_ctrl_ops = {
+ 
+ static int dw9807_open(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
+ {
++	if (sd_to_dw9807_vcm(sd)->sensor_powered)
++		return 0;
++
+ 	return pm_runtime_resume_and_get(sd->dev);
+ }
+ 
+ static int dw9807_close(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
+ {
+-	pm_runtime_put(sd->dev);
++	if (!sd_to_dw9807_vcm(sd)->sensor_powered)
++		pm_runtime_put(sd->dev);
+ 
+ 	return 0;
+ }
+@@ -168,6 +176,7 @@ static void dw9807_subdev_cleanup(struct dw9807_device *dw9807_dev)
+ 	v4l2_async_unregister_subdev(&dw9807_dev->sd);
+ 	v4l2_ctrl_handler_free(&dw9807_dev->ctrls_vcm);
+ 	media_entity_cleanup(&dw9807_dev->sd.entity);
++	mutex_destroy(&dw9807_dev->lock);
+ }
+ 
+ static int dw9807_init_controls(struct dw9807_device *dev_vcm)
+@@ -183,6 +192,7 @@ static int dw9807_init_controls(struct dw9807_device *dev_vcm)
+ 	dev_vcm->current_val = min_t(u32, initial, DW9807_MAX_FOCUS_POS);
+ 
+ 	v4l2_ctrl_handler_init(hdl, 1);
++	hdl->lock = &dev_vcm->lock;
+ 
+ 	v4l2_ctrl_new_std(hdl, ops, V4L2_CID_FOCUS_ABSOLUTE,
+ 			  0, DW9807_MAX_FOCUS_POS, DW9807_FOCUS_STEPS,
+@@ -262,6 +272,8 @@ static int dw9807_probe(struct i2c_client *client)
+ 	dw9807_dev->vio = dw9807_get_supply(&client->dev, "vio");
+ 	if (IS_ERR(dw9807_dev->vio))
+ 		return PTR_ERR(dw9807_dev->vio);
++	dw9807_dev->sensor_powered = dw9807_dev->vdd || dw9807_dev->vio;
++	mutex_init(&dw9807_dev->lock);
+ 
+ 	v4l2_i2c_subdev_init(&dw9807_dev->sd, client, &dw9807_ops);
+ 	dw9807_dev->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
+@@ -281,9 +293,11 @@ static int dw9807_probe(struct i2c_client *client)
+ 	if (rval < 0)
+ 		goto err_cleanup;
+ 
+-	/* With its own supply the VCM starts off, until the subdev is opened */
+-	if (!dw9807_dev->vdd && !dw9807_dev->vio)
++	/* With its own supply the VCM starts off, until its sensor powers it */
++	if (!dw9807_dev->sensor_powered) {
++		dw9807_dev->powered = true;
+ 		pm_runtime_set_active(&client->dev);
++	}
+ 	pm_runtime_enable(&client->dev);
+ 	pm_runtime_idle(&client->dev);
+ 
+@@ -292,6 +306,7 @@ static int dw9807_probe(struct i2c_client *client)
+ err_cleanup:
+ 	v4l2_ctrl_handler_free(&dw9807_dev->ctrls_vcm);
+ 	media_entity_cleanup(&dw9807_dev->sd.entity);
++	mutex_destroy(&dw9807_dev->lock);
+ 
+ 	return rval;
+ }
+@@ -319,6 +334,10 @@ static int __maybe_unused dw9807_vcm_suspend(struct device *dev)
+ 	const char tx_data[2] = { DW9807_CTL_ADDR, 0x01 };
+ 	int ret, val;
+ 
++	/* Focus set from here on is written at the next resume */
++	mutex_lock(&dw9807_dev->lock);
++	dw9807_dev->powered = false;
++
+ 	for (val = dw9807_dev->current_val & ~(DW9807_CTRL_STEPS - 1);
+ 	     val >= 0; val -= DW9807_CTRL_STEPS) {
+ 		ret = dw9807_set_dac(client, val);
+@@ -331,6 +350,7 @@ static int __maybe_unused dw9807_vcm_suspend(struct device *dev)
+ 	ret = i2c_master_send(client, tx_data, sizeof(tx_data));
+ 	if (ret < 0)
+ 		dev_err(&client->dev, "I2C write CTL fail ret = %d\n", ret);
++	mutex_unlock(&dw9807_dev->lock);
+ 
+ 	dw9807_supplies_off(dw9807_dev);
+ 
+@@ -363,6 +383,8 @@ static int  __maybe_unused dw9807_vcm_resume(struct device *dev)
+ 		return ret;
+ 	}
+ 
++	/* Up to the latest focus set, also one set while it was off */
++	mutex_lock(&dw9807_dev->lock);
+ 	for (val = dw9807_dev->current_val % DW9807_CTRL_STEPS;
+ 	     val < dw9807_dev->current_val + DW9807_CTRL_STEPS - 1;
+ 	     val += DW9807_CTRL_STEPS) {
+@@ -372,6 +394,8 @@ static int  __maybe_unused dw9807_vcm_resume(struct device *dev)
+ 						__func__, ret);
+ 		usleep_range(DW9807_CTRL_DELAY_US, DW9807_CTRL_DELAY_US + 10);
+ 	}
++	dw9807_dev->powered = true;
++	mutex_unlock(&dw9807_dev->lock);
+ 
+ 	return 0;
+ }
+-- 
+2.53.0
+

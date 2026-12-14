@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 78/78] rtc: s5m: wait for the S2MPU08's update
+
+After a write of its time or alarm the S2MPU08 takes longer than five
+back-to-back reads over SPEEDY to clear the update bit (its vendor
+driver waits 1 ms after setting it), so every probe logged "waiting for
+UDR update, reached max number of retries". Poll it every 100 us for up
+to 5 ms instead; as before, an update bit still set is not taken for a
+failure.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/rtc/rtc-s5m.c | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/drivers/rtc/rtc-s5m.c b/drivers/rtc/rtc-s5m.c
+index 3d3bbc8e5..defcbe394 100644
+--- a/drivers/rtc/rtc-s5m.c
++++ b/drivers/rtc/rtc-s5m.c
+@@ -253,6 +253,24 @@ static int s5m8767_wait_for_udr_update(struct s5m_rtc_info *info)
+ 	int ret, retry = UDR_READ_RETRY_CNT;
+ 	unsigned int data;
+ 
++	/*
++	 * The S2MPU08 takes longer than five reads over SPEEDY to move the
++	 * written registers into the RTC (its vendor driver waits 1 ms)
++	 */
++	if (info->device_type == S2MPU08) {
++		ret = regmap_read_poll_timeout(info->regmap,
++					       info->regs->udr_update, data,
++					       !(data & info->regs->autoclear_udr_mask),
++					       100, 5 * USEC_PER_MSEC);
++		/* As below: the update is not taken for failed */
++		if (ret == -ETIMEDOUT) {
++			dev_err(info->dev, "waiting for UDR update timed out\n");
++			ret = 0;
++		}
++
++		return ret;
++	}
++
+ 	do {
+ 		ret = regmap_read(info->regmap, info->regs->udr_update, &data);
+ 	} while (--retry && (data & info->regs->autoclear_udr_mask) && !ret);
+-- 
+2.53.0
+

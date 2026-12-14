@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 69/75] arm64: dts: gta3xlwifi: no PA thermistor zone
+Subject: [PATCH 69/78] arm64: dts: gta3xlwifi: no PA thermistor zone
 
 pa-thermal read 5-6 C below the battery and the board in a warm tablet.
 Channel 4, the vendor's "PA" NTC, is not connected to a thermistor on

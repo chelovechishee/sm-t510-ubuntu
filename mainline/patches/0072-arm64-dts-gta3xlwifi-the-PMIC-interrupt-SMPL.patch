@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 72/75] arm64: dts: gta3xlwifi: the PMIC interrupt, SMPL
+Subject: [PATCH 72/78] arm64: dts: gta3xlwifi: the PMIC interrupt, SMPL
 
 The S2MPU08's interrupt line, gpa2-0, active low with the pull-up of the
 vendor DT. The PMIC node becomes an interrupt controller for the

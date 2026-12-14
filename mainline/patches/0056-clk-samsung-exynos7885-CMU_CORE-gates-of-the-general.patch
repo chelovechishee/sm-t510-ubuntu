@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 56/75] clk: samsung: exynos7885: CMU_CORE gates of the general
+Subject: [PATCH 56/78] clk: samsung: exynos7885: CMU_CORE gates of the general
  purpose ADC
 
 The thermistors of the battery, the AP, the RF part and the board sit
