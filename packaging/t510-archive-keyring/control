@@ -1,5 +1,5 @@
 Package: t510-archive-keyring
-Version: 1
+Version: 2
 Architecture: all
 Maintainer: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
 Installed-Size: @SIZE@
@@ -7,5 +7,6 @@ Section: misc
 Priority: optional
 Homepage: https://github.com/chelovechishee/sm-t510-ubuntu
 Description: apt source and signing key of the SM-T510 Ubuntu packages
- The repository with t510-support and t510-kernel, and the key its
- packages are signed with.
+ The repository with the tablet's packages (t510-support, t510-kernel,
+ t510-desktop and the rest), and the key its packages are signed with.
+ Version 2 only adds the copyright file.
