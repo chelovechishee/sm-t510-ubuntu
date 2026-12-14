@@ -46,15 +46,15 @@ What changed between versions: [CHANGELOG.md](CHANGELOG.md).
 
 | | |
 |---|---|
-| Display | KMS (own `exynos7885-decon` driver), 1200×1920, rotation from the accelerometer, backlight |
-| GPU | Mali-G71 on upstream Panfrost + Ubuntu's Mesa, X on modesetting + glamor, DVFS 343–845 MHz |
-| Touch | own STM FTS1BA90A driver, on-screen keyboard with word suggestions in Russian and English (the phone port's engine, `t510-words-ru`), right click by long press |
+| Display | KMS (own `exynos7885-decon` driver), 1200×1920, rotation (by a button or by the accelerometer), backlight |
+| GPU | Mali-G71 on upstream Panfrost + Ubuntu's Mesa, GNOME Shell on Wayland, DVFS 343–845 MHz |
+| Touch | own STM FTS1BA90A driver, on-screen keyboard with word suggestions in Russian and English (the phone port's engine, `t510-words-ru`) |
 | Wi-Fi | Samsung SCSC (ported Samsung driver), 2.4 and 5 GHz, NetworkManager |
 | Sound | speakers: ABOX + 2×TFA9896, PipeWire, volume keys; both built-in microphones (stereo) and the headset jack with its buttons (COD3035 codec, own port) |
 | Power | CPU DVFS through ACPM, cpuidle (C2) on all 8 cores, temperatures and throttling |
 | Battery | charge level (S2MU005), charging at stock currents by the kernel driver, set again for every cable (asleep too); a charging screen with the charge in per cent while the tablet is off |
 | USB | USB-C host and device by the S2MM005 controller: flash drives, keyboards, mice, network adapters, sound cards, webcams, phones; the USB network and console to a PC, or a USB disk for it (`t510-usb-disk`) |
-| Bluetooth | Samsung SCSC (ported Samsung service, own BlueZ driver), BlueZ + blueman: pairing, BLE, music from a phone to the speakers (A2DP; tried with an iPhone) |
+| Bluetooth | Samsung SCSC (ported Samsung service, own BlueZ driver), BlueZ with GNOME's Bluetooth settings: pairing, BLE, music from a phone to the speakers (A2DP; tried with an iPhone) |
 | Cameras | rear 8 MP (S5K4HA) and front 5 MP (S5K5E9): own drivers for the receivers (CSIS) and sensors, libcamera's software ISP; GNOME Snapshot (Camera): photos at full size (8 and 5 MP), tap to focus on the rear camera, videos at 1280x720; other programs through PipeWire |
 | Other | microSD (UHS-I), clock (RTC in the PMIC over the SPEEDY bus, wakes the tablet), network printing |
 
@@ -65,59 +65,88 @@ GTK4 draws with cairo (`GSK_RENDERER=cairo`); our Mesa build with a fix
 
 ## Using the tablet
 
-The top panel, left to right:
+GNOME with the tablet's own interface (the extension `a13-phone@a13`, the
+phone port's, reworked for a tablet). The system is English; Settings ›
+Keyboard adds layouts (the image has those chosen at install).
+
+**The top bar.** On the left the clock with the date, a dot for each app
+with unread notifications, and a chip with the chip's temperature and the
+processor's load (amber from 60 °, red from 75 °). On the right the status
+icons and the battery in per cent. A tap or a pull down on the left half
+opens the notifications and the calendar, on the right half the quick
+settings. A tap on the chip opens a panel with the temperatures, memory,
+each core's load, the GPU's load and the apps using it.
+
+**The quick settings:** Wi-Fi, Bluetooth, dark style (it also changes by
+itself at sunset and sunrise), Do Not Disturb, Rotate and GNOME's other
+tiles; sliders for brightness, volume and text size. The button at the top
+opens the power menu.
+
+**The bottom edge.** Swipe up between its two buttons for the overview of
+the open windows; a longer swipe opens all apps. Swipe sideways along the
+edge for the next screen (workspace). The button at its left end opens the
+camera, the one at the right end shows or hides the keyboard. A swipe in
+from the left or right edge goes back: it closes a menu, the keyboard or a
+dialog, otherwise it is the app's Back. In the overview, swipe a window up
+to close it.
+
+**Apps and windows.** An app's window opens maximized; un-maximized it
+floats and can be dragged to a half of the screen in landscape. To hide an
+app from the list, hold its icon › Hide from apps; hidden apps are in the
+Hidden tile at the end of the list.
+
+**Turning the screen.** By default the screen turns by a button: turn the
+tablet, and a round button appears in the top-left corner for a few
+seconds; tap it to turn the screen. The Rotate tile switches between By
+button and Auto (the screen follows the tablet by itself); its menu also
+turns the screen to portrait or landscape. The speakers' left and right
+follow the screen.
+
+**The keyboard** appears when a text field is tapped. It suggests three
+words above the keys and the next word after a space, in Russian and
+English as the layout is, and corrects a mistyped word at the space
+(backspace undoes it); hold a suggestion to stop it being offered. It
+learns only word counts, kept in `~/.local/share/a13-words/learned.txt`.
+In landscape it is split into two halves for the thumbs; the square key
+between them joins them, and the one at the start of the suggestions' row
+splits them again. Tap the language key to switch the layout; hold a key for its
+variants; hold the space bar for Select All, Copy, Paste and the cursor
+keys.
+
+**The power key:**
 
 | | |
 |---|---|
-| **Applications** | the menu of all programs |
-| open windows | tap one to bring it up |
-| keyboard icon | shows or hides the on-screen keyboard (Onboard) |
-| arrow to the left | turns the screen the way you hold the tablet |
-| arrow to the right | turns the screen 90° clockwise |
-| speaker | volume |
-| battery | charge; tap it for screen brightness and the power settings |
-| CPU / GPU | temperatures: orange from 75 ° (the chip starts to slow down), red from 90 ° |
-| network | Wi-Fi networks |
-| Bluetooth | devices: search, pairing, connecting (blueman) |
-| date and time | calendar |
-| your name | lock, log out, restart, shut down |
+| short press | locks the tablet and turns the screen off; on a dark screen it lights it |
+| hold for a second | the power menu: Power Off, Restart, Log Out |
 
-Turning the screen restarts the desktop: save your work first, open windows
-close. The dock at the bottom (it steps aside when a window covers it):
-show the desktop, terminal, home folder, browser, search for programs,
-folders.
+On battery the tablet goes to sleep after 5 minutes without a touch, on the
+charger it stays awake; the screen goes off after 3 minutes.
 
-The camera is GNOME Snapshot (Camera, in the dash and the bottom bar):
-Photo or Video above the button at the bottom, the switch between the
-cameras beside it; photos go to Pictures/Camera, videos to Videos/Camera.
-Tap the picture to focus the rear camera there (the square turns yellow
-when it is sharp, red when nothing could be focused); the exposure follows
-the same point. A photo takes the full sensor (3264x2448 at the back,
-2592x1944 at the front) and is ready a second or two after the shutter
-(a spinner on the thumbnail meanwhile); the viewfinder shows its middle
-in 16:9.
+**The lock screen.** Swipe up for the PIN pad (ABC for a password with
+letters). Notifications show there with their text; a tap opens one.
+**Face unlock** is set up in Settings › Face and Unlock: add the two model
+files it asks for, then your face. The front camera then looks while the
+PIN pad is open (turn your head a little); after a restart, once a day and
+after a few failed tries the PIN is needed. On the same page, Stay on while
+I look keeps the screen on while you look at it.
 
-The power key:
+**The camera** is GNOME Snapshot (Camera, in the dash and on the bottom
+edge): Photo or Video above the button at the bottom, the switch between
+the cameras beside it; photos go to Pictures/Camera, videos to
+Videos/Camera. Tap the picture to focus the rear camera there (the square
+turns yellow when it is sharp, red when nothing could be focused); the
+exposure follows the same point. A photo takes the full sensor (3264x2448
+at the back, 2592x1944 at the front) and is ready a second or two after
+the shutter; the viewfinder shows its middle in 16:9.
 
-| | |
-|---|---|
-| short press | locks the tablet, turns the screen off and puts it to sleep; the next press wakes it to the lock screen |
-| hold 1–3 s, then release | screenshot: saved to Pictures/Screenshots and copied, ready to paste |
-| hold 3 s | the power dialog (log out, restart, shut down) |
+Settings › Battery shows which apps used the battery.
 
 Plugging a charger into a tablet that is off no longer starts the system:
 after Samsung's battery icon comes a charging screen with the charge in per
 cent. A press of the power key turns that screen on again, holding the key
 for a moment and a half starts the system; unplugging the charger turns the
 tablet off. Shutting down while the tablet charges leads to the same screen.
-
-On the touch screen: hold a finger still for a moment for a right click;
-desktop icons open with one tap. There is no mouse pointer: a small dot
-shows where the finger is. The on-screen keyboard suggests words above its
-keys, in Russian and English as the layout is, and corrects a mistyped
-word when the space is tapped (backspace undoes it); a tap on a suggestion
-types it. It learns only word counts, kept in
-`~/.local/share/a13-words/learned.txt`.
 
 The USB-C port takes USB devices through an OTG adapter or a C-to-C cable;
 the tablet powers them. A phone on a C-to-C cable usually becomes the host
@@ -134,8 +163,8 @@ device such as a microSD card works too); `t510-usb-disk --off` brings the
 USB network and console back. While the disk is shared they are off, and the
 tablet stays awake: the power key only locks it and turns the screen off.
 
-A terminal (and a login on the console or over ssh) starts with a short
-report: version, boot time, last login, battery, memory, disks and
+The terminal (Ptyxis), and a login on the console or over ssh, starts with
+a short report: version, boot time, last login, battery, memory, disks and
 temperatures. `touch ~/.hushlogin` hides it.
 
 ## How it fits together
@@ -319,7 +348,7 @@ What the version numbers mean and how updates are made:
   the PC an address over DHCP; SSH with keys only. Console on `/dev/ttyACM0`
   (`scripts/acm.py`); on the PC install `configs/70-t510-console.rules` so that
   ModemManager leaves it alone.
-- Wi-Fi: the network icon on the panel, or `wifi-add` on the console.
+- Wi-Fi: the quick settings' Wi-Fi tile, or `wifi-add` on the console.
 - If a boot does not reach `multi-user.target` (the `boot-ok` service did not
   remove the `/.boot-attempt` mark), the next one stops in the busybox shell of
   the initramfs: RNDIS + telnet without a password, the Ubuntu root at
@@ -333,11 +362,13 @@ What the version numbers mean and how updates are made:
   of bring-up stages 0/1.
 - `initramfs/init` — boots Ubuntu, rescue mode, the charging screen.
 - `overlay/` — the files of the package `t510-support` (services, udev rules,
-  the Xfce defaults kept for `t510-desktop xfce`); `packaging/` — the
+  settings); `desktop/` — GNOME's (`t510-desktop` and its modules, the
+  extension `a13-phone@a13`); `tools/` — programs of our own (the charging
+  screen, `speaker-sides`); `packaging/` — the
   packages' control files and install scripts, and the builds of the
   Ubuntu packages we patch (mutter, Settings, Snapshot, Resources, Mesa);
   `image/` — files only the system image gets (they change on the tablet:
-  rotation, hardware name; the first start's account setup and language
+  the hardware name; the first start's account setup and language
   packs);
   `scripts/` — packages, the apt repository, building and seeding the system
   image, firmware, helpers.

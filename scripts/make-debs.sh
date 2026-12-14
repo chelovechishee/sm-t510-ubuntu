@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the packages of the apt repository in out/debs/ (docs/maintenance.md):
-#   t510-support          overlay/ and the programs of tools/; the version is
+#   t510-support          overlay/ and tools/speaker-sides.c; the version is
 #                         the top one of CHANGELOG.md
 #   t510-kernel           mainline/out/boot-mainline.img and t510-boot-image
 #                         (the way back to a kernel that came up); the
@@ -51,7 +51,8 @@
 # Install them on your own tablet to test them: scripts/publish.sh then
 # publishes exactly these files.
 #
-# Needs: dpkg-deb, the arm64 cross compiler and libsystemd (the word engine)
+# Needs: dpkg-deb, the arm64 cross compiler and libsystemd (the word engine,
+# speaker-sides)
 #   sudo apt install gcc-aarch64-linux-gnu libsystemd-dev:arm64
 # and the repository's key in packaging/t510-archive-keyring/ (docs/maintenance.md,
 # "The signing key"; T510_KEYRING=file for another one).
@@ -113,7 +114,7 @@ if [ "$CHECK" = 1 ]; then
 		t510-words-ru_"$WORDS_VERSION"_arm64; do
 		ls "$O"/$p.deb >/dev/null 2>&1 || die "no $p.deb in $O: run scripts/make-debs.sh"
 	done
-	n=$(find "$T/overlay" "$T/desktop" "$T/updates" "$T/packaging" "$T/face/overlay" "$T/face/engine" \
+	n=$(find "$T/overlay" "$T/tools/speaker-sides.c" "$T/desktop" "$T/updates" "$T/packaging" "$T/face/overlay" "$T/face/engine" \
 		"$T/words" "$BOOT" -type f -newer "$(ls -tr "$O"/t510-*.deb | head -n1)" -print -quit)
 	[ -z "$n" ] || die "the packages in $O are older than ${n#"$T"/}: run scripts/make-debs.sh"
 	# built with the repository's key, not a test one (T510_KEYRING)
@@ -160,6 +161,10 @@ S=$W/t510-support
 mkdir -p "$S"
 cp -a "$T/overlay/." "$S/"
 find "$S" -name __pycache__ -prune -exec rm -rf {} +
+# the speakers' sides in the desktop session (t510-speaker-sides.service)
+"$CC" -O2 -s -Wall -mcpu=cortex-a73.cortex-a53 -o "$W/speaker-sides" "$T/tools/speaker-sides.c" -lsystemd ||
+	die "tools/speaker-sides.c does not build: sudo apt install libsystemd-dev:arm64"
+install -D -m 755 "$W/speaker-sides" "$S/usr/libexec/t510/speaker-sides"
 mkdir -p "$S/DEBIAN"
 # every file in /etc is the owner's to change: dpkg asks before replacing it
 (cd "$S" && find etc -type f | sort | sed 's|^|/|') > "$S/DEBIAN/conffiles"

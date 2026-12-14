@@ -85,14 +85,18 @@ configure | abort-upgrade | abort-deconfigure | abort-remove)
 		# order, so an owner's file in /etc/sysctl.d still wins
 		systemctl restart systemd-sysctl.service >/dev/null 2>&1 || true
 		# the user units' drop-ins (oomd avoids the session plumbing) in
-		# the running sessions too
+		# the running sessions too, and the speakers' sides in a desktop
+		# session already open (0.15.0; it starts with the next ones)
 		for r in /run/user/[0-9]*; do
 			uid=${r##*/}
 			[ -S "$r/bus" ] && systemctl --quiet is-active "user@$uid.service" || continue
 			name=$(id -nu "$uid" 2>/dev/null) || continue
 			timeout 20 runuser -u "$name" -- env XDG_RUNTIME_DIR="$r" \
 				DBUS_SESSION_BUS_ADDRESS="unix:path=$r/bus" \
-				systemctl --user daemon-reload >/dev/null 2>&1 || true
+				sh -c 'systemctl --user daemon-reload
+					! systemctl --user --quiet is-active graphical-session.target ||
+					systemctl --user --no-block start t510-speaker-sides.service' \
+				>/dev/null 2>&1 || true
 		done
 		udevadm control --reload-rules >/dev/null 2>&1 || true
 		# sshd_config.d: a reload keeps the open sessions
