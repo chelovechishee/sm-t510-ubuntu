@@ -2,8 +2,7 @@
 # t510-support: before its files are unpacked
 set -e
 
-# gcr's prompter D-Bus services start our wrapper instead (tools/nograb.c):
-# gcr's own files move aside, D-Bus reads only *.service
+# Ubuntu's files that ours replace move aside
 divert() {
 	dpkg-divert --package t510-support --rename --divert "$1.distrib" --add "$1" >/dev/null
 }
@@ -54,11 +53,41 @@ dpkg-maintscript-helper rm_conffile /etc/udev/rules.d/60-persistent-v4l.rules 0.
 # GNOME is the desktop from 0.14.0: the pin that kept it out goes
 # (preferences.d/t510-gnome keeps only Ubuntu's session out)
 dpkg-maintscript-helper rm_conffile /etc/apt/preferences.d/no-gnome 0.14.0~ t510-support -- "$@"
+# Xfce, LightDM and Onboard are no longer the tablet's (0.15.0): their
+# settings of ours go, unless their owner changed them (then they stay as
+# *.dpkg-bak). The prior version is 0.15.0 itself: the owner's tablet runs
+# its test builds, which still had them
+XFCE_CONFFILES="\
+	/etc/lightdm/lightdm-gtk-greeter.conf.d/50-t510.conf \
+	/etc/lightdm/lightdm.conf.d/50-t510.conf \
+	/etc/sudoers.d/t510-rotate \
+	/etc/xdg/autostart/t510-longpress.desktop \
+	/etc/xdg/autostart/t510-migrate-user.desktop \
+	/etc/xdg/autostart/t510-onboard.desktop \
+	/etc/xdg/autostart/t510-powerkey.desktop \
+	/etc/xdg/xdg-xfce/autostart/ayatana-indicator-application.desktop \
+	/etc/xdg/xdg-xfce/autostart/geoclue-demo-agent.desktop \
+	/etc/xdg/xdg-xfce/autostart/org.gnome.Evolution-alarm-notify.desktop \
+	/etc/xdg/xdg-xfce/autostart/print-applet.desktop \
+	/etc/xdg/xdg-xfce/autostart/spice-vdagent.desktop \
+	/etc/xdg/xdg-xfce/autostart/update-notifier.desktop \
+	/etc/xdg/xdg-xfce/autostart/xfce4-screensaver.desktop \
+	/etc/xdg/xdg-xfce/mimeapps.list \
+	/etc/xdg/xdg-xfce/xfce4/helpers.rc \
+	/etc/xdg/xdg-xfce/xfce4/panel/default.xml \
+	/etc/xdg/xdg-xfce/xfce4/xfconf/xfce-perchannel-xml/keyboard-layout.xml \
+	/etc/xdg/xdg-xfce/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml \
+	/etc/xdg/xdg-xfce/xfce4/xfconf/xfce-perchannel-xml/xfce4-power-manager.xml \
+	/etc/xdg/xdg-xfce/xfce4/xfconf/xfce-perchannel-xml/xfce4-session.xml \
+	/etc/xdg/xdg-xfce/xfce4/xfconf/xfce-perchannel-xml/xfce4-terminal.xml \
+	/etc/xdg/xdg-xfce/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml \
+	/etc/xdg/xdg-xfce/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml"
+for f in $XFCE_CONFFILES; do
+	dpkg-maintscript-helper rm_conffile "$f" 0.15.0 t510-support -- "$@"
+done
 
 case $1 in
 install | upgrade)
-	divert /usr/share/dbus-1/services/org.gnome.keyring.SystemPrompter.service
-	divert /usr/share/dbus-1/services/org.gnome.keyring.PrivatePrompter.service
 	for m in $MOTD; do
 		divert "/etc/update-motd.d/$m"
 	done

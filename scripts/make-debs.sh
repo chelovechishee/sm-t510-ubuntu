@@ -51,8 +51,8 @@
 # Install them on your own tablet to test them: scripts/publish.sh then
 # publishes exactly these files.
 #
-# Needs: dpkg-deb, the arm64 cross compiler, the arm64 X libraries and libsystemd
-#   sudo apt install gcc-aarch64-linux-gnu libx11-dev:arm64 libxi-dev:arm64 libxtst-dev:arm64 libsystemd-dev:arm64
+# Needs: dpkg-deb, the arm64 cross compiler and libsystemd (the word engine)
+#   sudo apt install gcc-aarch64-linux-gnu libsystemd-dev:arm64
 # and the repository's key in packaging/t510-archive-keyring/ (docs/maintenance.md,
 # "The signing key"; T510_KEYRING=file for another one).
 #
@@ -113,8 +113,8 @@ if [ "$CHECK" = 1 ]; then
 		t510-words-ru_"$WORDS_VERSION"_arm64; do
 		ls "$O"/$p.deb >/dev/null 2>&1 || die "no $p.deb in $O: run scripts/make-debs.sh"
 	done
-	n=$(find "$T/overlay" "$T/desktop" "$T/updates" "$T/packaging" "$T/face/overlay" "$T/face/engine" "$T/tools/longpress.c" \
-		"$T/tools/nograb.c" "$T/tools/noblank.c" "$T/words" "$BOOT" -type f -newer "$(ls -tr "$O"/t510-*.deb | head -n1)" -print -quit)
+	n=$(find "$T/overlay" "$T/desktop" "$T/updates" "$T/packaging" "$T/face/overlay" "$T/face/engine" \
+		"$T/words" "$BOOT" -type f -newer "$(ls -tr "$O"/t510-*.deb | head -n1)" -print -quit)
 	[ -z "$n" ] || die "the packages in $O are older than ${n#"$T"/}: run scripts/make-debs.sh"
 	# built with the repository's key, not a test one (T510_KEYRING)
 	[ -f "$P/t510-archive-keyring/t510-archive-keyring.gpg" ] &&
@@ -157,16 +157,9 @@ mkdir -p "$O"
 
 # --- t510-support
 S=$W/t510-support
-mkdir -p "$S/usr/libexec/t510"
+mkdir -p "$S"
 cp -a "$T/overlay/." "$S/"
 find "$S" -name __pycache__ -prune -exec rm -rf {} +
-"$CC" -O2 -o "$S/usr/libexec/t510/longpress" "$T/tools/longpress.c" -lX11 -lXi -lXtst -lXfixes -lXext -lm ||
-	die "longpress does not link: sudo apt install libx11-dev:arm64 libxi-dev:arm64 libxtst-dev:arm64 libxfixes-dev:arm64 libxext-dev:arm64"
-"$CC" -O2 -shared -fPIC -o "$S/usr/libexec/t510/nograb.so" "$T/tools/nograb.c"
-"$CC" -O2 -shared -fPIC -o "$S/usr/libexec/t510/noblank.so" "$T/tools/noblank.c"
-aarch64-linux-gnu-strip "$S"/usr/libexec/t510/{longpress,nograb.so,noblank.so}
-chmod 644 "$S"/usr/libexec/t510/{nograb,noblank}.so
-chmod 440 "$S/etc/sudoers.d/t510-rotate"
 mkdir -p "$S/DEBIAN"
 # every file in /etc is the owner's to change: dpkg asks before replacing it
 (cd "$S" && find etc -type f | sort | sed 's|^|/|') > "$S/DEBIAN/conffiles"

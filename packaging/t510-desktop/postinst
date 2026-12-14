@@ -23,11 +23,10 @@ undivert_chrome() {
 case $1 in
 configure)
 	undivert_chrome
-	# the first install: GDM and GNOME from the next start (an upgrade
-	# keeps what its owner chose with t510-desktop gnome|xfce)
+	# the first install: GDM and GNOME from the next start
 	if [ -z "$2" ]; then
 		/usr/sbin/t510-desktop gnome || echo "t510-desktop: could not switch to GNOME; run: sudo t510-desktop gnome"
-		echo "t510-desktop: GNOME starts at the next restart of the tablet; the way back is: sudo t510-desktop xfce"
+		echo "t510-desktop: GNOME starts at the next restart of the tablet"
 	fi
 	# the shell's CPU floor and memory protection (0.14.1) in the running
 	# session too, as far as they can be: the system's and the user's

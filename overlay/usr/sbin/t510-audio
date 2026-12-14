@@ -28,7 +28,7 @@ EVIOCGSW = 0x8000451B | (8 << 16)
 # (0, 12, 20 dB) but works: the room noise comes out 1.7-2x (+5-6 dB) above
 # boost 2, about 26 dB, and with the ADC at its +12 dB maximum speech peaks
 # reach about -5 dBFS. The rest is software gain on the PipeWire source
-# (migrate-user, 0.11.0).
+# (its volume; Xfce's accounts got 1.26 once, 0.11.0 to 0.15.0).
 CAPTURE = [
     ("ABOX NSRC0", "UAIF0"),
     ("MIC1 Boost Volume", "3"),

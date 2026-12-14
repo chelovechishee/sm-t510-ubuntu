@@ -62,7 +62,21 @@ Test builds for the owner's tablet.
   Settings). GNOME Web joins the dash's default favourites; a dash
   someone already arranged stays as it is. `scripts/build-image.sh` no
   longer needs root. Tablets that were already installed keep what they
-  have; t510-support no longer pulls in Onboard's data.
+  have.
+- The rest of Xfce's time is gone from our packages too: t510-support no
+  longer has the settings and helpers of Xfce, LightDM and Onboard (the
+  Xfce panel and its defaults, Onboard's start and keyboard button, the
+  power key, right click by holding and screen rotation programs of the
+  Xfce session, the login screen's X server setup, the password window's
+  workaround for Onboard) and no longer needs Onboard's data or the X11
+  libraries. The update removes those files unless their owner changed
+  them, so Onboard, Xfce and GNOME Terminal can now be removed with apt
+  without taking any of the tablet's packages along. `t510-desktop xfce`,
+  the way back to Xfce, is gone.
+- The terminal is Ptyxis, as on the phone, in place of GNOME Terminal:
+  t510-desktop installs it, the image has it, and the update puts it in
+  GNOME Terminal's place in the dash if that was there. GNOME Terminal
+  stays installed until its owner removes it.
 - The internal storage is faster: the kernel runs the eMMC in the mode
   Android uses (HS400; before, HS200).
 - A microSD card runs at its UHS speed when the card can; before, every

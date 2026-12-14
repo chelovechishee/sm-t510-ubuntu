@@ -12,7 +12,7 @@
 # While the disk is shared, the USB network (172.16.42.1) and the console
 # (ttyGS0) are off: one USB port, one gadget. The tablet stays awake until
 # --off: sleep is inhibited, and the power key only locks it and turns the
-# screen off (t510-powerkey).
+# screen off (the Shell's power key, a13-phone@a13).
 set -e
 
 CFS=/sys/kernel/config

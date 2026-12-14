@@ -22,7 +22,7 @@ x11-xserver-utils
 # installs Google's deb, README.md), a terminal, text, pictures, documents,
 # videos, a calculator, clocks, archives
 epiphany-browser
-gnome-terminal
+ptyxis
 gnome-text-editor
 loupe
 papers

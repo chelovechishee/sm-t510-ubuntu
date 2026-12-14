@@ -145,7 +145,7 @@ in_root apt-get -y upgrade
 # shellcheck disable=SC2086
 in_root apt-get -y install $PACKAGES
 
-# the files of the image only (written on the tablet later: rotation,
+# the files of the image only (the speakers' channel order, the
 # hardware name; the first start's steps), then our packages as the apt
 # repository has them (scripts/make-debs.sh): root-owned, existing
 # directories left as they are

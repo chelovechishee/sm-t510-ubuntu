@@ -105,10 +105,11 @@ find "$R/root" -mindepth 1 -maxdepth 1 ! -name .bashrc ! -name .profile -exec rm
 rm -rf "$R"/var/lib/AccountsService/users/* "$R"/var/lib/AccountsService/icons/* \
 	"$R"/var/lib/lightdm-data/* "$R"/var/lib/sudo/lectured/*
 [ -d "$R/var/lib/lightdm" ] && find "$R/var/lib/lightdm" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-rm -f "$R"/etc/lightdm/lightdm.conf.d/60-t510-rotate-autologin.conf
+# what Xfce's rotation (t510-rotate, up to 0.15.0) wrote for Xorg and LightDM
+rm -f "$R"/etc/lightdm/lightdm.conf.d/60-t510-rotate-autologin.conf "$R"/var/lib/t510/rotation \
+	"$R"/etc/X11/t510/kms.conf "$R"/etc/X11/t510/fbdev.conf "$R"/etc/X11/xorg.conf.d/30-t510-touch.conf
 # GDM: the automatic login of the removed account (t510-login-setup sets it
-# for the new tablet's one), what its greeter kept (the screen's layout
-# stays: t510-rotate writes it)
+# for the new tablet's one), what its greeter kept
 [ -f "$R/etc/gdm3/custom.conf" ] && sed -i -e 's/^AutomaticLoginEnable=.*/AutomaticLoginEnable=False/' \
 	-e '/^AutomaticLogin=/d' -e '/^TimedLogin/d' "$R/etc/gdm3/custom.conf"
 rm -rf "$R"/var/lib/gdm3/.cache "$R"/var/lib/gdm3/.local/share/gnome-shell \
@@ -117,8 +118,7 @@ rm -rf "$R"/var/lib/gdm3/.cache "$R"/var/lib/gdm3/.local/share/gnome-shell \
 # Settings (the person adds their own)
 rm -rf "$R"/var/lib/a13-face/*
 # this tablet's boot images and Samsung's recovery (t510-boot-image keeps
-# them per tablet), the marks of its first start; the screen's rotation
-# comes from image/ again
+# them per tablet), the marks of its first start
 find "$R/var/lib/t510" -mindepth 1 -maxdepth 1 ! -name desktop-installed -exec rm -rf {} + 2>/dev/null || true
 
 # networks, keys, pairings, printers, the Ubuntu Pro token
@@ -228,8 +228,7 @@ rm -rf "$R"/opt/* "$R/mnt/android-vendor" "$R/snap" "$R/var/snap" \
 rm -rf "$R"/usr/local/bin/* "$R"/usr/local/sbin/*
 [ -e "$R/usr/bin/firefox" ] || rm -rf "$R/etc/firefox"
 # what purged packages left behind ("directory not empty" in the log): gdb's
-# bytecode of the old Python 3.12 (/etc/lightdm and /etc/xdg/xdg-xfce stay:
-# t510-support still has its files there, for "t510-desktop xfce")
+# bytecode of the old Python 3.12
 [ -e "$R/usr/bin/gdb" ] || rm -rf "$R/usr/share/gdb/python"
 
 # Samsung firmware: none in the image. t510-support links the audio DSP files to
@@ -237,7 +236,7 @@ rm -rf "$R"/usr/local/bin/* "$R"/usr/local/sbin/*
 # (scripts/seed-image.sh) or t510-firmware-fetch
 rm -f "$R"/usr/lib/firmware/calliope_*.bin "$R"/usr/lib/firmware/exynos7885_acpm_fvp.fw
 
-# the files of the image only (written on the tablet later: rotation,
+# the files of the image only (the speakers' channel order, the
 # hardware name; the first start's steps), then our packages as the apt
 # repository has them (scripts/make-debs.sh). On a 0.7.0 system t510-support's preinst moves its
 # old files away; what someone had changed it keeps as *.t510-0.7.0, and an
@@ -279,9 +278,6 @@ mkdir -p "$R/etc/systemd/system-preset"
 	systemctl --root="$R" list-unit-files --type=service,socket,timer,path \
 		--state=disabled --no-legend | awk '{ print "disable " $1 }'
 } > "$R/etc/systemd/system-preset/80-t510-image.preset"
-
-# the screen upright (portrait); the rotation files of image/ are its
-in_root /usr/sbin/t510-rotate refresh
 
 # English, US keyboard, UTC; the installer's cloud-init seed may change them.
 # debconf first: the packages write these files from its answers again on

@@ -24,6 +24,38 @@ dpkg-maintscript-helper rm_conffile /etc/udev/rules.d/60-persistent-v4l.rules 0.
 # GNOME is the desktop from 0.14.0: the pin that kept it out goes
 # (preferences.d/t510-gnome keeps only Ubuntu's session out)
 dpkg-maintscript-helper rm_conffile /etc/apt/preferences.d/no-gnome 0.14.0~ t510-support -- "$@"
+# Xfce, LightDM and Onboard are no longer the tablet's (0.15.0): their
+# settings of ours go, unless their owner changed them (then they stay as
+# *.dpkg-bak). The prior version is 0.15.0 itself: the owner's tablet runs
+# its test builds, which still had them
+XFCE_CONFFILES="\
+	/etc/lightdm/lightdm-gtk-greeter.conf.d/50-t510.conf \
+	/etc/lightdm/lightdm.conf.d/50-t510.conf \
+	/etc/sudoers.d/t510-rotate \
+	/etc/xdg/autostart/t510-longpress.desktop \
+	/etc/xdg/autostart/t510-migrate-user.desktop \
+	/etc/xdg/autostart/t510-onboard.desktop \
+	/etc/xdg/autostart/t510-powerkey.desktop \
+	/etc/xdg/xdg-xfce/autostart/ayatana-indicator-application.desktop \
+	/etc/xdg/xdg-xfce/autostart/geoclue-demo-agent.desktop \
+	/etc/xdg/xdg-xfce/autostart/org.gnome.Evolution-alarm-notify.desktop \
+	/etc/xdg/xdg-xfce/autostart/print-applet.desktop \
+	/etc/xdg/xdg-xfce/autostart/spice-vdagent.desktop \
+	/etc/xdg/xdg-xfce/autostart/update-notifier.desktop \
+	/etc/xdg/xdg-xfce/autostart/xfce4-screensaver.desktop \
+	/etc/xdg/xdg-xfce/mimeapps.list \
+	/etc/xdg/xdg-xfce/xfce4/helpers.rc \
+	/etc/xdg/xdg-xfce/xfce4/panel/default.xml \
+	/etc/xdg/xdg-xfce/xfce4/xfconf/xfce-perchannel-xml/keyboard-layout.xml \
+	/etc/xdg/xdg-xfce/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml \
+	/etc/xdg/xdg-xfce/xfce4/xfconf/xfce-perchannel-xml/xfce4-power-manager.xml \
+	/etc/xdg/xdg-xfce/xfce4/xfconf/xfce-perchannel-xml/xfce4-session.xml \
+	/etc/xdg/xdg-xfce/xfce4/xfconf/xfce-perchannel-xml/xfce4-terminal.xml \
+	/etc/xdg/xdg-xfce/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml \
+	/etc/xdg/xdg-xfce/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml"
+for f in $XFCE_CONFFILES; do
+	dpkg-maintscript-helper rm_conffile "$f" 0.15.0 t510-support -- "$@"
+done
 
 case $1 in
 configure | abort-upgrade | abort-deconfigure | abort-remove)
@@ -70,16 +102,25 @@ configure | abort-upgrade | abort-deconfigure | abort-remove)
 		# when it is done or the GNOME trial is still installed)
 		systemctl --no-block start t510-desktop-install.service >/dev/null 2>&1 || true
 	fi
-	# the rotation's files (Xorg, touch, speaker channels) are the tablet's
-	# own and change with it; a system without them gets the current ones
-	for f in /etc/X11/t510/kms.conf /etc/X11/t510/fbdev.conf \
-		/etc/X11/xorg.conf.d/30-t510-touch.conf \
-		/etc/pipewire/pipewire.conf.d/t510-audio.conf; do
-		if [ ! -e "$f" ]; then
-			/usr/sbin/t510-rotate refresh || true
-			break
+	# up to 0.15.0's test builds: gcr's password prompter ran through
+	# our wrapper for Onboard (tools/nograb.c, a diversion of its D-Bus
+	# services); GNOME Shell asks for passwords itself, gcr's files come
+	# back. What t510-rotate wrote for Xorg and LightDM goes with it (the
+	# speakers' channel order, /etc/pipewire/pipewire.conf.d/t510-audio.conf,
+	# stays)
+	for d in /usr/share/dbus-1/services/org.gnome.keyring.SystemPrompter.service \
+		/usr/share/dbus-1/services/org.gnome.keyring.PrivatePrompter.service; do
+		if [ "$(dpkg-divert --listpackage "$d")" = t510-support ]; then
+			dpkg-divert --package t510-support --rename --remove "$d" >/dev/null
 		fi
 	done
+	if [ -n "${2:-}" ] && dpkg --compare-versions "$2" le-nl 0.15.0; then
+		rm -f /etc/X11/t510/kms.conf /etc/X11/t510/fbdev.conf \
+			/etc/X11/xorg.conf.d/30-t510-touch.conf \
+			/etc/lightdm/lightdm.conf.d/60-t510-rotate-autologin.conf \
+			/var/lib/t510/rotation
+		rmdir /etc/X11/t510 2>/dev/null || true
+	fi
 	;;
 esac
 exit 0

@@ -179,8 +179,8 @@ we build carry no Samsung code.
 ## Building
 
 You need: Linux on a PC, `aarch64-linux-gnu-gcc`, `make`, `git`, `curl`,
-`mkbootimg`, `heimdall`, `zstd`, `debugfs` (e2fsprogs), `dpkg-deb`, the arm64 X
-libraries for `tools/` (`libx11-dev:arm64 libxi-dev:arm64 libxtst-dev:arm64`);
+`mkbootimg`, `heimdall`, `zstd`, `debugfs` (e2fsprogs), `dpkg-deb`,
+`libsystemd-dev:arm64` for the word engine;
 for the system image on x86 also `qemu-user` with binfmt for arm64
 (`qemu-user-binfmt`) and `uidmap` (subordinate ids in `/etc/subuid` and
 `/etc/subgid`, which Ubuntu gives every user): `build-image.sh` needs no root.
@@ -343,8 +343,7 @@ What the version numbers mean and how updates are made:
   the phone port's update mechanism (`phone/`) and its settings of it
   (`overlay/`); `face/` — face unlock; `words/` — the tablet's copy of the
   phone port's word engine for the keyboard (`phone/`, `sync-words.sh`).
-- `tools/` — our programs (`longpress.c`, `nograb.c`, `noblank.c`,
-  `charger.c` for the initramfs) and
+- `tools/` — our programs (`charger.c` for the initramfs) and
   development tools (SPEEDY, ACPM, DSI, ASoC); `tools/gpu/` — GLES tests.
 - `gpu/` — the Mesa patch for derivatives on the G71 and a Mesa build to test it.
 

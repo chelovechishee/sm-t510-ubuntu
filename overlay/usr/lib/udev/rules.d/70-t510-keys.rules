@@ -1,2 +1,3 @@
-# SM-T510 hardware keys (power, volume) readable by the seat user for t510-powerkey
+# SM-T510 hardware keys (power, volume) readable by the seat user (for Xfce's
+# t510-powerkey up to 0.15.0; GNOME reads them through logind)
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="gpio-keys", TAG+="uaccess"

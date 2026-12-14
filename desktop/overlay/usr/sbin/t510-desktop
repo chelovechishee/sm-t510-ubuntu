@@ -1,5 +1,5 @@
 #!/bin/sh
-# t510-desktop: which desktop the SM-T510 starts, GNOME or Xfce.
+# t510-desktop: the SM-T510 starts GNOME with GDM.
 #
 #   t510-desktop status   the display manager and each account's session
 #   t510-desktop gnome    GDM and GNOME (t510-desktop's postinst does this
@@ -8,13 +8,11 @@
 #                         screen, which asks for the PIN, as the phone port
 #                         does (the session locks itself before its first
 #                         frame, a13-phone@a13)
-#   t510-desktop xfce     LightDM and Xfce, as before 0.14.0 (the way back;
-#                         GNOME stays installed: "t510-desktop gnome" again)
 #
-# Both take effect at the next start of the tablet: the desktop that runs
+# It takes effect at the next start of the tablet: the desktop that runs
 # now is left alone. For every account (uid 1000 and up, with a login
-# shell) the session is set in AccountsService, which both GDM (Session)
-# and LightDM (XSession) read. The display manager: debconf's
+# shell) the session is set in AccountsService (Session for GDM, XSession
+# as LightDM read it before 0.15.0). The display manager: debconf's
 # shared/default-x-display-manager, /etc/X11/default-display-manager and
 # systemd's display-manager.service, the three places Debian's display
 # managers keep in step.
@@ -97,16 +95,10 @@ gnome)
 	for u in $(accounts); do usermod -a -G video "$u"; done
 	[ "$(accounts | grep -c .)" = 1 ] && set_autologin "$(accounts)" true
 	;;
-xfce)
-	[ "$(id -u)" = 0 ] || die "run it with sudo"
-	[ -f /usr/share/xsessions/xfce.desktop ] || die "Xfce is not installed"
-	set_dm lightdm /usr/sbin/lightdm lightdm.service
-	for u in $(accounts); do set_session "$u" xfce; done
-	# GDM's automatic login (LightDM keeps its own setting)
-	for u in $(accounts); do set_autologin "$u" false; done
-	;;
 *)
-	die "usage: t510-desktop status | gnome | xfce"
+	# (Xfce, the way back up to 0.15.0's test builds, is gone: t510-support
+	# no longer has its settings for the tablet)
+	die "usage: t510-desktop status | gnome"
 	;;
 esac
 echo "t510-desktop: $1 from the next start of the tablet"

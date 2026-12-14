@@ -15,6 +15,9 @@
 # keys, and GTK's print preview by Atril (gone with Xfce).
 # Step 3 (0.15.0): Xfce's camera program, t510-camera, is gone (GNOME's
 # camera is Snapshot): it leaves the dash's favourites, if it was there.
+# Step 4 (0.15.0): the terminal is Ptyxis, as on the phone port: GNOME
+# Terminal's place in the dash goes to it, if it was there and Ptyxis is
+# installed (t510-desktop depends on it).
 set -u
 STATE=${XDG_STATE_HOME:-$HOME/.local/state}/t510
 
@@ -68,13 +71,33 @@ step3() {
 		echo "t510: org.gnome.shell favorite-apps: t510-camera.desktop removed"
 }
 
+step4() {
+	[ -f /usr/share/applications/org.gnome.Ptyxis.desktop ] || return 0
+	fav=$(gsettings get org.gnome.shell favorite-apps 2>/dev/null) || return 0
+	case $fav in
+	*"'org.gnome.Terminal.desktop'"*) ;;
+	*) return 0 ;;
+	esac
+	# in its place; once only, if Ptyxis is there already
+	case $fav in
+	*"'org.gnome.Ptyxis.desktop'"*)
+		new=$(printf '%s\n' "$fav" | sed "s/'org\.gnome\.Terminal\.desktop', //; s/, 'org\.gnome\.Terminal\.desktop'//; s/'org\.gnome\.Terminal\.desktop'//") ;;
+	*)
+		new=$(printf '%s\n' "$fav" | sed "s/'org\.gnome\.Terminal\.desktop'/'org.gnome.Ptyxis.desktop'/") ;;
+	esac
+	gsettings set org.gnome.shell favorite-apps "$new" &&
+		echo "t510: org.gnome.shell favorite-apps: GNOME Terminal -> Ptyxis"
+}
+
 # Steps 1 and 2 undo what Xfce wrote: an account that never ran Xfce (one
 # of a new install, which has GNOME only) has nothing of it, and they are
 # only marked done
 XFCE=${XDG_CONFIG_HOME:-$HOME/.config}/xfce4
-for n in 1 2 3; do
+# (step 4 waits for Ptyxis: not marked done without it)
+for n in 1 2 3 4; do
 	[ -e "$STATE/gnome-from-xfce-$n" ] && continue
-	if [ "$n" = 3 ] || [ -d "$XFCE" ]; then
+	[ "$n" = 4 ] && [ ! -f /usr/share/applications/org.gnome.Ptyxis.desktop ] && continue
+	if [ "$n" -ge 3 ] || [ -d "$XFCE" ]; then
 		step$n
 	fi
 	mkdir -p "$STATE" && : > "$STATE/gnome-from-xfce-$n"

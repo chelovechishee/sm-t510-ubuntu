@@ -1,7 +1,7 @@
 #!/bin/bash
 # The greeting of a terminal: what this is, where it comes from, and how the
 # tablet is doing. /etc/profile.d/t510-greeting.sh runs it for login shells:
-# the console, ssh and xfce4-terminal. ~/.hushlogin turns it off.
+# the console, ssh and a terminal of the desktop. ~/.hushlogin turns it off.
 # Box and block characters only from the console font (no rounded corners).
 REPO=https://github.com/chelovechishee/sm-t510-ubuntu
 BAT=/sys/class/power_supply/s2mu005-fuel-gauge

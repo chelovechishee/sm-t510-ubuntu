@@ -3,14 +3,15 @@ Version: @VERSION@
 Architecture: arm64
 Maintainer: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
 Installed-Size: @SIZE@
-Depends: gstreamer1.0-libcamera, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, hunspell-en-us, libc6, libcamera-ipa (>= 0.7.0-1ubuntu2+t510.6), libcamera0.7 (>= 0.7.0-1ubuntu2+t510.6), libgstreamer1.0-0, libgtk-3-0t64, libspa-0.2-libcamera, libx11-6, libxext6, libxfixes3, libxi6, libxtst6, python3, systemd-oomd, t510-archive-keyring, t510-updates (>= @VERSION@)
+Depends: gstreamer1.0-libcamera, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, hunspell-en-us, libc6, libcamera-ipa (>= 0.7.0-1ubuntu2+t510.6), libcamera0.7 (>= 0.7.0-1ubuntu2+t510.6), libgstreamer1.0-0, libgtk-3-0t64, libspa-0.2-libcamera, python3, systemd-oomd, t510-archive-keyring, t510-updates (>= @VERSION@)
 Recommends: t510-kernel
 Section: misc
 Priority: optional
 Homepage: https://github.com/chelovechishee/sm-t510-ubuntu
 Description: Ubuntu on the Samsung Galaxy Tab A 10.1 (2019, SM-T510)
- The tablet's services, udev rules and settings: USB networking, display
- and rotation, audio, firmware from the VENDOR partition, power key,
- long-press right click, word suggestions on the on-screen keyboard, Xfce
- defaults for a touch screen. From 0.14.0 it installs GNOME in place of
- Xfce once (t510-desktop, without the packages GNOME only recommends).
+ The tablet's services, udev rules and settings: USB networking, display,
+ audio, firmware from the VENDOR partition, the power key's settings,
+ memory and swap. On a tablet that still runs Xfce it installs GNOME in
+ its place once (t510-desktop, without the packages GNOME only
+ recommends); from 0.15.0 it has no settings for Xfce, LightDM or
+ Onboard.

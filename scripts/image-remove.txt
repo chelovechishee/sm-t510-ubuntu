@@ -132,6 +132,10 @@ xserver-xorg-input-*
 xserver-xorg-video-*
 xserver-xorg-legacy
 ubuntu-session
+# GNOME Terminal: the terminal is Ptyxis, as on the phone port
+gnome-terminal
+gnome-terminal-data
+nautilus-extension-gnome-terminal
 
 # Google Chrome may not be redistributed and is not part of the system: the
 # person installs Google's package if they want it. Snaps are blocked (no-snap).

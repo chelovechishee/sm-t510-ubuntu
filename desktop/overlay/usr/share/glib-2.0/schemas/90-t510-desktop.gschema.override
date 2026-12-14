@@ -17,8 +17,8 @@ show-battery-percentage=true
 clock-show-date=true
 # the phone port's look (the owner, 12-14): its icons, A13 (Numix Circle's
 # round app icons with Adwaita's one-colour ones), GNOME's own theme and
-# fonts; Xubuntu's 20_xubuntu-default-settings, still installed for Xfce,
-# gives these keys Greybird, elementary-xfce (no icons for GNOME 50's
+# fonts; Xubuntu's 20_xubuntu-default-settings, on tablets that still have
+# Xubuntu's packages, gives these keys Greybird, elementary-xfce (no icons for GNOME 50's
 # newer names: red "missing" marks) and Noto Sans 9
 gtk-theme='Adwaita'
 icon-theme='A13'
@@ -35,8 +35,7 @@ enabled-extensions=['a13-phone@a13']
 favorite-apps=['google-chrome.desktop', 'org.gnome.Epiphany.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Snapshot.desktop', 'org.gnome.Settings.desktop']
 
 # GNOME's on-screen keyboard (the extension's layouts): the tablet has no
-# keyboard. Onboard (Xfce) keeps to Xfce: its autostart is for Unity and
-# MATE only
+# keyboard (Onboard was Xfce's; t510-support no longer starts it)
 [org.gnome.desktop.a11y.applications]
 screen-keyboard-enabled=true
 
