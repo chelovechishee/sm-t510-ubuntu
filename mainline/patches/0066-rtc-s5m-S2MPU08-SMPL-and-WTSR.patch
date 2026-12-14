@@ -1,0 +1,117 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 66/67] rtc: s5m: S2MPU08 SMPL and WTSR
+
+SMPL starts the system again after a short loss of the battery, as from
+a drop; WTSR power-cycles the rails after a watchdog reset. The vendor
+kernel turns on both (WTSR after 1 s, SMPL within 100 ms). Here the
+PMIC's DT node turns on each one (samsung,smpl-enable,
+samsung,wtsr-enable), and the shutdown turns them off again, so a
+power-off or a reboot is not taken for either.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/rtc/rtc-s5m.c | 55 +++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 55 insertions(+)
+
+diff --git a/drivers/rtc/rtc-s5m.c b/drivers/rtc/rtc-s5m.c
+index a8da01cec..3d3bbc8e5 100644
+--- a/drivers/rtc/rtc-s5m.c
++++ b/drivers/rtc/rtc-s5m.c
+@@ -9,10 +9,12 @@
+ 
+ #include <linux/module.h>
+ #include <linux/i2c.h>
++#include <linux/of.h>
+ #include <linux/bcd.h>
+ #include <linux/reboot.h>
+ #include <linux/regmap.h>
+ #include <linux/rtc.h>
++#include <linux/string_choices.h>
+ #include <linux/platform_device.h>
+ #include <linux/mfd/samsung/core.h>
+ #include <linux/mfd/samsung/rtc.h>
+@@ -185,6 +187,8 @@ struct s5m_rtc_info {
+ 	enum sec_device_type device_type;
+ 	int rtc_24hr_mode;
+ 	const struct s5m_rtc_reg_config	*regs;
++	/* S2MPU08: the SMPL/WTSR enable bits this driver set */
++	unsigned int wtsr_smpl;
+ };
+ 
+ static const struct regmap_config s5m_rtc_regmap_config = {
+@@ -687,6 +691,50 @@ static int s5m_rtc_restart_s2mpg10(struct sys_off_data *data)
+ 	return ret ? NOTIFY_BAD : NOTIFY_DONE;
+ }
+ 
++/*
++ * S2MPU08: SMPL starts the system again after a short loss of the battery
++ * (a drop), WTSR power-cycles the rails after a watchdog reset; the vendor
++ * kernel turns both on with WTSR after 1 s and SMPL within 100 ms. Here the
++ * PMIC's DT node turns each one on. The shutdown turns them off again, so a
++ * power-off or a reboot is not taken for either.
++ */
++#define S2MPU08_WTSR_SMPL_WTSRT_1000MS	(3 << 0)
++#define S2MPU08_WTSR_SMPL_SMPLT_100MS	(0 << 3)
++
++static int s5m_rtc_s2mpu08_wtsr_smpl(struct s5m_rtc_info *info,
++				     struct device_node *np)
++{
++	unsigned int val;
++	int ret;
++
++	if (of_property_read_bool(np, "samsung,smpl-enable"))
++		info->wtsr_smpl |= SMPL_ENABLE_MASK;
++	if (of_property_read_bool(np, "samsung,wtsr-enable"))
++		info->wtsr_smpl |= WTSR_ENABLE_MASK;
++	if (!info->wtsr_smpl)
++		return 0;
++
++	val = info->wtsr_smpl | S2MPU08_WTSR_SMPL_WTSRT_1000MS |
++	      S2MPU08_WTSR_SMPL_SMPLT_100MS;
++	ret = regmap_write(info->regmap, S2MPS_WTSR_SMPL_CNTL, val);
++	if (ret)
++		return dev_err_probe(info->dev, ret, "Failed to set SMPL/WTSR\n");
++
++	dev_info(info->dev, "SMPL %s, WTSR %s\n",
++		 str_on_off(info->wtsr_smpl & SMPL_ENABLE_MASK),
++		 str_on_off(info->wtsr_smpl & WTSR_ENABLE_MASK));
++	return 0;
++}
++
++static void s5m_rtc_shutdown(struct platform_device *pdev)
++{
++	struct s5m_rtc_info *info = platform_get_drvdata(pdev);
++
++	if (info && info->wtsr_smpl)
++		regmap_clear_bits(info->regmap, S2MPS_WTSR_SMPL_CNTL,
++				  SMPL_ENABLE_MASK | WTSR_ENABLE_MASK);
++}
++
+ static int s5m_rtc_probe(struct platform_device *pdev)
+ {
+ 	struct sec_pmic_dev *s5m87xx = dev_get_drvdata(pdev->dev.parent);
+@@ -772,6 +820,12 @@ static int s5m_rtc_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		return ret;
+ 
++	if (device_type == S2MPU08) {
++		ret = s5m_rtc_s2mpu08_wtsr_smpl(info, pdev->dev.parent->of_node);
++		if (ret)
++			return ret;
++	}
++
+ 	info->rtc_dev = devm_rtc_allocate_device(&pdev->dev);
+ 	if (IS_ERR(info->rtc_dev))
+ 		return PTR_ERR(info->rtc_dev);
+@@ -856,6 +910,7 @@ static struct platform_driver s5m_rtc_driver = {
+ 		.pm	= &s5m_rtc_pm_ops,
+ 	},
+ 	.probe		= s5m_rtc_probe,
++	.shutdown	= s5m_rtc_shutdown,
+ 	.id_table	= s5m_rtc_id,
+ };
+ 
+-- 
+2.53.0
+

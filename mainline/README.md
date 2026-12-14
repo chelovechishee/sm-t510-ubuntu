@@ -212,11 +212,22 @@ On 4.4 the PMIC was driven through the ACPM firmware (`exynos_acpm_read_reg`),
 and only the codec used SPEEDY directly; on mainline the PMIC goes directly
 through the batcher.
 
-- MFD: S2MPU08 added to `sec-*` (`samsung,s2mpu08-pmic`, node `pmic@1`), no
-  interrupts yet.
+- MFD: S2MPU08 added to `sec-*` (`samsung,s2mpu08-pmic`, node `pmic@1`).
+  Interrupts: one line, `gpa2-0` (active low, pulled up), for the PMIC and
+  the codec. The TOP block (device 0: source `0x01`, mask `0x02`) says which;
+  I2C clients cannot have address 0, so its regmap ("common") uses SMBus
+  transfers on the adapter. Two regmap IRQ chips: TOP (0 PMIC, 1 codec) in
+  the domain of the PMIC's node, so the codec node takes
+  `interrupts-extended = <&pmic 1>`; the PMIC's INT1–INT3 (clear on read)
+  chained to it, for the MFD cells (RTC alarm 0).
 - RTC: `rtc-s5m` with the S2MPU08 layout (update bits as on the S2MPS15, but
   time and alarms one register further — there is a millisecond register).
-  `rtc0`; the time at boot comes from the PMIC.
+  `rtc0`; the time at boot comes from the PMIC. With the alarm interrupt it
+  has `wakealarm` and wakes the system (`rtcwake`). SMPL (start again after
+  a short loss of the battery) is on, as in the vendor kernel
+  (`samsung,smpl-enable`); WTSR (power cycle after a watchdog reset,
+  `samsung,wtsr-enable`) is off: it may turn the warm reset after a panic,
+  which keeps ramoops, into a power cycle. The shutdown turns both off.
 - Regulators: S2MPU08 in `s2mps11.c` (LDO1–14, 33–37, BUCK1–8). The DT lists
   only regulators with consumers (ldo2 `vqmmc_sd` 1.8–2.8 V, ldo35 `vmmc_sd`
   3.0 V): the kernel leaves the rest alone. BUCK1–5 are the DVFS rails (MIF,
