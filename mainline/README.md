@@ -783,6 +783,14 @@ LC_ALL=C comm -13 <(grep ^CONFIG /tmp/no.config | LC_ALL=C sort) <(grep ^CONFIG 
   recovery after every reset (boot loop), and resetting INFORM3 in the wrapper
   did not help. Cured by flashing the stock recovery and "Reboot system now"
   in it. `param` holds only a boot log then (`N,`/`R,` around `0x700E90`).
+  Since 0.15.0 RECOVERY does hold a kernel of ours, the spare, started with
+  Volume Up + Power and never with `reboot recovery`
+  ([docs/maintenance.md](../docs/maintenance.md), "The spare kernel in
+  RECOVERY"). S-Boot's env in `param` (at `0x701000`, magic `0xcafe0003`)
+  has the log of starts as a ring at `+0xb00` (`N,`/`R,`, a NUL where the
+  next goes), and its word at `+0x200` is 4 in the factory copy of the env
+  (`adv-env.img`, recovery once after flashing) and 0 in the live one:
+  read only, never written.
 - `systemctl reboot recovery` does not work, use `--reboot-argument=`.
 - A background command in an ssh session dies with it — use `systemd-run`.
 - The eMMC shows up ~0.3 s after init starts — wait for `/dev/mmcblk0p33`.

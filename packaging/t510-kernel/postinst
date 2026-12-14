@@ -2,9 +2,12 @@
 # t510-kernel: write the boot image to the tablet's BOOT partition with
 # t510-boot-image, which first keeps the image of the running kernel when
 # that one came up (/var/lib/t510/boot-good.img, for "t510-boot-image
-# rollback") and the one BOOT held (boot-previous.img). The new kernel
-# starts with the next boot; two minutes into a boot that came up,
-# t510-boot-confirm.timer keeps it as the confirmed one.
+# rollback") and the one BOOT held (boot-previous.img), and puts a kernel
+# that came up into RECOVERY: the spare, which Volume Up + Power starts.
+# Without a spare BOOT is not written yet (exit 3): two minutes into a boot
+# that came up, t510-boot-confirm.timer confirms the running kernel, makes
+# it the spare and writes the new one then. The new kernel starts with the
+# next boot.
 set -e
 
 IMG=/usr/lib/t510/boot-mainline.img
@@ -34,7 +37,8 @@ fi
 rc=0
 out=$(/usr/sbin/t510-boot-image install "$IMG") || rc=$?
 echo "$out"
-[ "$rc" = 0 ] || exit "$rc"
+# 3: no spare in RECOVERY yet, the kernel waits for the next confirmed boot
+[ "$rc" = 0 ] || [ "$rc" = 3 ] || exit "$rc"
 case $out in
 *"written to BOOT"*)
 	touch /run/reboot-required

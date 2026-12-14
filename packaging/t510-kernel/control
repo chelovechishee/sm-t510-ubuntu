@@ -12,5 +12,8 @@ Description: Linux kernel for the Samsung Galaxy Tab A 10.1 (2019, SM-T510)
  (kernel, device tree, initramfs). Installing it writes the image to the
  BOOT partition with t510-boot-image, which keeps in /var/lib/t510 the
  image BOOT held and the last one that came up (confirmed two minutes
- into a boot); "t510-boot-image rollback" writes that one back. The new
- kernel starts with the next boot.
+ into a boot); "t510-boot-image rollback" writes that one back. First the
+ RECOVERY partition gets a kernel that came up on this tablet, the spare
+ that Volume Up + Power starts when a new kernel does not; BOOT is written
+ only once it holds one (Samsung's recovery is kept in /var/lib/t510).
+ The new kernel starts with the next boot.

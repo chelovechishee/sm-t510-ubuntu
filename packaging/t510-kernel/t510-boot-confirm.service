@@ -1,5 +1,5 @@
 [Unit]
-Description=Keep the boot image of a kernel that came up (t510-boot-image mark-ok)
+Description=Keep the boot image of a kernel that came up, write a kernel that waits (t510-boot-image mark-ok)
 # boot-ok.service removes the initramfs's mark once multi-user is up
 After=multi-user.target boot-ok.service
 ConditionPathExists=!/.boot-attempt

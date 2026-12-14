@@ -262,8 +262,11 @@ publish must not contain it.
    your account is created, the audio firmware is read from VENDOR and Chrome
    is installed from the network.
 
-Keep the RECOVERY partition stock: with it you can always go back to Android by
-flashing the complete stock firmware.
+From the first kernel update on, the RECOVERY partition holds a spare kernel:
+the last one that came up, started with Volume Up + Power when a new one does
+not ([docs/maintenance.md](docs/maintenance.md#the-spare-kernel-in-recovery)).
+Samsung's recovery is kept on the tablet; going back to Android flashes the
+complete stock firmware, its recovery too.
 
 ## Updates
 

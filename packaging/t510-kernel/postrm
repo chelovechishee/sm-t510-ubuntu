@@ -1,6 +1,7 @@
 #!/bin/sh
-# t510-kernel: BOOT keeps the kernel it has, the tablet still starts. The
-# kept images go only with purge.
+# t510-kernel: BOOT keeps the kernel it has, the tablet still starts, and
+# RECOVERY its spare. The kept images go only with purge; Samsung's
+# recovery (recovery-stock.img) stays: it is the tablet's only copy.
 set -e
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
 	systemctl --system daemon-reload >/dev/null || true
@@ -8,6 +9,8 @@ fi
 if [ "$1" = purge ]; then
 	deb-systemd-helper purge t510-boot-confirm.timer >/dev/null || true
 	rm -f /var/lib/t510/boot-good.img /var/lib/t510/boot-previous.img \
-		/var/lib/t510/boot-image.lock
+		/var/lib/t510/boot-image.lock /var/lib/t510/boot-confirmed \
+		/var/lib/t510/boot-failed /var/lib/t510/boot-deferred \
+		/var/lib/t510/boot-at-start
 fi
 exit 0

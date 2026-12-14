@@ -52,6 +52,16 @@ Test builds for the owner's tablet.
 - A new kernel that misbehaves can be undone: `sudo t510-boot-image
   rollback` writes back the last kernel that came up (the package keeps
   it), then restart.
+- A spare kernel, as on the phone: before a new kernel goes in, the one
+  that worked on this tablet is copied to the recovery partition. When
+  the new kernel does not start, switch the tablet off (hold Volume Down
+  + Power until the screen goes dark), then hold Volume Up + Power: the
+  spare starts, puts itself back in place of the new kernel within two
+  minutes, and plain restarts start it from then on. Samsung's recovery
+  that the partition held is kept on the tablet.
+- Kernel updates are safe to take by themselves now: a new kernel is
+  written only once the spare is in place; until then it waits for the
+  next start that works.
 
 Builds: #98 (energy-aware scheduling and utilization clamping, AppArmor,
 Landlock and Yama as in Ubuntu's kernels, the accelerometer's mount
