@@ -51,7 +51,7 @@ def scene():
     snap.append_color(rgba("#fafafa"), rect(0, 0, W, H))
     # text at several sizes
     text("Hello, GTK on the G71! 0123456789", 10, 8, "Cantarell 9")
-    text("Привет, бабушка — Ёё Жж Щщ", 10, 26, "Cantarell 11")
+    text("Съешь же ещё этих булок — Ёё Жж Щщ", 10, 26, "Cantarell 11")
     text("The quick brown fox jumps over", 10, 48, "Cantarell Bold 15")
     text("Aa Gg 字", 10, 76, "Cantarell 28")
     # rounded rectangles and clips
