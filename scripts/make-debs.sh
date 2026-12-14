@@ -38,6 +38,10 @@
 #   resources             Ubuntu's Resources (the system monitor) with our
 #                         patches for an Arm SoC, copied from out/resources/
 #                         (packaging/resources/build-resources.sh)
+#   mesa-libgallium, libegl-mesa0, libgbm1, libglx-mesa0, libgl1-mesa-dri,
+#   libgbm-dev            Ubuntu's Mesa with shader derivatives that work on
+#                         the Mali-G71, copied from out/mesa/debs/
+#                         (packaging/mesa/build-mesa.sh); all six, one version
 #   t510-face             face unlock (face/): a13-faced and its engine,
 #                         built by packaging/t510-face/build-engine.sh into
 #                         out/t510-face/; the version is t510-support's
@@ -71,6 +75,9 @@
 #        RESOURCES_DEBS=DIR scripts/make-debs.sh
 #                                       our resources from DIR, not
 #                                       out/resources
+#        MESA_DEBS=DIR scripts/make-debs.sh
+#                                       our six Mesa packages from DIR,
+#                                       not out/mesa/debs
 #        scripts/make-debs.sh --check   only check that out/debs/ holds them,
 #                                       newer than their sources (the image
 #                                       builders ask)
@@ -110,6 +117,8 @@ if [ "$CHECK" = 1 ]; then
 		"libmutter-18-0_*+t510.*_arm64" "gir1.2-mutter-18_*+t510.*_arm64" \
 		"gnome-control-center_*+t510.*_arm64" "gnome-control-center-data_*+t510.*_all" \
 		"gnome-snapshot_*+t510.*_arm64" "resources_*+t510.*_arm64" t510-face_"$VERSION"_arm64 \
+		"mesa-libgallium_*+t510.*_arm64" "libegl-mesa0_*+t510.*_arm64" "libgbm1_*+t510.*_arm64" \
+		"libglx-mesa0_*+t510.*_arm64" "libgl1-mesa-dri_*+t510.*_arm64" "libgbm-dev_*+t510.*_arm64" \
 		t510-words-ru_"$WORDS_VERSION"_arm64; do
 		ls "$O"/$p.deb >/dev/null 2>&1 || die "no $p.deb in $O: run scripts/make-debs.sh"
 	done
@@ -152,7 +161,8 @@ build() {
 # only our own packages: libcamera's come from camera/build-libcamera.sh
 rm -f "$O"/t510-*.deb "$O"/libmutter-18-0_*.deb "$O"/gir1.2-mutter-18_*.deb \
 	"$O"/gnome-control-center_*.deb "$O"/gnome-control-center-data_*.deb "$O"/gnome-snapshot_*.deb \
-	"$O"/resources_*.deb
+	"$O"/resources_*.deb "$O"/mesa-libgallium_*.deb "$O"/libegl-mesa0_*.deb "$O"/libgbm1_*.deb \
+	"$O"/libglx-mesa0_*.deb "$O"/libgl1-mesa-dri_*.deb "$O"/libgbm-dev_*.deb
 mkdir -p "$O"
 
 # --- t510-support
@@ -202,6 +212,20 @@ RESOURCES=$(ls "${RESOURCES_DEBS:-$T/out/resources}"/resources_*+t510.*_arm64.de
 	die "no resources in ${RESOURCES_DEBS:-out/resources}: run packaging/resources/build-resources.sh"
 RVER=$(dpkg-deb -f "$RESOURCES" Version)
 cp "$RESOURCES" "$O/"
+
+# Mesa (t510-desktop depends on our build and switches GTK to the GPU):
+# the six packages of one build, which depend on each other by version
+MD=${MESA_DEBS:-$T/out/mesa/debs}
+MESA=$(ls "$MD"/mesa-libgallium_*+t510.*_arm64.deb 2>/dev/null | sort -V | tail -n1)
+[ -n "$MESA" ] || die "no mesa-libgallium in ${MESA_DEBS:-out/mesa/debs}: run packaging/mesa/build-mesa.sh"
+MESAVER=$(dpkg-deb -f "$MESA" Version)
+[ ! -f "$MD/SHA256SUMS" ] || (cd "$MD" && sha256sum -c --quiet --ignore-missing SHA256SUMS) ||
+	die "the Mesa packages in ${MESA_DEBS:-out/mesa/debs} do not match their SHA256SUMS"
+for p in mesa-libgallium libegl-mesa0 libgbm1 libglx-mesa0 libgl1-mesa-dri libgbm-dev; do
+	f=$MD/${p}_${MESAVER}_arm64.deb
+	[ -f "$f" ] || die "no ${p}_${MESAVER}_arm64.deb in ${MESA_DEBS:-out/mesa/debs} (all six of one build)"
+	cp "$f" "$O/"
+done
 E=$T/desktop/extension
 [ -f "$E/a13-phone@a13/metadata.json" ] || die "no extension in desktop/extension: run desktop/sync-extension.sh"
 S=$W/t510-desktop
@@ -262,7 +286,7 @@ mkdir -p "$S/DEBIAN"
 (cd "$S" && find etc -type f | sort | sed 's|^|/|') > "$S/DEBIAN/conffiles"
 install -m 755 "$P/t510-desktop/postinst" "$P/t510-desktop/prerm" "$P/t510-desktop/postrm" "$S/DEBIAN/"
 build "$S" "$P/t510-desktop/control" -e "s/@VERSION@/$VERSION/g" -e "s/@MUTTER@/$MVER/g" \
-	-e "s/@GCC@/$GVER/g" -e "s/@SNAPSHOT@/$SVER/g" -e "s/@RESOURCES@/$RVER/g"
+	-e "s/@GCC@/$GVER/g" -e "s/@SNAPSHOT@/$SVER/g" -e "s/@RESOURCES@/$RVER/g" -e "s/@MESA@/$MESAVER/g"
 for m in t510-shell t510-battery; do
 	build "$W/$m" "$P/$m/control" -e "s/@VERSION@/$VERSION/g" -e "s/@MODULES@/$MODULES/g" \
 		-e "s/@WALLPAPER@/$WALLPAPER/g" -e "s/@WORDS@/$WORDS_VERSION/g"

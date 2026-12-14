@@ -3,7 +3,7 @@ Version: @VERSION@
 Architecture: all
 Maintainer: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
 Installed-Size: @SIZE@
-Depends: t510-support (>= @VERSION@), t510-shell (>= @VERSION@), t510-battery (>= @VERSION@), gdm3, gnome-shell, gnome-session, gnome-settings-daemon, gnome-control-center (>= @GCC@), gnome-control-center-data (>= @GCC@), gnome-keyring, libpam-gnome-keyring, iio-sensor-proxy, power-profiles-daemon, xdg-desktop-portal-gnome, nautilus, resources (>= @RESOURCES@), gnome-shell-extension-prefs, fonts-cantarell, adwaita-icon-theme, numix-icon-theme-circle, ubuntu-wallpapers, dconf-cli, libmutter-18-0 (>= @MUTTER@), gir1.2-mutter-18 (>= @MUTTER@), python3-gi, gir1.2-gstreamer-1.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-plugins-good, gnome-snapshot (>= @SNAPSHOT@), ptyxis
+Depends: t510-support (>= @VERSION@), t510-shell (>= @VERSION@), t510-battery (>= @VERSION@), gdm3, gnome-shell, gnome-session, gnome-settings-daemon, gnome-control-center (>= @GCC@), gnome-control-center-data (>= @GCC@), gnome-keyring, libpam-gnome-keyring, iio-sensor-proxy, power-profiles-daemon, xdg-desktop-portal-gnome, nautilus, resources (>= @RESOURCES@), gnome-shell-extension-prefs, fonts-cantarell, adwaita-icon-theme, numix-icon-theme-circle, ubuntu-wallpapers, dconf-cli, libmutter-18-0 (>= @MUTTER@), gir1.2-mutter-18 (>= @MUTTER@), python3-gi, gir1.2-gstreamer-1.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-plugins-good, gnome-snapshot (>= @SNAPSHOT@), mesa-libgallium (>= @MESA@), ptyxis
 Section: misc
 Priority: optional
 Homepage: https://github.com/chelovechishee/sm-t510-ubuntu
@@ -11,8 +11,9 @@ Description: GNOME on the Samsung Galaxy Tab A 10.1 (2019, SM-T510)
  GNOME Shell on Wayland with GDM, in place of Xfce with LightDM: the
  desktop's packages (our builds of mutter, Settings with the phone port's
  pages, GNOME Snapshot for the tablet's cameras and Resources; Ptyxis as
- the terminal, as on the phone port), the session's memory and CPU
- settings, the display layout, the PIN's rules,
+ the terminal, as on the phone port), GTK drawing with the GPU on our
+ build of Mesa (shader derivatives on the Mali-G71), the session's
+ memory and CPU settings, the display layout, the PIN's rules,
  the icon theme, and the tablet's modules: its interface (t510-shell, the
  extension a13-phone@a13 with the lock screen's backgrounds of
  t510-wallpaper) and the battery's use by app (t510-battery).

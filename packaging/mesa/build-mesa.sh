@@ -41,7 +41,10 @@
 # wayland-egl-backend, glvnd). Cost: about 10 minutes on 16 threads, 140 MB
 # of downloads, 3 GB of disk in out/mesa.
 #
-# Result in out/mesa/debs: the six packages and SHA256SUMS.
+# Result in out/mesa/debs: the six packages and SHA256SUMS; scripts/make-debs.sh
+# takes them from there (MESA_DEBS=DIR for another place), and t510-desktop
+# depends on their version. The steps of an Ubuntu update: docs/maintenance.md,
+# "Mesa".
 #
 # A new Ubuntu version of Mesa: set UBUNTU_VER, the source sums (its .dsc)
 # and the binary package sums (resolute-updates' main/binary-arm64/Packages

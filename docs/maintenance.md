@@ -41,7 +41,7 @@ install by themselves on the charger (see "How updates arrive").
 | Package | Contents | Version |
 |---|---|---|
 | `t510-support` | `overlay/` (services, udev rules, PipeWire, memory and swap, apt pins; up to 0.15.0's test builds also Xorg, Xfce, LightDM and Onboard settings and the programs `longpress`, `nograb.so`, `noblank.so`) | the project version, `0.7.1` |
-| `t510-desktop` | GNOME in place of Xfce (0.14.0): depends on GDM, GNOME Shell, our mutter, Settings, Snapshot and Resources, and on the three modules below; `desktop/overlay/` but their files (GSettings defaults, the session's memory and CPU drop-ins, `/etc/xdg/monitors.xml`, the PIN's rules, the icon theme A13, `t510-desktop gnome`; Ptyxis as the terminal). `t510-support`'s `t510-desktop-install.service` installs it once, without recommends | the project version |
+| `t510-desktop` | GNOME in place of Xfce (0.14.0): depends on GDM, GNOME Shell, our mutter, Settings, Snapshot, Resources and Mesa, and on the three modules below; `desktop/overlay/` but their files (GSettings defaults, the session's memory and CPU drop-ins, `/etc/xdg/monitors.xml`, the PIN's rules, the icon theme A13, `t510-desktop gnome`; Ptyxis as the terminal). Its install script sets `GSK_RENDERER=gl` in `/etc/environment` (GTK on the GPU) while our Mesa is installed, and `cairo` again with Ubuntu's or when the package goes. `t510-support`'s `t510-desktop-install.service` installs it once, without recommends | the project version |
 | `t510-shell` | the extension `a13-phone@a13`, the tablet's copy of the phone port's (`desktop/sync-extension.sh PHONE_TREE`, the source commit in `desktop/extension/SOURCE`), its schemas, translation and the tablet's defaults (`91-t510-a13-phone.gschema.override`), the root helper of its stats panel, `a13-gpu-top` (its D-Bus, systemd and polkit files, copied by the same script into `desktop/extension/system/`), and `a13-wallpaper-import` | the project version (0.15.0 on; before, in `t510-desktop`) |
 | `t510-battery` | Settings › Battery: `a13-battery-report`, its sampler (`/usr/lib/a13-battery`) and its user timer | the project version (0.15.0 on; before, in `t510-desktop`) |
 | `t510-wallpaper` | the lock screen's loops, `/usr/share/a13-wallpaper` (made by `desktop/a13-wallpaper-loops`, 49 MB installed) | its own number, `packaging/t510-wallpaper/version`: raise it when the loops change, so that other updates do not download them again |
@@ -52,6 +52,7 @@ install by themselves on the charger (see "How updates arrive").
 | `t510-archive-keyring` | the key the repository is signed with and its apt source | changes only with the key |
 | `libcamera0.7`, `libcamera-ipa` | Ubuntu's libcamera with `camera/libcamera-0.7.0-t510.patch` (the CSIS in the simple pipeline, the sensors, software ISP fixes), built by `camera/build-libcamera.sh` | Ubuntu's version + `+t510.N`, `0.7.0-1ubuntu2+t510.6` |
 | `libmutter-18-0`, `gir1.2-mutter-18` | Ubuntu's mutter with `packaging/mutter/*.patch` (a crash on a touch whose surface went away, menus that fit nowhere), built by `packaging/mutter/build-libmutter.sh` into `out/mutter/` | Ubuntu's version + `+t510.N`, `50.1-0ubuntu2.6+t510.1` |
+| `mesa-libgallium`, `libegl-mesa0`, `libgbm1`, `libglx-mesa0`, `libgl1-mesa-dri`, `libgbm-dev` | Ubuntu's Mesa with `packaging/mesa/mesa-26.2-g71-derivatives.patch` (shader derivatives on the Mali-G71: GTK's text and rounded corners), built by `packaging/mesa/build-mesa.sh` into `out/mesa/debs/`; only `libgallium` is rebuilt, the other five are Ubuntu's files with the new version (they depend on each other by exact version). The image installs `libgbm-dev` only over Ubuntu's | Ubuntu's version + `+t510.N`, `26.2.4-1ubuntu1~26.04.1+t510.1` |
 
 The desktop's modules came out of `t510-desktop` in 0.15.0 under the same
 paths: each `Replaces` and `Breaks` `t510-desktop (<< 0.15.0~)`
@@ -73,15 +74,17 @@ Ubuntu's kernel packages (`linux-image-*`, `linux-generic`, `flash-kernel`)
 are pinned off: they cannot reach the BOOT partition.
 
 A package of Ubuntu's that we have to replace is Ubuntu's version with a
-suffix, pinned above Ubuntu's (`overlay/etc/apt/preferences.d/`). So far
-that is libcamera, `0.7.0-1ubuntu2+t510.6`, and mutter,
-`50.1-0ubuntu2.6+t510.1` (`preferences.d/t510-gnome`). Each Ubuntu update of it then
-needs our rebuild on top (`camera/build-libcamera.sh`: its comments say what
-it needs), or the tablets keep the old one; `make-debs.sh` leaves those
-packages in `out/debs/`, and `publish.sh` publishes them with ours. Avoid
-more of these while there is another way. Mesa
-(`packaging/mesa/build-mesa.sh`, derivatives on the G71) is one more
-candidate: six of Ubuntu's packages, and Ubuntu updates Mesa often.
+suffix, pinned above Ubuntu's (`overlay/etc/apt/preferences.d/`: `Pin:
+origin` of our repository, priority 1001). So far those are libcamera
+(`preferences.d/t510-libcamera`), mutter, Settings, Snapshot, Resources
+and Mesa (`preferences.d/t510-gnome`). Each Ubuntu update of one of them
+then needs our rebuild on top (the build script's comments say what it
+needs), or the tablets keep the old one: the pin holds ours also against a
+newer version of Ubuntu's, security updates included.
+`make-debs.sh` copies them into `out/debs/` (`camera/build-libcamera.sh`
+leaves libcamera's there itself), and `publish.sh` publishes them with ours.
+Avoid more of these while there is another way. Mesa is the one Ubuntu
+updates most often (see [Mesa](#mesa)).
 
 ## A fix, step by step
 
@@ -321,10 +324,55 @@ As on the phone port, with its files (`t510-updates`):
 ## Ubuntu's own updates
 
 Ubuntu's updates come to the tablets as on any Ubuntu, security ones by
-themselves (unattended-upgrades, above). Updates of Mesa, the X server, PipeWire,
-GDM or GNOME (mutter, gnome-shell) can break something of ours. Install them on your own tablet
+themselves (unattended-upgrades, above). Updates of the X server, PipeWire,
+GDM or GNOME (gnome-shell, GTK) can break something of ours. Install them on your own tablet
 the day they come and go through the checklist. A breakage found that way is
-a z fix of ours.
+a z fix of ours. Ubuntu's updates of the packages we build ourselves (mutter,
+Settings, Snapshot, Resources, libcamera, Mesa) reach no tablet until we
+rebuild ours on top of them (above, "Packages").
+
+### Mesa
+
+Our Mesa (`packaging/mesa/`) replaces six of Ubuntu's packages, pinned
+(`preferences.d/t510-gnome`), and `t510-desktop` depends on it and has GTK
+draw with it (`GSK_RENDERER=gl`): Ubuntu's computes the G71's shader
+derivatives wrong, and GTK4's text, rounded corners and shadows come out
+invisible or blurred with it. So no tablet takes Ubuntu's Mesa: every
+Ubuntu update of Mesa, a security one too, waits until we rebuild ours on
+top of it. Look for one whenever Ubuntu's updates come
+(`apt-cache policy mesa-libgallium` on the tablet lists Ubuntu's newer
+version under ours, at priority 500), and then:
+
+1. In `packaging/mesa/build-mesa.sh`: `UBUNTU_VER` the new version;
+   `SRC_SUMS` the sums of its source (the SHA-256 of the `.dsc` file in
+   `pool/main/m/mesa/` of archive.ubuntu.com and the two sums the `.dsc`
+   lists in `Checksums-Sha256`); `DEB_SUMS` the SHA-256 of Ubuntu's six
+   arm64 packages of that version (`main/binary-arm64/Packages` of
+   `resolute-updates` or `resolute-security` on ports.ubuntu.com, whose
+   `InRelease` is signed); `LLVM_VER` and `LLVM_SUMS` if Ubuntu's
+   `mesa-libgallium` now depends on another `libllvmNN`; `T510REV` stays
+   1 (it counts our rebuilds of one Ubuntu version).
+2. `packaging/mesa/build-mesa.sh`: it stops if the patch no longer
+   applies; then port `mesa-26.2-g71-derivatives.patch` to the new source
+   (the pass is `src/panfrost/compiler/bifrost/bifrost_nir_lower_derivatives.c`
+   and its quirk `BIFROST_NO_CLPER`). The six packages land in
+   `out/mesa/debs/` with `SHA256SUMS`.
+3. Install all six on your own tablet (`sudo apt install
+   ./mesa-libgallium_*.deb ./libegl-mesa0_*.deb ./libgbm1_*.deb
+   ./libglx-mesa0_*.deb ./libgl1-mesa-dri_*.deb ./libgbm-dev_*.deb`), log
+   out and in, and check: the text of Settings, Files and the dash's
+   labels, rounded corners and shadows (GTK draws with `gl`), `glxinfo -B`
+   names Panfrost; `tools/gpu/gsk-render-all.sh` (a node scene of
+   `tools/gpu/gsk-testnodes.py`) draws with `gl` what it draws with
+   `cairo`; `tools/gpu/gles-deriv-exact.c` agrees.
+4. `scripts/make-debs.sh` takes the newest build of `out/mesa/debs/`
+   (`MESA_DEBS=DIR` for another directory) and makes `t510-desktop` depend
+   on that version; then a z version in CHANGELOG.md and `publish.sh`, as
+   in [A fix, step by step](#a-fix-step-by-step).
+
+Never unpin Mesa or publish Ubuntu's in its place: `t510-desktop` would
+set `GSK_RENDERER` back to `cairo` with Ubuntu's (GTK on the CPU), but
+only when it is configured again.
 
 ## Bug reports
 

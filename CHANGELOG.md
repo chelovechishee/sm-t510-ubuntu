@@ -84,6 +84,16 @@ Test builds for the owner's tablet.
   t510-desktop installs it, the image has it, and the update puts it in
   GNOME Terminal's place in the dash if that was there. GNOME Terminal
   stays installed until its owner removes it.
+- GTK draws with the GPU again, and its text shows: the tablet's Mesa is
+  our build of Ubuntu's (26.2.4-1ubuntu1~26.04.1+t510.1, packaging/mesa,
+  pinned like mutter), which computes shader derivatives without the lane
+  exchange the Mali-G71 gets wrong. With Ubuntu's, GTK4's GL renderer
+  lost all text and blurred rounded corners and shadows, so since 0.6.0
+  GTK drew with cairo, on the CPU. t510-desktop depends on our Mesa and
+  sets GSK_RENDERER=gl in /etc/environment, from the next login (cairo
+  again should Ubuntu's Mesa be installed or t510-desktop removed). The
+  image has it too. Ubuntu's updates of Mesa now wait for our rebuild on
+  top of them.
 - The internal storage is faster: the kernel runs the eMMC in the mode
   Android uses (HS400; before, HS200).
 - A microSD card runs at its UHS speed when the card can; before, every
