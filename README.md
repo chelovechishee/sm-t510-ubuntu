@@ -202,7 +202,8 @@ from the tablet itself or from what Samsung publishes:
 
 None of it is built into the kernel: the drivers wait for the files in
 `/lib/firmware` and bind as soon as they appear, so the kernel and `boot.img`
-we build carry no Samsung code.
+we build carry no Samsung firmware (the drivers ported from Samsung's GPL
+kernel are source code under the GPL: [NOTICE](NOTICE)).
 
 ## Building
 
