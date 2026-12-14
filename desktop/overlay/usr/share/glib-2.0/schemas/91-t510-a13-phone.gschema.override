@@ -7,8 +7,7 @@
 # the device profile: the tablet's sizes, modules and window rules
 # (the phone port's branch claude/tablet-shell)
 device='tablet'
+# the system's tools hidden from the app grid at first (the owner, 12-14):
+# a long press shows hidden apps again
+hidden-apps=['software-properties-drivers.desktop', 'software-properties-gtk.desktop', 'software-properties-livepatch.desktop', 'update-manager.desktop', 'synaptic.desktop', 'nm-connection-editor.desktop', 'gnome-language-selector.desktop', 'lstopo.desktop', 'onboard.desktop', 'onboard-settings.desktop', 'org.gnome.DiskUtility.desktop', 'org.gnome.baobab.desktop', 'org.gnome.Yelp.desktop']
 
-[org.a13.phone.lock-screen]
-# a still picture, never the moving loop: its textures (39 MB) do not fit
-# the tablet's CMA, which had 1 of 256 MB free under load (COUNCIL-T1 12)
-background='still'

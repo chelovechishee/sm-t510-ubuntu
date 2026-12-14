@@ -104,11 +104,14 @@ show-banners=true
 show-in-lock-screen=true
 details-in-lock-screen=true
 
-# Xfce's wallpaper on the desktop; GNOME's own (gnome-backgrounds) is not
-# installed. The lock screen's picture is a still one (the extension)
+# Ubuntu's wallpaper, as on the phone port (the release's raccoon, light
+# and dark; ubuntu-wallpapers): GNOME's own (gnome-backgrounds) is not
+# installed, and Xfce's, named here before, goes with Xfce. The lock
+# screen is the extension's: the person's own loop when there is one
+# (its frames are textures in RAM, not CMA: LIMITS 12-14), else the still
 [org.gnome.desktop.background]
-picture-uri='file:///usr/share/backgrounds/xfce/xfce-leaves.svg'
-picture-uri-dark='file:///usr/share/backgrounds/xfce/xfce-leaves.svg'
+picture-uri='file:///usr/share/backgrounds/warty-final-ubuntu.png'
+picture-uri-dark='file:///usr/share/backgrounds/ubuntu-wallpaper-d.png'
 
 # no reminders to donate to GNOME
 [org.gnome.settings-daemon.plugins.housekeeping]

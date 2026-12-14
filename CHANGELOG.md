@@ -10,6 +10,19 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
+## 0.14.4 — the wallpapers and a tidier app grid (build #100)
+
+Not published yet: a test build for the owner's tablet, on top of 0.14.3.
+
+- Ubuntu's wallpaper, light and dark, as on the phone port: the one named
+  before was Xfce's, gone with Xfce.
+- The lock screen plays the person's own loop when there is one
+  (~/.local/share/a13-wallpaper/frames.a13f), as on the phone; else the
+  still picture.
+- The system's tools start hidden from the app grid (drivers, software
+  sources, updates, Synaptic, network connections, languages, lstopo,
+  Onboard, Disks, Disk Usage, Help); a long press shows them again.
+
 ## 0.14.3 — the phone's icons and fonts (build #98)
 
 Not published yet: a test build for the owner's tablet, on top of 0.14.2.
