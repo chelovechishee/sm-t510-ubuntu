@@ -16,6 +16,8 @@ TARBALL=$T/dl/linux-$VER.tar.xz
 export ARCH=arm64 CROSS_COMPILE=${CROSS_COMPILE:-aarch64-linux-gnu-}
 # uname -v shows user@host of the build: keep the builder's machine out of it
 export KBUILD_BUILD_USER=${KBUILD_BUILD_USER:-build} KBUILD_BUILD_HOST=${KBUILD_BUILD_HOST:-sm-t510-ubuntu}
+# the build time in UTC: uname -v shows no time zone of the build machine
+export KBUILD_BUILD_TIMESTAMP=${KBUILD_BUILD_TIMESTAMP:-$(LC_ALL=C TZ=UTC date)}
 
 if [ ! -d "$K" ]; then
 	mkdir -p "$T/dl" "$(dirname "$K")"

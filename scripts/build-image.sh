@@ -232,6 +232,11 @@ in_root passwd -l root
 # ConditionFirstBoot, so sshd-keygen makes this tablet's SSH host keys
 echo uninitialized > "$R/etc/machine-id"
 rm -f "$R/var/lib/dbus/machine-id" "$R"/etc/ssh/ssh_host_*
+# the TLS key ssl-cert made at build time would be the same on every tablet:
+# ssl-cert.service makes the tablet's own when it is missing
+rm -f "$R"/etc/ssl/private/ssl-cert-snakeoil.key "$R"/etc/ssl/certs/ssl-cert-snakeoil.pem
+# nothing of the build machine's network (its resolv.conf, kept by resolved's postinst)
+rm -f "$R"/etc/.resolv.conf.systemd-resolved.bak
 ln -s /etc/machine-id "$R/var/lib/dbus/machine-id"
 sources http://archive.ubuntu.com/ubuntu http://security.ubuntu.com/ubuntu
 
@@ -242,6 +247,7 @@ rm -f "$R/etc/apt/apt.conf.d/99build-ca" "$R/etc/apt/apt.conf.d/99build-nopty"
 rm -rf "$R"/var/lib/apt/lists/* "$R"/var/cache/debconf/*-old "$R"/tmp/* "$R"/var/tmp/* \
 	"$R"/root/.bash_history "$R/usr/sbin/policy-rc.d"
 find "$R/var/log" -type f -exec truncate -s 0 {} +
+find "$R/run" -mindepth 1 -xdev -delete
 ln -sf ../run/systemd/resolve/stub-resolv.conf "$R/etc/resolv.conf"
 
 cleanup

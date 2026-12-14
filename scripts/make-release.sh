@@ -60,6 +60,11 @@ users=$(d 'cat /etc/passwd' | awk -F: '$3 >= 1000 && $3 < 60000 { print $1 }')
 [ -z "$users" ] || die "the image has user accounts: $users"
 homes=$(d 'ls /home' | tr -s ' ' '\n' | grep -vE '^$|^\.\.?$|^[0-9]+$|^\([0-9]+\)$' || true)
 [ -z "$homes" ] || die "the image has home directories: $homes"
+# no key or network setting of the build machine
+for f in /etc/ssl/private/ssl-cert-snakeoil.key /etc/.resolv.conf.systemd-resolved.bak; do
+	t=$(d "stat $f" | sed -n 's/.*Type: \([a-z]*\).*/\1/p')
+	[ -z "$t" ] || die "the image has $f"
+done
 # no Samsung firmware: the tablet reads its own from VENDOR (links only),
 # and the ACPM plugin is fetched by the installer (scripts/seed-image.sh)
 for f in exynos7885_acpm_fvp.fw mx140.bin calliope_sram.bin calliope_dram.bin; do
