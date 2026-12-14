@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 69/70] ASoC: samsung: gta3xl: the headset jack
+
+A "Headset Jack" for the codec: its control, and the input device
+"SM-T510 Headset Jack" with the headphone and microphone switches and
+the four headset buttons (play/pause, voice command, volume up, volume
+down). The route follows the plug in userspace, so the jack has no DAPM
+pins.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ sound/soc/samsung/gta3xl.c | 58 ++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 55 insertions(+), 3 deletions(-)
+
+diff --git a/sound/soc/samsung/gta3xl.c b/sound/soc/samsung/gta3xl.c
+index f916f80b9..29910ff14 100644
+--- a/sound/soc/samsung/gta3xl.c
++++ b/sound/soc/samsung/gta3xl.c
+@@ -10,12 +10,21 @@
+  * for the speakers, UAIF0 -> NSRC0 -> WDMA1 for capture) are set from
+  * userspace with its ALSA controls.
+  */
++#include <linux/input.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
++#include <sound/jack.h>
+ #include <sound/samsung/abox.h>
+ #include <sound/soc.h>
+ 
++#define GTA3XL_LINK_CODEC	3
++
++struct gta3xl_card {
++	struct snd_soc_card card;
++	struct snd_soc_jack jack;
++};
++
+ static const struct snd_soc_dapm_widget gta3xl_widgets[] = {
+ 	SND_SOC_DAPM_SPK("Speaker", NULL),
+ 	SND_SOC_DAPM_HP("Headphone", NULL),
+@@ -37,6 +46,46 @@ static const struct snd_soc_dapm_route gta3xl_routes[] = {
+ 	{ "MIC3_PGA", NULL, "MICBIAS2" },
+ };
+ 
++/*
++ * The headset jack, reported by the codec: the "Headset Jack" control and
++ * the input device "SM-T510 Headset Jack" with the plug switches and the
++ * four buttons of a headset (play/pause, assistant, volume up and down).
++ * The output follows the plug in userspace (t510-audio), not in DAPM.
++ */
++static int gta3xl_late_probe(struct snd_soc_card *card)
++{
++	struct gta3xl_card *priv = container_of(card, struct gta3xl_card, card);
++	struct snd_soc_pcm_runtime *rtd;
++	struct snd_soc_component *codec;
++	struct snd_jack *jack;
++	int ret;
++
++	rtd = snd_soc_get_pcm_runtime(card, &card->dai_link[GTA3XL_LINK_CODEC]);
++	if (!rtd)
++		return -ENODEV;
++	codec = snd_soc_rtd_to_codec(rtd, 0)->component;
++
++	ret = snd_soc_card_jack_new(card, "Headset Jack",
++				    SND_JACK_HEADSET | SND_JACK_BTN_0 |
++				    SND_JACK_BTN_1 | SND_JACK_BTN_2 |
++				    SND_JACK_BTN_3, &priv->jack);
++	if (ret)
++		return ret;
++
++	jack = priv->jack.jack;
++	snd_jack_set_key(jack, SND_JACK_BTN_0, KEY_PLAYPAUSE);
++	snd_jack_set_key(jack, SND_JACK_BTN_1, KEY_VOICECOMMAND);
++	snd_jack_set_key(jack, SND_JACK_BTN_2, KEY_VOLUMEUP);
++	snd_jack_set_key(jack, SND_JACK_BTN_3, KEY_VOLUMEDOWN);
++
++	ret = snd_soc_component_set_jack(codec, &priv->jack, NULL);
++	if (ret == -EOPNOTSUPP || ret == -ENOTSUPP) {
++		dev_info(card->dev, "no jack detection\n");
++		return 0;
++	}
++	return ret;
++}
++
+ /* a DPCM front end: an ABOX DMA DAI with its DMA platform */
+ static int gta3xl_front_end(struct device *dev, struct snd_soc_dai_link *link,
+ 			    const char *name, struct device_node *platform_np,
+@@ -105,14 +154,16 @@ static int gta3xl_probe(struct platform_device *pdev)
+ 	struct device_node *rdma, *wdma;
+ 	struct snd_soc_dai_link_component *amps, *codec;
+ 	struct snd_soc_dai_link *links;
++	struct gta3xl_card *priv;
+ 	struct snd_soc_card *card;
+ 	int i, n_amps, ret;
+ 
+-	card = devm_kzalloc(dev, sizeof(*card), GFP_KERNEL);
++	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
+ 	links = devm_kcalloc(dev, 4, sizeof(*links), GFP_KERNEL);
+ 	codec = devm_kzalloc(dev, sizeof(*codec), GFP_KERNEL);
+-	if (!card || !links || !codec)
++	if (!priv || !links || !codec)
+ 		return -ENOMEM;
++	card = &priv->card;
+ 
+ 	n_amps = of_count_phandle_with_args(np, "samsung,speaker-amps", NULL);
+ 	if (n_amps <= 0)
+@@ -144,7 +195,7 @@ static int gta3xl_probe(struct platform_device *pdev)
+ 	if (!ret)
+ 		ret = gta3xl_back_end(dev, &links[2], "UAIF3", amps, n_amps);
+ 	if (!ret)
+-		ret = gta3xl_back_end(dev, &links[3], "UAIF0", codec, 1);
++		ret = gta3xl_back_end(dev, &links[GTA3XL_LINK_CODEC], "UAIF0", codec, 1);
+ 	if (ret)
+ 		return ret;
+ 	/* the amplifiers only play */
+@@ -159,6 +210,7 @@ static int gta3xl_probe(struct platform_device *pdev)
+ 	card->num_dapm_widgets = ARRAY_SIZE(gta3xl_widgets);
+ 	card->dapm_routes = gta3xl_routes;
+ 	card->num_dapm_routes = ARRAY_SIZE(gta3xl_routes);
++	card->late_probe = gta3xl_late_probe;
+ 
+ 	return devm_snd_soc_register_card(dev, card);
+ }
+-- 
+2.53.0
+

@@ -14,7 +14,9 @@ import subprocess
 import sys
 
 INIT_SCRIPT = "/usr/share/t510/audio-init.sh"
-JACK_NAME = "Codec3035 Headset Events"
+# the jack of the mainline sound card (kernel #101 on); the second name is
+# the one of Samsung's 4.4 codec driver
+JACK_NAMES = ("SM-T510 Headset Jack", "Codec3035 Headset Events")
 
 EV_SW = 0x05
 SW_HEADPHONE_INSERT = 0x02
@@ -96,7 +98,7 @@ def jack_device():
     for path in glob.glob("/sys/class/input/input*"):
         try:
             with open(path + "/name") as f:
-                if f.read().strip() != JACK_NAME:
+                if f.read().strip() not in JACK_NAMES:
                     continue
         except OSError:
             continue

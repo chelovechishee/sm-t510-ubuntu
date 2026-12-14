@@ -22,7 +22,7 @@ one DT, `exynos7885.dts`, between them.
 | — | USB-C host/OTG: S2MM005 CC controller (own `s2mm005` driver), dwc3 role switch, OTG boost of the S2MU005 | **works** |
 | — | Ubuntu 26.04.1 LTS on the 7.3 kernel | **works** |
 | — | Bluetooth: SCSC BT service + own BlueZ driver (`scsc_bluez`) | **works** |
-| — | COD3035 codec: built-in microphone (headphones without jack detection, untried) | **works** |
+| — | COD3035 codec: built-in microphones (MIC1 + MIC2); headset jack detection and buttons since #101, untried | **works** |
 
 The volume keys work together with the sound card (without it Xfce showed
 "no sound").
@@ -554,9 +554,24 @@ ABOX DSP, whose Bluetooth side is not ported.
   CTRL0); with ABOX never suspended and LDO36/LDO37 always on the codec
   stays powered — no runtime PM or cache restore. The mic biases are DAPM
   supplies (`MICBIAS1`/`MICBIAS2`). PMIC register 0x59 bit 7 marks the
-  Lassen A02 revision (this tablet: 2). Not ported: jack, button and water
-  detection (PMIC interrupt + GPADC). The downstream write of 0x7D is
+  Lassen A02 revision (this tablet: 2). The downstream write of 0x7D is
   dropped (outside the register map, so it never reached the codec).
+- **Headset jack** (own code after the vendor's state machine): the codec
+  interrupt comes through the PMIC's TOP block (`interrupts-extended =
+  <&pmic 1>`). On an "AP check" the driver measures the ground contact on
+  ADC 7 (0x85 = 0xC0 while measuring): below 15 a plug, up to 120 a plug half
+  way in (again after 1 s), up to 3280 water (the codec polls until it is
+  dry), above that nothing (made sure over three readings). With a plug in,
+  the mic contact on ADC 3 above 1404 means a headset (0x94 = 0x30, the
+  headset mic boost gets a reset), otherwise headphones (0x94 = 0x20).
+  Buttons read the mic contact: 0–376 play/pause, 377–447 voice command,
+  448–627 volume up, 628–1161 volume down (`KEY_*` on BTN_0..3). The card
+  makes the "Headset Jack" control and the input device "SM-T510 Headset
+  Jack" (SW_HEADPHONE_INSERT / SW_MICROPHONE_INSERT and the keys);
+  `t510-audio` switches the output and the mic on it. The values come from
+  the vendor DT; `dmesg` shows "jack in: headset (mic contact N)" and "jack
+  out". Not used: the headphone impedance measurement (the vendor's
+  `jack-imp-tuning`), the mic mute during a button press.
 - **PipeWire**: WirePlumber 0.5 does not read `main.lua.d` — the rule "no
   automatic card setup" is in `/etc/wireplumber/wireplumber.conf.d/51-t510.conf`,
   otherwise WirePlumber tries every format (the DSP firmware crashes) and makes

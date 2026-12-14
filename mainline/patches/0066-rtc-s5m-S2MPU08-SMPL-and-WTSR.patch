@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 66/67] rtc: s5m: S2MPU08 SMPL and WTSR
+Subject: [PATCH 66/70] rtc: s5m: S2MPU08 SMPL and WTSR
 
 SMPL starts the system again after a short loss of the battery, as from
 a drop; WTSR power-cycles the rails after a watchdog reset. The vendor

@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 54/67] arm64: dts: exynos7885: an energy model for the CPU
+Subject: [PATCH 54/70] arm64: dts: exynos7885: an energy model for the CPU
  clusters
 
 With an energy model the scheduler places tasks by energy (EAS) on the

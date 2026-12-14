@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 65/67] mfd: sec: S2MPU08 interrupts
+Subject: [PATCH 65/70] mfd: sec: S2MPU08 interrupts
 
 The S2MPU08 has one interrupt line (gpa2-0 on the gta3xl boards, active
 low) for its PMIC block and its COD3035X codec. The TOP block, SPEEDY
