@@ -48,7 +48,7 @@ install by themselves on the charger (see "How updates arrive").
 | `t510-updates` | the automatic updates (see "How updates arrive"): the phone port's files (`updates/sync-updates.sh PHONE_TREE` copies them into `updates/phone/`, the source commit in `updates/SOURCE`) and the tablet's settings of them (`updates/overlay/`) | the project version |
 | `t510-face` | face unlock: `a13-faced`, its engine and PAM step (`face/`); no model | the project version |
 | `t510-words-ru` | the on-screen keyboard's word suggestions: the phone port's engine `a13-words` (the tablet's copy in `words/phone/`, `words/sync-words.sh PHONE_TREE`, the source commit in `words/SOURCE`), built for the tablet's Cortex-A73/A53, its user unit and D-Bus activation file, and its word list (200 000 Russian and 30 000 English words, 25 MB, CC BY-SA 4.0; made by `words/phone/data/build-data.sh`, not in git: `out/words/words.a13w`, checked against `packaging/t510-words-ru/words.sha256`). `t510-shell` recommends it | its own number, `packaging/t510-words-ru/version`: raise it when the engine or the list changes |
-| `t510-kernel` | the boot image (`boot-mainline.img`: kernel, DTB, initramfs); its install script writes it to BOOT (`mmcblk0p15`) | kernel version + build, `7.3.0+66` |
+| `t510-kernel` | the boot image (`boot-mainline.img`: kernel, DTB, initramfs); its install script writes it to BOOT (`mmcblk0p15`), after a kernel that came up has gone to RECOVERY as the spare (see [When a kernel does not boot](#when-a-kernel-does-not-boot)) | kernel version + build, `7.3.0+66` |
 | `t510-archive-keyring` | the key the repository is signed with and its apt source | changes only with the key |
 | `libcamera0.7`, `libcamera-ipa` | Ubuntu's libcamera with `camera/libcamera-0.7.0-t510.patch` (the CSIS in the simple pipeline, the sensors, software ISP fixes), built by `camera/build-libcamera.sh` | Ubuntu's version + `+t510.N`, `0.7.0-1ubuntu2+t510.6` |
 | `libmutter-18-0`, `gir1.2-mutter-18` | Ubuntu's mutter with `packaging/mutter/*.patch` (a crash on a touch whose surface went away, menus that fit nowhere), built by `packaging/mutter/build-libmutter.sh` into `out/mutter/` | Ubuntu's version + `+t510.N`, `50.1-0ubuntu2.6+t510.1` |
@@ -135,7 +135,9 @@ mailing list) and take each new 7.3.N, at least the ones that fix CVEs.
    and `dd` it to `/dev/mmcblk0p15`, restart. Keep the previous image on the
    PC.
 5. If it works through the [checklist](#checklist), go on from step 3 of
-   [A fix, step by step](#a-fix-step-by-step) (z version).
+   [A fix, step by step](#a-fix-step-by-step) (z version). Installed as a
+   package, the kernel you ran before goes to RECOVERY first: try the way
+   back once, Volume Up + Power must start it (below).
 
 The 7.3 line gets stable releases only for a while. When it reaches its end
 (kernel.org marks it EOL), the patches move to the next kernel line,
@@ -155,24 +157,106 @@ routine one.
   that boot came up.
 - `boot-previous.img`: what BOOT held before the last write.
 
-`t510-boot-image status` shows the running kernel, BOOT and both images.
+and a spare kernel in RECOVERY (0.15.0 on, below). `sudo t510-boot-image
+status` shows the running kernel, BOOT, RECOVERY and the kept images.
 A kernel that starts but misbehaves (no Wi-Fi, no screen) goes back with
 
 ```bash
 sudo t510-boot-image rollback        # boot-good.img; "rollback previous" for the other
 ```
 
-and a restart. A kernel whose boot does not reach multi-user ends in the
-initramfs rescue mode on the next start (once; the start after that tries
-the kernel again): from its shell (telnet 172.16.42.1 over USB, Ubuntu's
-root file system is mounted at `/newroot`)
+and a restart; RECOVERY keeps its spare.
+
+#### The spare kernel in RECOVERY
+
+The phone port's way back, on the tablet:
+
+- **What it is.** A boot image of ours that came up on this tablet
+  (confirmed, as `boot-good.img` above), in the RECOVERY partition
+  (`mmcblk0p16`, 45 MiB, found by its partition label). S-Boot starts
+  RECOVERY instead of BOOT when the tablet is switched on with Volume Up +
+  Power. The image is the one BOOT had, byte for byte: S-Boot loads RECOVERY
+  the same way (Android header v1, the same base and patch level as
+  Samsung's recovery; vbmeta has verification off and names no recovery),
+  and the wrapper ignores S-Boot's device tree and command line from
+  either, so the kernel gets our command line and starts Ubuntu from
+  `userdata` as from BOOT.
+- **When it is written.** Before an install writes a new kernel to BOOT,
+  RECOVERY gets the kernel BOOT holds, when that one came up here: the
+  spare is the kernel the tablet ran before the update, never an untested
+  one. BOOT is written only while RECOVERY holds a kernel that came up. A
+  tablet without one (the first update after 0.15.0, or within two minutes
+  of a start, before the running kernel is confirmed) leaves BOOT alone,
+  records the new kernel (`boot-deferred`, `status` says "waiting") and
+  `t510-boot-confirm` writes the spare and then BOOT two minutes into the
+  next boot that comes up. `sudo t510-boot-image spare` writes the spare at
+  once. RECOVERY is written whole (the image, then zeros), read back past
+  the page cache and compared by SHA-256, written a second time when it
+  differs, and else what it held is put back. When even that does not read
+  back, the command says that RECOVERY is half written, `recovery-writing`
+  stays (`status` names it), BOOT is not written, and the next install or
+  `spare` writes RECOVERY again.
+- **Samsung's recovery.** Until the first spare, RECOVERY held Samsung's
+  stock recovery (T510XXU5CWA1, its kernel 4.4.177, signed). Nothing of
+  ours used it. The first spare keeps it whole in
+  `/var/lib/t510/recovery-stock.img` (it is also the `recovery.img` of the
+  stock firmware, and going back to Android flashes the whole firmware
+  anyway). `sudo t510-boot-image spare stock` puts it back; then there is
+  no spare until the next kernel update writes one again.
+  `T510_KERNEL_SPARE=no` in `/etc/default/t510-kernel` (a file of your
+  own) leaves RECOVERY alone for good and writes BOOT without a way back,
+  as before 0.15.0.
+- **How to start it.** Switch the tablet off (the power menu; when it
+  hangs, hold Volume Down + Power for 7 to 10 seconds until the screen goes
+  dark). Then hold Volume Up + Power until the Samsung logo shows, and let
+  go. The unlocked bootloader's warning comes as on every start. If the
+  tablet starts BOOT's kernel instead, try again with the USB cable in
+  (some Samsung bootloaders of Android 11 want it).
+- **Back to normal.** Two minutes into a start of the spare,
+  `t510-boot-confirm` sees that the running kernel is RECOVERY's. When BOOT
+  holds a kernel that never came up here, it writes the spare to BOOT
+  (that kernel is kept as `boot-previous.img` and listed in `boot-failed`:
+  installs leave it out of BOOT, `t510-boot-image install --force` writes
+  it anyway), so plain restarts start the spare from BOOT and the tablet is
+  back where it was before the update; the next published kernel comes as
+  usual. When BOOT holds a kernel that came up here (the spare started by
+  hand), BOOT is left alone and the next plain restart starts it. Starting
+  the spare while a new kernel waits untried in BOOT counts as that kernel
+  not coming up.
+- **S-Boot's recovery loop.** In the bring-up, a kernel in RECOVERY
+  started with `reboot recovery` came back after every reset, until
+  Samsung's recovery ran and was left with "Reboot system now"
+  ([mainline/README.md](../mainline/README.md), "Pitfalls"). Nothing of
+  ours restarts with the argument `recovery`; never do. The keys are
+  S-Boot's other way into RECOVERY, and the owner's test checks that a
+  plain restart after it starts BOOT again: `status` shows S-Boot's own
+  log of its last starts (in `param`: N BOOT, R RECOVERY, as we read it)
+  and the command in `misc`. If every restart keeps starting the spare:
+  `sudo t510-boot-image spare stock`, restart, and leave Samsung's recovery
+  with "Reboot system now"; the spare is written again with the next kernel
+  update.
+- **The rescue mode.** A kernel that got as far as the initramfs and failed
+  later leaves `/.boot-attempt`; the next start, the spare's too, goes to
+  the rescue mode once (below), which stays there. A forced reset (Volume
+  Down + Power) followed at once by Volume Up + Power starts the spare
+  again, now into Ubuntu. (The phone's initramfs counts failed starts per
+  kernel build, so the spare skips that; on the tablet it is a change of
+  the boot image, for the next kernel build.)
+- **Identity.** A kernel is told by its banner (`uname -v` and the build
+  date). The same build packed twice (another initramfs) in BOOT and
+  RECOVERY cannot be told apart: mark-ok then confirms nothing and writes
+  nothing. A new kernel is a new build.
+
+A kernel whose boot does not reach multi-user ends in the initramfs rescue
+mode on the next start (once; the start after that tries the kernel again):
+from its shell (telnet 172.16.42.1 over USB, Ubuntu's root file system is
+mounted at `/newroot`)
 
 ```bash
 dd if=/newroot/var/lib/t510/boot-good.img of=/dev/mmcblk0p15 bs=1M conv=fsync && reboot -f
 ```
 
-The rescue mode helps only when the kernel itself starts. A kernel that
-does not get that far needs the PC:
+Only when neither BOOT's kernel nor the spare starts, the PC:
 
 ```bash
 heimdall flash --BOOT boot-mainline.img
@@ -180,9 +264,6 @@ heimdall flash --BOOT boot-mainline.img
 
 in Download mode, with the boot image of the last version that worked
 (every release page has one, or `boot-good.img` copied off the tablet).
-Do not put a kernel into RECOVERY as a fallback: S-Boot then boots
-RECOVERY after every reset ([mainline/README.md](../mainline/README.md),
-"Pitfalls").
 
 ## Checklist
 
@@ -194,6 +275,8 @@ On your own tablet, after the change and after a restart:
 - Wi-Fi, sound from the speakers, brightness, the charging indicator;
 - the GPU desktop (Panfrost; `glxinfo -B` does not say llvmpipe);
 - the power key (short press, screenshot, power dialog);
+- after a kernel update: `sudo t510-boot-image status` names the new kernel
+  in BOOT, "came up here", and the one before it in RECOVERY as the spare;
 - `systemctl --failed` is empty; `journalctl -b -p err` holds nothing new;
 - after the package update: `apt upgrade` asked no questions about
   configuration files that you did not change yourself.
@@ -225,9 +308,12 @@ As on the phone port, with its files (`t510-updates`):
   (`92-t510-updates.gschema.override`), and Software Updater is hidden in
   the app grid. Ubuntu's other updates (not security) stay by hand:
   `sudo apt update && sudo apt full-upgrade`.
-- The tablet has no second kernel to fall back to (the phone keeps the last
-  one that started in RECOVERY): a kernel published here reaches every
-  tablet on its next charge, so it goes through the checklist on the
+- The kernel too, as on the phone: `t510-boot-image` writes BOOT only
+  while RECOVERY holds the spare, a kernel that came up on that tablet
+  (Volume Up + Power starts it; [When a kernel does not
+  boot](#when-a-kernel-does-not-boot)); without one the new kernel waits
+  for the next boot that comes up. A kernel published here still reaches
+  every tablet on its next charge, so it goes through the checklist on the
   maintainer's tablet first, as everything else.
 
 ## Ubuntu's own updates

@@ -1,43 +1,89 @@
 #!/usr/bin/python3
-"""t510-boot-image: the tablet's boot images and the way back to the last
-kernel that came up.
+"""t510-boot-image: the tablet's boot images, the way back to the last
+kernel that came up, and the spare kernel in RECOVERY.
 
-  t510-boot-image install IMAGE   write IMAGE to BOOT (t510-kernel's postinst)
+  t510-boot-image install IMAGE [--force]
+                                  write IMAGE to BOOT (t510-kernel's postinst),
+                                  once RECOVERY holds a spare; exit 3: BOOT
+                                  not written yet, the kernel waits (below)
   t510-boot-image mark-ok         this boot came up: keep BOOT's image as the
-                                  confirmed one (t510-boot-confirm.timer,
-                                  two minutes into a boot)
+                                  confirmed one and write a kernel that waits
+                                  (t510-boot-confirm.timer, two minutes into
+                                  a boot); a start of the spare puts it back
+                                  into BOOT when BOOT's kernel never came up
   t510-boot-image rollback [good|previous]
                                   write a kept image back to BOOT (default:
                                   good, the last confirmed one)
-  t510-boot-image status          the running kernel, BOOT and the kept images
+  t510-boot-image spare [stock]   RECOVERY gets BOOT's kernel now, when it
+                                  came up here; "stock": Samsung's recovery
+                                  back into RECOVERY (no spare then)
+  t510-boot-image status          the running kernel, BOOT, RECOVERY and the
+                                  kept images
 
 Kept in /var/lib/t510 (root's only):
   boot-good.img      the last image that booted and reached multi-user
                      (mark-ok): what "rollback" writes back
-  boot-previous.img  what BOOT held before the last install (as t510-kernel
-                     kept it before)
+  boot-previous.img  what BOOT held before the last write
+  boot-confirmed     the images that came up here (sha256, build): only one
+                     of them becomes the spare
+  boot-failed        the images that did not come up (the spare started in
+                     their place): install leaves them out of BOOT
+  boot-deferred      the image an install could not write yet (no spare)
+  boot-at-start      what BOOT held when this boot started, once BOOT was
+                     written during it
+  recovery-stock.img Samsung's recovery as RECOVERY held it before the
+                     first spare (the whole partition)
+  recovery-writing   there while RECOVERY is written: a write that did not
+                     finish
+
+The spare. RECOVERY, which S-Boot starts with Volume Up + Power from off,
+holds a kernel that came up on this tablet: before install writes a new
+kernel to BOOT, RECOVERY gets BOOT's kernel when that one is confirmed; an
+untested kernel never goes there. BOOT is written only while RECOVERY holds
+a confirmed kernel. Without one (the running kernel is confirmed two
+minutes into a boot) install writes nothing, records the image in
+boot-deferred and exits 3; the next mark-ok writes the spare, then BOOT.
+When the kernel running is the spare and BOOT holds one that never came
+up, mark-ok writes the spare to BOOT (the other is kept as
+boot-previous.img and listed in boot-failed), so a plain restart starts it
+too. T510_KERNEL_SPARE=no in /etc/default/t510-kernel (or the environment):
+RECOVERY is never written and BOOT is written without a way back, as
+before 0.15.0.
 
 An image is recognised by the kernel's banner ("Linux version ... #N SMP
 PREEMPT date"), which the boot image carries verbatim: the running kernel
-is in BOOT when /proc/version's banner is found there. A boot counts as up
-when boot-ok.service has removed the initramfs's /.boot-attempt mark, and
-it is confirmed only when the kernel also brought up the battery and the
-charger (a power supply of type Battery, and s2mu005-charger): a kernel
-that boots without them must not become the way back.
+started from BOOT (or RECOVERY) when /proc/version's banner is found in
+what that partition held at this boot's start. A boot counts as up when
+boot-ok.service has removed the initramfs's /.boot-attempt mark, and it is
+confirmed only when the kernel also brought up the battery and the charger
+(a power supply of type Battery, and s2mu005-charger): a kernel that boots
+without them must not become the way back.
 
-install keeps the way back first: when the running kernel is BOOT's and the
-boot is up, BOOT becomes boot-good.img before anything is written. Every
-write is read back from the eMMC (the page cache dropped first); a write
-that does not read back puts the image BOOT held before back.
+Every write is read back from the eMMC (the page cache dropped first). A
+write of BOOT that does not read back puts the image BOOT held before back.
+RECOVERY is written whole (the image, then zeros), read back and compared by
+SHA-256, a second time when it differs, and then what it held is put back;
+when even that does not read back, the command says so, recovery-writing
+stays, "status" names it, and BOOT is not written.
 
 Environment, for tests on a PC (never needed on the tablet):
   T510_BOOT_DEV       BOOT (default /dev/mmcblk0p15, checked to be PARTNAME=boot)
+  T510_RECOVERY_DEV   RECOVERY (default /dev/disk/by-partlabel/recovery,
+                      checked to be the eMMC's PARTNAME=recovery)
+  T510_PARAM_DEV, T510_MISC_DEV  S-Boot's param and misc (status reads them)
   T510_BOOT_STATE     the state directory (default /var/lib/t510)
+  T510_BOOT_PACKAGE_IMAGE  the package's image, what waits (default
+                      /usr/lib/t510/boot-mainline.img)
+  T510_BOOT_DEFAULT   the settings file (default /etc/default/t510-kernel)
+  T510_BOOT_REBOOT_FLAG  the restart flag (default /run/reboot-required)
+  T510_BOOT_ID        a file read instead of /proc/sys/kernel/random/boot_id
   T510_PROC_VERSION   a file read instead of /proc/version
   T510_BOOT_ATTEMPT   the boot mark (default /.boot-attempt)
   T510_POWER_SUPPLY   the power supply class (default /sys/class/power_supply)
   T510_BOOT_FAULT     readback: the first read-back of BOOT is wrong (tests
-                      the restore)
+                      the restore); recovery:N: the first N read-backs of
+                      RECOVERY are wrong (1 the second try, 2 the restore,
+                      4 neither)
 """
 import fcntl
 import hashlib
@@ -48,7 +94,14 @@ import sys
 import time
 
 DEV = os.environ.get("T510_BOOT_DEV", "/dev/mmcblk0p15")
+RECOVERY = os.environ.get("T510_RECOVERY_DEV", "/dev/disk/by-partlabel/recovery")
+PARAM = os.environ.get("T510_PARAM_DEV", "/dev/disk/by-partlabel/param")
+MISC = os.environ.get("T510_MISC_DEV", "/dev/disk/by-partlabel/misc")
 STATE = os.environ.get("T510_BOOT_STATE", "/var/lib/t510")
+PACKAGE_IMAGE = os.environ.get("T510_BOOT_PACKAGE_IMAGE", "/usr/lib/t510/boot-mainline.img")
+DEFAULTS = os.environ.get("T510_BOOT_DEFAULT", "/etc/default/t510-kernel")
+REBOOT_FLAG = os.environ.get("T510_BOOT_REBOOT_FLAG", "/run/reboot-required")
+BOOT_ID = os.environ.get("T510_BOOT_ID", "/proc/sys/kernel/random/boot_id")
 PROC_VERSION = os.environ.get("T510_PROC_VERSION", "/proc/version")
 ATTEMPT = os.environ.get("T510_BOOT_ATTEMPT", "/.boot-attempt")
 POWER_SUPPLY = os.environ.get("T510_POWER_SUPPLY", "/sys/class/power_supply")
@@ -56,6 +109,12 @@ CHARGER = "s2mu005-charger"
 FAULT = os.environ.get("T510_BOOT_FAULT", "")
 GOOD = os.path.join(STATE, "boot-good.img")
 PREVIOUS = os.path.join(STATE, "boot-previous.img")
+CONFIRMED = os.path.join(STATE, "boot-confirmed")
+FAILED = os.path.join(STATE, "boot-failed")
+DEFERRED = os.path.join(STATE, "boot-deferred")
+AT_START = os.path.join(STATE, "boot-at-start")
+STOCK = os.path.join(STATE, "recovery-stock.img")
+WRITING = os.path.join(STATE, "recovery-writing")
 BLKFLSBUF = 0x1261
 BANNER = re.compile(rb"Linux version [ -~]+? #\d+ SMP PREEMPT [ -~]+?\n")
 
@@ -64,13 +123,41 @@ class Fail(Exception):
     pass
 
 
+class Deferred(Fail):
+    """BOOT left alone for now: no spare in RECOVERY yet (exit 3)."""
+
+
 def log(msg):
     print("t510-boot-image: " + msg, flush=True)
 
 
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def setting(name, default):
+    """NAME from the environment, else from the shell-style settings file."""
+    if name in os.environ:
+        return os.environ[name]
+    try:
+        with open(DEFAULTS) as f:
+            for line in f:
+                k, _, v = line.strip().partition("=")
+                if k.strip() == name:
+                    return v.strip().strip("\"'")
+    except OSError:
+        pass
+    return default
+
+
+def spare_on():
+    return setting("T510_KERNEL_SPARE", "yes") != "no"
+
+
 def header_length(data):
     """Length of an Android boot image (header v0/v1, as make-boot.sh makes
-    it) from its header alone; Fail when data does not start with one."""
+    it, and Samsung's recovery) from its header alone; Fail when data does
+    not start with one."""
     if len(data) < 1648 or data[:8] != b"ANDROID!":
         raise Fail("not an Android boot image")
     kernel, _, ramdisk, _, second = struct.unpack_from("<5I", data, 8)
@@ -91,7 +178,7 @@ def image_length(data):
 
 def banner(data):
     """The kernel banner an image carries ("Linux version ... #N ..."), or None."""
-    m = BANNER.search(data)
+    m = BANNER.search(data or b"")
     return m.group(0).decode().strip() if m else None
 
 
@@ -100,42 +187,60 @@ def build(text):
     return "#" + m.group(1) if m else "?"
 
 
+def ours(img):
+    """An image of this port (our kernel's banner), not Samsung's."""
+    return "-t510" in (banner(img) or "")
+
+
 def running_banner():
     with open(PROC_VERSION) as f:
         return f.read().strip()
 
 
-def check_boot_partition():
-    if "T510_BOOT_DEV" in os.environ:
-        return
-    name = os.path.basename(DEV)
+def runs(img):
+    """This boot's kernel is the one img carries."""
+    return bool(img) and running_banner() in (banner(img) or "\0")
+
+
+def boot_id():
     try:
-        with open("/sys/class/block/%s/uevent" % name) as f:
-            if "PARTNAME=boot\n" not in f.read():
-                raise Fail("%s is not the BOOT partition" % DEV)
+        with open(BOOT_ID) as f:
+            return f.read().strip()
     except OSError:
-        raise Fail("no %s" % DEV)
+        return ""
 
 
-def device_size():
-    with open(DEV, "rb") as f:
+def check_partition(path, name, env):
+    """path is the eMMC's partition NAME (its uevent's PARTNAME); a file in
+    tests (env set)."""
+    if env in os.environ:
+        return
+    dev = os.path.basename(os.path.realpath(path))
+    try:
+        with open("/sys/class/block/%s/uevent" % dev) as f:
+            if "PARTNAME=%s\n" % name not in f.read() or not dev.startswith("mmcblk0p"):
+                raise Fail("%s is not the eMMC's %s partition" % (path, name.upper()))
+    except OSError:
+        raise Fail("no %s" % path)
+
+
+def device_size(path=DEV):
+    with open(path, "rb") as f:
         return f.seek(0, os.SEEK_END)
 
 
-def read_boot(n=None):
-    """n bytes of BOOT from the eMMC, not the page cache (the whole image
-    BOOT holds when n is None)."""
-    fd = os.open(DEV, os.O_RDONLY)
+def read_dev(path, n):
+    """The first n bytes of a partition from the eMMC, not the page cache."""
+    fd = os.open(path, os.O_RDONLY)
     try:
         try:
             fcntl.ioctl(fd, BLKFLSBUF)
         except OSError:
             pass  # a file (tests): nothing cached to drop
-        if n is None:
-            head = os.pread(fd, 4096, 0)
-            if head[:8] != b"ANDROID!":
-                return b""
-            n = header_length(head)
+        try:
+            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+        except OSError:
+            pass
         out = bytearray()
         while len(out) < n:
             b = os.pread(fd, min(4 << 20, n - len(out)), len(out))
@@ -147,9 +252,26 @@ def read_boot(n=None):
         os.close(fd)
 
 
-def write_boot(data):
-    """Write data to BOOT and read it back; True when it reads back the same."""
-    fd = os.open(DEV, os.O_WRONLY)
+def read_image(path):
+    """The boot image a partition holds, exactly its length (b"" when it
+    holds none)."""
+    head = read_dev(path, 4096)
+    try:
+        n = header_length(head)
+    except Fail:
+        return b""
+    if n > device_size(path):
+        return b""
+    return read_dev(path, n)
+
+
+def read_boot(n=None):
+    """n bytes of BOOT (the whole image BOOT holds when n is None)."""
+    return read_image(DEV) if n is None else read_dev(DEV, n)
+
+
+def write_dev(path, data):
+    fd = os.open(path, os.O_WRONLY)
     try:
         off = 0
         while off < len(data):
@@ -157,16 +279,32 @@ def write_boot(data):
         os.fsync(fd)
     finally:
         os.close(fd)
-    back = read_boot(len(data))
+
+
+def faulty(kind):
+    """T510_BOOT_FAULT: this read-back of KIND is to come back wrong."""
     global FAULT
-    if FAULT == "readback":
+    if kind == "boot" and FAULT == "readback":
         FAULT = ""
+        return True
+    m = re.fullmatch(r"recovery:(\d+)", FAULT)
+    if kind == "recovery" and m and int(m.group(1)) > 0:
+        FAULT = "recovery:%d" % (int(m.group(1)) - 1)
+        return True
+    return False
+
+
+def write_boot(data):
+    """Write data to BOOT and read it back; True when it reads back the same."""
+    write_dev(DEV, data)
+    back = read_dev(DEV, len(data))
+    if faulty("boot"):
         back = b"\0" + back[1:]
     return back == data
 
 
 def keep(path, data):
-    """Write a kept image atomically (root's only)."""
+    """Write a kept file atomically (root's only)."""
     os.makedirs(STATE, exist_ok=True)
     tmp = path + ".new"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -186,6 +324,47 @@ def read_file(path):
             return f.read()
     except FileNotFoundError:
         return None
+
+
+def kept_image(path):
+    """A kept image without what follows it; None when there is none."""
+    img = read_file(path)
+    try:
+        return img[:image_length(img)] if img else None
+    except Fail:
+        return None
+
+
+# ---- the lists: confirmed, failed -----------------------------------------
+
+def listed(path):
+    """{sha256: build} of a list file."""
+    out = {}
+    for line in (read_file(path) or b"").decode(errors="replace").splitlines():
+        f = line.split()
+        if f:
+            out[f[0]] = f[1] if len(f) > 1 else "?"
+    return out
+
+
+def add_listed(path, img, limit=8):
+    entries = listed(path)
+    h = sha(img)
+    if h in entries:
+        return
+    entries[h] = build(banner(img))
+    lines = ["%s %s" % kv for kv in list(entries.items())[-limit:]]
+    keep(path, ("\n".join(lines) + "\n").encode())
+
+
+def confirmed():
+    """The sha256 of the images that came up here: the list, and
+    boot-good.img (kept by versions before the list)."""
+    out = set(listed(CONFIRMED))
+    good = kept_image(GOOD)
+    if good:
+        out.add(sha(good))
+    return out
 
 
 def boot_is_up():
@@ -214,26 +393,83 @@ def power_missing():
     return ", ".join(missing) or None
 
 
-def confirm():
-    """BOOT holds the running kernel, the boot is up and has its battery and
-    charger: keep it as the confirmed image. Returns a message, or None when
+# ---- where this boot started from ------------------------------------------
+
+def read_recovery():
+    """(the image RECOVERY holds or b"", the whole partition)."""
+    whole = read_dev(RECOVERY, device_size(RECOVERY))
+    try:
+        img = whole[:image_length(whole)]
+    except Fail:
+        img = b""
+    return img, whole
+
+
+def note_boot_at_start(old):
+    """Before BOOT is first written in a boot: what it held at the start."""
+    bid = boot_id()
+    rec = read_file(AT_START)
+    if bid and rec and rec.decode(errors="replace").split(" ", 1)[0] == bid:
+        return
+    keep(AT_START, ("%s %s %s\n" % (bid or "-", sha(old), banner(old) or "-")).encode())
+
+
+def boot_at_start(cur):
+    """(sha256, banner) of what BOOT held when this boot started: cur,
+    unless BOOT was written since."""
+    rec = read_file(AT_START)
+    if rec:
+        f = rec.decode(errors="replace").rstrip("\n").split(" ", 2)
+        if len(f) == 3 and f[0] == boot_id() and f[0] != "-":
+            return f[1], (None if f[2] == "-" else f[2])
+    return sha(cur), banner(cur)
+
+
+def started_from(cur, rimg):
+    """"boot" or "recovery": the partition whose kernel runs; None: neither;
+    "both": the same build in both as two different images (a repacked
+    image), which this cannot tell apart."""
+    s_sha, s_banner = boot_at_start(cur)
+    in_boot = bool(s_banner) and running_banner() in s_banner
+    in_rec = runs(rimg)
+    if in_boot and in_rec and s_sha != sha(rimg):
+        return "both"
+    if in_boot:
+        return "boot"
+    return "recovery" if in_rec else None
+
+
+def confirm(cur=None, where=None):
+    """This boot started from BOOT, is up and has its battery and charger:
+    keep its image as the confirmed one. Returns a message, or None when
     there is nothing to confirm."""
     if not boot_is_up():
         return None
-    cur = read_boot()
-    if not cur:
+    cur = read_boot() if cur is None else cur
+    if where is None:
+        where = started_from(cur, read_recovery()[0])
+    if where != "boot":
         return None
-    if running_banner() not in (banner(cur) or "\0"):
-        return None
+    img = cur
+    if not runs(cur):
+        # BOOT was written in this boot: the image it started from is kept
+        s_sha = boot_at_start(cur)[0]
+        img = next((x for x in (kept_image(PREVIOUS), kept_image(GOOD))
+                    if x and sha(x) == s_sha), None)
+        if img is None:
+            return None
+    what = "kernel %s" % build(banner(img))
     missing = power_missing()
     if missing:
-        return "BOOT's kernel %s came up with %s in %s: not confirmed" % (
-            build(banner(cur)), missing, POWER_SUPPLY)
-    if read_file(GOOD) == cur:
-        return "BOOT's kernel %s is already the confirmed one" % build(banner(cur))
-    keep(GOOD, cur)
-    return "BOOT's kernel %s came up: kept as %s" % (build(banner(cur)), GOOD)
+        return "BOOT's %s came up with %s in %s: not confirmed" % (what, missing, POWER_SUPPLY)
+    add_listed(CONFIRMED, img)
+    if kept_image(GOOD) == img:
+        return "BOOT's %s is already the confirmed one" % what
+    keep(GOOD, img)
+    return "BOOT's %s came up: kept as %s" % (what, GOOD)
 
+
+# ---- BOOT --------------------------------------------------------------------
 
 def write_checked(img, what):
     """img to BOOT, keeping what BOOT held as boot-previous.img; Fail (with
@@ -245,6 +481,7 @@ def write_checked(img, what):
     if old[:len(img)] == img:
         log("BOOT already holds %s" % what)
         return False
+    note_boot_at_start(old)
     keep(PREVIOUS, old)
     log("the image BOOT held (%s) is kept in %s" % (build(banner(old)), PREVIOUS))
     if write_boot(img):
@@ -255,44 +492,281 @@ def write_checked(img, what):
     raise Fail("BOOT did not read back %s; the previous image was put back" % what)
 
 
-def cmd_install(path):
+# ---- RECOVERY ---------------------------------------------------------------
+
+def write_recovery(data, what):
+    """The whole of RECOVERY becomes data (an image, then zeros), read back
+    and compared by SHA-256, a second time when it differs; else what it
+    held goes back. Fail, saying what RECOVERY holds, when it does not read
+    back."""
+    size = device_size(RECOVERY)
+    if len(data) > size:
+        raise Fail("%s (%d bytes) does not fit into RECOVERY (%d bytes)" % (what, len(data), size))
+    data = data + bytes(size - len(data))
+    old = read_dev(RECOVERY, size)
+    if old == data:
+        log("RECOVERY already holds %s" % what)
+        return
+    keep(WRITING, ("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), what)).encode())
+    want = sha(data)
+    for attempt in (1, 2):
+        write_dev(RECOVERY, data)
+        back = read_dev(RECOVERY, size)
+        if faulty("recovery"):
+            back = b"\0" + back[1:]
+        if sha(back) == want:
+            os.unlink(WRITING)
+            log("%s written to RECOVERY and read back, sha256 %s" % (what, want[:16]))
+            return
+        log("RECOVERY read back sha256 %s, not %s (try %d)" % (sha(back)[:16], want[:16], attempt))
+    for attempt in (1, 2):
+        write_dev(RECOVERY, old)
+        back = read_dev(RECOVERY, size)
+        if faulty("recovery"):
+            back = b"\0" + back[1:]
+        if back == old:
+            os.unlink(WRITING)
+            raise Fail("RECOVERY did not read back %s; what it held before is back "
+                       "(sha256 %s)" % (what, sha(old)[:16]))
+    raise Fail("RECOVERY did not read back %s, nor what it held before: it is half "
+               "written and Volume Up + Power starts nothing. BOOT is not touched, the "
+               "tablet starts as before; run the same command again (%s marks it)"
+               % (what, WRITING))
+
+
+def keep_stock(rimg):
+    """Samsung's recovery, before a spare first replaces it: kept whole."""
+    if os.path.exists(STOCK) or os.path.exists(WRITING) or not banner(rimg) or ours(rimg):
+        return
+    keep(STOCK, read_dev(RECOVERY, device_size(RECOVERY)))
+    log("Samsung's recovery (%s) kept in %s" % (banner(rimg)[:40], STOCK))
+
+
+def spare_state(rimg):
+    """What RECOVERY holds, in words, and whether it is a spare that came up here."""
+    if os.path.exists(WRITING):
+        return "a write that did not finish (%s): no spare" % WRITING, False
+    if not rimg:
+        return "no boot image: no spare", False
+    if not ours(rimg):
+        return "Samsung's recovery (%s): no spare" % (banner(rimg) or "?")[:40], False
+    if sha(rimg) in confirmed():
+        return "kernel %s, which came up here: the spare" % build(banner(rimg)), True
+    return "kernel %s, which has not come up here: no spare" % build(banner(rimg)), False
+
+
+def ensure_spare(cur):
+    """The way back before BOOT changes: RECOVERY gets BOOT's kernel when it
+    came up here (confirmed). Returns the build of the spare RECOVERY holds
+    then, or None when it holds none."""
+    rimg = read_recovery()[0]
+    if os.path.exists(WRITING):
+        rimg = b""
+    if cur and sha(cur) in confirmed() and sha(rimg) != sha(cur):
+        keep_stock(rimg)
+        write_recovery(cur, "kernel %s" % build(banner(cur)))
+        rimg = cur
+    return build(banner(rimg)) if spare_state(rimg)[1] else None
+
+
+# ---- commands ----------------------------------------------------------------
+
+def clear_deferred():
+    if os.path.exists(DEFERRED):
+        os.unlink(DEFERRED)
+
+
+def cmd_install(path, force=False):
+    """Returns True when BOOT was written."""
     img = read_file(path)
     if img is None:
         raise Fail("no %s" % path)
     img = img[:image_length(img)]
     if not banner(img):
         raise Fail("%s carries no kernel banner" % path)
+    what = "kernel %s" % build(banner(img))
+    if sha(img) in listed(FAILED) and not force:
+        clear_deferred()
+        log("%s did not come up here (the spare started in its place): BOOT left "
+            "alone; \"t510-boot-image install --force %s\" writes it" % (what, path))
+        return False
     try:
         msg = confirm()
         if msg:
             log(msg)
     except (OSError, Fail) as e:
         log("BOOT's image not confirmed (%s)" % e)
-    if not os.path.exists(GOOD):
+    cur = read_boot()
+    if cur == img:
+        clear_deferred()
+        log("BOOT already holds %s" % what)
+        return False
+    if spare_on():
+        back = ensure_spare(cur)
+        if back is None:
+            keep(DEFERRED, ("%s %s %s\n" % (sha(img), build(banner(img)), path)).encode())
+            raise Deferred(
+                "BOOT NOT written: RECOVERY holds no kernel that came up on this tablet, "
+                "so Volume Up + Power would have nothing to go back to. %s waits: two "
+                "minutes into a boot that comes up t510-boot-confirm confirms the running "
+                "kernel, puts it into RECOVERY and writes %s to BOOT then "
+                "(\"sudo t510-boot-image status\"). T510_KERNEL_SPARE=no in "
+                "/etc/default/t510-kernel writes BOOT without a spare." % (what, what))
+        log("the way back: RECOVERY holds kernel %s, which came up here (Volume Up + Power)" % back)
+    elif not os.path.exists(GOOD):
         log("no confirmed image yet: rollback can only use %s" % PREVIOUS)
-    if write_checked(img, "kernel %s" % build(banner(img))):
-        log("kernel %s written to BOOT, restart the tablet to use it" % build(banner(img)))
+    written = write_checked(img, what)
+    clear_deferred()
+    if written:
+        log("%s written to BOOT, restart the tablet to use it" % what)
+    return written
+
+
+def install_deferred():
+    """The kernel an install could not write yet, now that a boot came up."""
+    d = read_file(DEFERRED)
+    if d is None:
+        return
+    if not os.path.exists(PACKAGE_IMAGE):
+        clear_deferred()
+        log("the kernel that waited is no longer installed (%s): dropped" % PACKAGE_IMAGE)
+        return
+    log("writing the kernel that waited, %s" % " ".join(d.decode(errors="replace").split()[1:2]))
+    try:
+        if cmd_install(PACKAGE_IMAGE):
+            try:
+                with open(REBOOT_FLAG, "a"):
+                    pass
+                with open(REBOOT_FLAG + ".pkgs", "a+") as f:
+                    f.seek(0)
+                    if "t510-kernel" not in f.read().split():
+                        f.write("t510-kernel\n")
+            except OSError:
+                pass
+    except Deferred as e:
+        log(str(e))
+
+
+def from_spare(cur, rimg):
+    """This boot runs the spare from RECOVERY (Volume Up + Power)."""
+    what = "kernel %s" % build(banner(rimg))
+    if cur and sha(cur) in confirmed():
+        log("this boot runs the spare (%s) from RECOVERY; BOOT holds kernel %s, which "
+            "came up here: left alone, a plain restart starts it" % (what, build(banner(cur))))
+        return
+    if sha(rimg) not in confirmed():
+        missing = power_missing()
+        if missing:
+            log("this boot runs %s from RECOVERY with %s: not confirmed, BOOT left alone" % (what, missing))
+            return
+        add_listed(CONFIRMED, rimg)
+    # BOOT's kernel never came up here (that is why the spare runs): BOOT
+    # gets the spare, so that a plain restart starts it too
+    if cur:
+        add_listed(FAILED, cur, limit=32)
+    d = read_file(DEFERRED)
+    if d and cur and d.decode(errors="replace").split()[0] == sha(cur):
+        clear_deferred()
+    if write_checked(rimg, "the spare, %s" % what):
+        keep(GOOD, rimg)
+        log("this boot runs the spare from RECOVERY: BOOT holds it again (%s); kernel %s "
+            "did not come up and stays out of BOOT (%s)" % (what, build(banner(cur)), FAILED))
 
 
 def cmd_mark_ok():
     if not boot_is_up():
         log("%s is still there: this boot has not come up, nothing confirmed" % ATTEMPT)
         return
-    msg = confirm()
-    log(msg or "BOOT does not hold the running kernel %s: nothing confirmed"
-        % build(running_banner()))
+    cur = read_boot()
+    rimg = read_recovery()[0]
+    where = started_from(cur, rimg)
+    if where == "boot":
+        msg = confirm(cur, where)
+        if msg:
+            log(msg)
+        if not runs(cur):
+            log("BOOT holds kernel %s for the next start" % build(banner(cur)))
+        install_deferred()
+    elif where == "recovery":
+        from_spare(cur, rimg)
+    elif where == "both":
+        log("BOOT and RECOVERY hold the running build %s as two different images: "
+            "which one started cannot be told, nothing confirmed" % build(running_banner()))
+    else:
+        log("BOOT does not hold the running kernel %s: nothing confirmed"
+            % build(running_banner()))
 
 
 def cmd_rollback(which):
     path = {"good": GOOD, "previous": PREVIOUS}.get(which)
     if not path:
         raise Fail("rollback good|previous, not %s" % which)
-    img = read_file(path)
+    img = kept_image(path)
     if img is None:
         raise Fail("no %s" % path)
-    img = img[:image_length(img)]
     if write_checked(img, "%s kernel %s" % (which, build(banner(img)))):
         log("%s kernel %s written to BOOT, restart the tablet to use it" % (which, build(banner(img))))
+
+
+def cmd_spare(arg):
+    if arg == "stock":
+        stock = read_file(STOCK)
+        if stock is None:
+            raise Fail("no %s: Samsung's recovery was not kept on this tablet (it is the "
+                       "recovery.img of the stock firmware)" % STOCK)
+        write_recovery(stock, "Samsung's recovery")
+        log("RECOVERY holds Samsung's recovery again, no spare: the next kernel update "
+            "writes one again (T510_KERNEL_SPARE=no in /etc/default/t510-kernel: never)")
+        return
+    if arg:
+        raise Fail("spare [stock], not %s" % arg)
+    try:
+        msg = confirm()
+        if msg:
+            log(msg)
+    except (OSError, Fail) as e:
+        log("BOOT's image not confirmed (%s)" % e)
+    cur = read_boot()
+    if not cur or sha(cur) not in confirmed():
+        raise Fail("BOOT's kernel %s has not come up here (it is confirmed two minutes "
+                   "into a boot): no spare written" % build(banner(cur)))
+    back = ensure_spare(cur)
+    if back:
+        log("the spare: RECOVERY holds kernel %s (Volume Up + Power)" % back)
+
+
+def sboot_log():
+    """S-Boot's own record of its last starts in param (N: BOOT, R:
+    RECOVERY), oldest first, as this reads it; None when it is not there as
+    expected. Only shown, never acted on."""
+    try:
+        fd = os.open(PARAM, os.O_RDONLY)
+        try:
+            env = os.pread(fd, 0x1000, 0x701000)
+        finally:
+            os.close(fd)
+    except OSError:
+        return None
+    if env[:4] != b"\x03\x00\xfe\xca":
+        return None
+    ring = env[0xb00:0xf00]
+    at = ring.find(b"\0")
+    if at <= 0 or not re.fullmatch(rb"([NR],)+", ring[:at]):
+        return None
+    return ring[:at].decode().strip(",").split(",")
+
+
+def misc_command():
+    try:
+        fd = os.open(MISC, os.O_RDONLY)
+        try:
+            cmd = os.pread(fd, 32, 0)
+        finally:
+            os.close(fd)
+    except OSError as e:
+        return "unreadable (%s)" % e.strerror
+    cmd = cmd.split(b"\0")[0]
+    return "command %r" % cmd.decode("latin1") if cmd else "no command"
 
 
 def cmd_status():
@@ -300,20 +774,43 @@ def cmd_status():
     print("running:  %s" % run)
     print("boot:     %s" % ("up" if boot_is_up() else "not up yet (%s)" % ATTEMPT))
     print("power:    %s" % (power_missing() or "battery and charger"))
+    cur = rimg = b""
     try:
         cur = read_boot()
-        b = banner(cur)
-        print("BOOT:     %s%s" % (build(b), " (running)" if b and run in b else ""))
+        print("BOOT:     %s%s%s" % (build(banner(cur)), " (running)" if runs(cur) else "",
+              ", came up here" if cur and sha(cur) in confirmed() else ""))
     except (OSError, Fail) as e:
         print("BOOT:     unreadable (%s)" % e)
+    try:
+        rimg = read_recovery()[0]
+        print("RECOVERY: %s%s" % (spare_state(rimg)[0], " (running)" if ours(rimg) and runs(rimg) else ""))
+    except (OSError, Fail) as e:
+        print("RECOVERY: unreadable (%s)" % e)
+    where = started_from(cur, rimg) if cur or rimg else None
+    print("started:  %s" % {"boot": "from BOOT", "recovery": "from RECOVERY (the spare)",
+                            "both": "BOOT or RECOVERY (the same build, two images)"}.get(where, "?"))
+    starts = sboot_log()
+    print("S-Boot:   %s" % ("last starts %s (N BOOT, R RECOVERY, newest last)" % ",".join(starts[-8:])
+                            if starts else "its log of starts not readable"))
+    print("misc:     %s" % misc_command())
+    print("spare:    %s" % ("on" if spare_on() else "off (T510_KERNEL_SPARE=no)"))
     for name, path in (("good", GOOD), ("previous", PREVIOUS)):
-        img = read_file(path)
+        img = kept_image(path)
         if img is None:
             print("%-9s none" % (name + ":"))
             continue
         print("%-9s %s, %s, %s" % (name + ":", build(banner(img)),
               time.strftime("%Y-%m-%d %H:%M", time.localtime(os.stat(path).st_mtime)),
-              hashlib.sha256(img).hexdigest()[:16]))
+              sha(img)[:16]))
+    print("stock:    %s" % ("Samsung's recovery kept in %s" % STOCK if os.path.exists(STOCK)
+                            else "Samsung's recovery not kept here"))
+    d = read_file(DEFERRED)
+    if d:
+        print("waiting:  kernel %s (no spare yet: written two minutes into a boot that "
+              "comes up)" % " ".join(d.decode(errors="replace").split()[1:2]))
+    failed = listed(FAILED)
+    if failed:
+        print("failed:   %s" % ", ".join(sorted(set(failed.values()))))
 
 
 def main(argv):
@@ -324,19 +821,29 @@ def main(argv):
     if cmd == "status":
         cmd_status()
         return 0
-    if cmd not in ("install", "mark-ok", "rollback") or (cmd == "install" and len(args) != 1):
+    force = "--force" in args
+    args = [a for a in args if a != "--force"]
+    if cmd not in ("install", "mark-ok", "rollback", "spare") or \
+            (cmd == "install" and len(args) != 1) or (force and cmd != "install"):
         print(__doc__.split("\n\nKept")[0], file=sys.stderr)
         return 2
-    check_boot_partition()
+    check_partition(DEV, "boot", "T510_BOOT_DEV")
+    check_partition(RECOVERY, "recovery", "T510_RECOVERY_DEV")
     os.makedirs(STATE, exist_ok=True)
     with open(os.path.join(STATE, "boot-image.lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if cmd == "install":
-            cmd_install(args[0])
-        elif cmd == "mark-ok":
-            cmd_mark_ok()
-        else:
-            cmd_rollback(args[0] if args else "good")
+        try:
+            if cmd == "install":
+                cmd_install(args[0], force)
+            elif cmd == "mark-ok":
+                cmd_mark_ok()
+            elif cmd == "spare":
+                cmd_spare(args[0] if args else "")
+            else:
+                cmd_rollback(args[0] if args else "good")
+        except Deferred as e:
+            log(str(e))
+            return 3
     return 0
 
 

@@ -4,9 +4,11 @@
 // - Our own repository (Origin sm-t510-ubuntu, suite resolute; t510.sources):
 //   every update of ours, t510-support, the desktop's modules, t510-face,
 //   t510-kernel and our +t510 builds of Ubuntu's packages (pinned above
-//   Ubuntu's, preferences.d). A new kernel is written to BOOT by
-//   t510-kernel and starts with the next restart, never by itself
-//   (Automatic-Reboot false).
+//   Ubuntu's, preferences.d). The kernel too: t510-boot-image writes BOOT
+//   only while RECOVERY holds the spare, a kernel that came up on this
+//   tablet (Volume Up + Power starts it); without one the new kernel waits
+//   for the next boot that comes up. It starts with the next restart,
+//   never by itself (Automatic-Reboot false).
 // - Chrome's updates too, when the person installed it: its repository
 //   (google-chrome.sources) is the browser's only source of security fixes.
 // - Only on the charger: apt-daily-upgrade.service has ConditionACPower, and
