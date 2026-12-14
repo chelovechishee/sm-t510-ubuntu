@@ -275,7 +275,7 @@ mainline has no audio channel at all — the codec driver alone is useless (see
   mainline/make-boot.sh` — `quiet loglevel=3 splash`: with
   `FRAMEBUFFER_CONSOLE_DEFERRED_TAKEOVER` the S-Boot logo stays until Plymouth
   (xubuntu-logo theme, frame-buffer renderer, no rotation). `FB_MARK=1` — the
-  wrapper's green mark.
+  shim's green mark.
 
 ## Performance
 
@@ -411,9 +411,9 @@ optional). The APM SRAM takes 32-bit accesses only.
   Panfrost wait for its clocks; once the root is mounted,
   `t510-firmware.service` re-probes it (`/sys/bus/platform/drivers_probe`).
 - fvp reads the ECT table that S-Boot puts into DRAM at `0x90000000`
-  (`PARA002s`). The wrapper used to copy the kernel there — the plugin crashed
-  (`hard_fault` in the ACPM log). Now the kernel goes to `0xA0000000`
-  (`KERNEL_LOAD`), and the ECT is reserved in the DT.
+  (`PARA002s`). The boot wrapper of the time copied the kernel there — the
+  plugin crashed (`hard_fault` in the ACPM log). Now the kernel goes to
+  `0xA0000000` (the shim's `DEST`), and the ECT is reserved in the DT.
 - fvp does not answer `FREQ_GET` (reply `...ffff`): `clk-acpm` remembers the
   last frequency it set, starting with S-Boot's.
 - Domains: 0 MIF, 1 INT, 2 CPUCL0 = A73 (936–1768 MHz), 3 CPUCL1 = A53
@@ -741,24 +741,38 @@ ABOX DSP, whose Bluetooth side is not ported.
 
 ## How it boots
 
-S-Boot loads from `boot.img` not the kernel but
-[minimal_sboot_wrapper](https://github.com/VDavid003/minimal_sboot_wrapper)
-(`make-boot.sh` clones it into `minimal_sboot_wrapper/`, our changes are
-`patches/sboot-wrapper.patch`): the wrapper ignores S-Boot's DTB and command
-line, copies `Image` to `0xA0000000` and starts it with its own DTB. S-Boot
-always puts the ramdisk at `0x89000000`; its end goes into the DTB with the
-exact size.
+S-Boot loads from `boot.img` not the kernel but our S-Boot shim
+(`sboot-shim/`, written from its [SPEC.md](sboot-shim/SPEC.md); `make-boot.sh`
+builds one for each boot image): a small position-independent arm64 program
+that ignores S-Boot's DTB and command line, copies `Image` to `0xA0000000`
+and starts it with its own DTB. S-Boot always puts the ramdisk at
+`0x89000000`; its end goes into the DTB with the exact size.
 
-Our changes to the wrapper:
-- `INITRD_START/END` — the exact size of the initramfs;
-- `KERNEL_LOAD` — where the kernel is copied (keeps S-Boot's ECT at `0x90000000`);
-- `FB_MARK=0xEC000000` — a green bar at the top of the screen: the wrapper got control;
-- `SEC_REBOOT_REASON_RESET` — INFORM2/INFORM3 set to "normal reboot" (did not
-  help to get out of RECOVERY, see below, but does no harm);
-- `CHARGER_MODE` — S-Boot's boot mode carried over (below); `boot.S` keeps
-  S-Boot's x0 (its DTB) for it, and the C code is built with
-  `-mcmodel=tiny`, so its strings are found with `adr` at any load address;
-- `cpp -undef` — otherwise the path `linux-7.3` turns into `1-7.3`.
+What the shim does, in this order:
+- `FB_MARK=1 make-boot.sh` — a green bar at the top of the screen: the shim
+  got control. A red bar means it could not go on (S-Boot put it where the
+  kernel goes, or the Image in it is broken) and waits there;
+- S-Boot's charging mode carried over (below): `/chosen/bootargs` of S-Boot's
+  DTB (x0), read with the kernel tree's libfdt after checking the pointer;
+- INFORM2/INFORM3 set to "normal reboot" (did not help to get out of
+  RECOVERY, see below, but does no harm);
+- `Image` copied to `0xA0000000` (S-Boot's ECT at `0x90000000` stays), its
+  exact length;
+- the kernel and the DTB cleaned to the Point of Coherency, the instruction
+  cache invalidated, interrupts masked, the MMU and D-cache turned off if
+  they are on (never seen), and the kernel entered with x0 = our DTB, at the
+  exception level S-Boot left.
+
+The build (`sboot-shim/Makefile`) writes `/chosen` with `fdtput`, checks the
+Image header and that the kernel's window misses the reserved regions and the
+ramdisk (`layout.py`), and checks the payload it made (`verify.py`): our DTB
+and the Image in it byte for byte, `/chosen`, no absolute relocations, no
+FP/SIMD registers. `make -C mainline/sboot-shim test KERNEL_SRC=… O=…` tries
+the charging decision on the PC with device trees made by dtc.
+
+Before 1.0.0 the boot images carried minimal_sboot_wrapper with our patch.
+Its repository states no licence, so 1.0.0 replaced it with this shim,
+written from the specification only (clean room), not from its code.
 
 ### The charging screen
 
@@ -767,7 +781,7 @@ number: that is S-Boot's own, and it stays while the battery is too low to
 start a kernel) and then starts the kernel in its charging mode: the command
 line in its DTB says `androidboot.mode=charger`. Samsung's own kernel then
 showed the charging animation; ours started the system, so a charger turned
-the tablet on by itself. The wrapper now looks for `androidboot.mode=charger`
+the tablet on by itself. The shim looks for `androidboot.mode=charger`
 in S-Boot's DTB and turns `t510.boot=normal` of our command line into
 `t510.boot=charge` (same length, the DTB needs no other change), and
 `initramfs/init` runs `t510-charger` (`tools/charger.c`, static, built by
@@ -779,7 +793,7 @@ unplugging the charger powers the tablet off after 3 s.
 A shutdown with a charger in did the same: the PMIC powered the tablet back
 on and the system came up again. S-Boot decides between a reboot and its
 charging mode by INFORM2 (`0x11C80808`): `SEC_POWER_RESET` (`0x12345678`,
-which the wrapper sets on every boot) is a reboot. Samsung's kernel, told to
+which the shim sets on every boot) is a reboot. Samsung's kernel, told to
 power off on a charger, clears it and resets instead. Here
 `/usr/lib/systemd/system-shutdown/t510-charging` restarts with
 `reboot(2)` and the argument `charge` when the charger is online, and the PMU
@@ -879,8 +893,8 @@ LC_ALL=C comm -13 <(grep ^CONFIG /tmp/no.config | LC_ALL=C sort) <(grep ^CONFIG 
 ## Pitfalls
 
 - **Do not put mainline into RECOVERY**: after `reboot recovery` S-Boot booted
-  recovery after every reset (boot loop), and resetting INFORM3 in the wrapper
-  did not help. Cured by flashing the stock recovery and "Reboot system now"
+  recovery after every reset (boot loop), and resetting INFORM3 in the boot
+  wrapper did not help. Cured by flashing the stock recovery and "Reboot system now"
   in it. `param` holds only a boot log then (`N,`/`R,` around `0x700E90`).
   Since 0.15.0 RECOVERY does hold a kernel of ours, the spare, started with
   Volume Up + Power and never with `reboot recovery`

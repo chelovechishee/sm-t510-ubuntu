@@ -98,14 +98,17 @@ Linux 7.3
   Licence: GPL-2.0-only (the kernel's COPYING), the ported drivers of
   part 1 included. No firmware is built in.
 
-minimal_sboot_wrapper
-  From: github.com/VDavid003/minimal_sboot_wrapper, commit
-        f0fbe9c8c812f15507988153a7ae63fe316c6a66, with
-        mainline/patches/sboot-wrapper.patch (mainline/make-boot.sh)
-  In:   both boot images; t510-kernel
-  Licence: its repository states none (no licence file or notice).
-  Author: Virág Dávid. Our changes in sboot-wrapper.patch are
-  GPL-2.0-or-later.
+libfdt (the kernel tree's scripts/dtc/libfdt)
+  From: the same linux-7.3 tree; mainline/sboot-shim/Makefile compiles
+        its fdt.c and fdt_ro.c into our S-Boot shim
+  In:   the shim in front of the kernel in both boot images; t510-kernel
+  Licence: GPL-2.0-or-later OR BSD-2-Clause (as its files say);
+  Copyright (C) 2006 David Gibson, IBM Corporation, and its other
+  authors. The shim itself (mainline/sboot-shim) is ours,
+  GPL-2.0-or-later. The boot images before 1.0.0 carried
+  minimal_sboot_wrapper (github.com/VDavid003/minimal_sboot_wrapper,
+  whose repository states no licence) instead; 1.0.0 replaced it with
+  this shim, written from a specification without its code.
 
 BusyBox
   From: Ubuntu's busybox-static 1:1.37.0-7ubuntu1 (its /bin/busybox,

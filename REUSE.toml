@@ -22,13 +22,9 @@ precedence = "override"
 SPDX-FileCopyrightText = ["2026 chelovechishee <261262090+chelovechishee@users.noreply.github.com>", "Samsung Electronics Co., Ltd. (the ported drivers, as each file says)"]
 SPDX-License-Identifier = "GPL-2.0-only"
 
-# Our changes to minimal_sboot_wrapper (VDavid003), whose repository states
-# no licence (NOTICE, part 4)
-[[annotations]]
-path = "mainline/patches/sboot-wrapper.patch"
-precedence = "override"
-SPDX-FileCopyrightText = "2026 chelovechishee <261262090+chelovechishee@users.noreply.github.com>"
-SPDX-License-Identifier = "GPL-2.0-or-later"
+# mainline/sboot-shim is ours (GPL-2.0-or-later, its files say so); the
+# libfdt it compiles in comes from the kernel tree at build time and is not
+# in this repository: GPL-2.0-or-later OR BSD-2-Clause (NOTICE, part 4)
 
 # Patches to other projects: that project's licence
 [[annotations]]

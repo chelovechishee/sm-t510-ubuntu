@@ -48,7 +48,7 @@ install by themselves on the charger (see "How updates arrive").
 | `t510-updates` | the automatic updates (see "How updates arrive"): the phone port's files (`updates/sync-updates.sh PHONE_TREE` copies them into `updates/phone/`, the source commit in `updates/SOURCE`) and the tablet's settings of them (`updates/overlay/`) | the project version |
 | `t510-face` | face unlock: `a13-faced`, its engine and PAM step (`face/`); no model | the project version |
 | `t510-words-ru` | the on-screen keyboard's word suggestions: the phone port's engine `a13-words` (the tablet's copy in `words/phone/`, `words/sync-words.sh PHONE_TREE`, the source commit in `words/SOURCE`), built for the tablet's Cortex-A73/A53, its user unit and D-Bus activation file, and its word list (200 000 Russian and 30 000 English words, 25 MB, CC BY-SA 4.0; made by `words/phone/data/build-data.sh`, not in git: `out/words/words.a13w`, checked against `packaging/t510-words-ru/words.sha256`). `t510-shell` recommends it | its own number, `packaging/t510-words-ru/version`: raise it when the engine or the list changes |
-| `t510-kernel` | the boot image (`boot-mainline.img`: kernel, DTB, initramfs); its install script writes it to BOOT (`mmcblk0p15`), after a kernel that came up has gone to RECOVERY as the spare (see [When a kernel does not boot](#when-a-kernel-does-not-boot)) | kernel version + build, `7.3.0+66` |
+| `t510-kernel` | the boot image (`boot-mainline.img`: kernel, DTB, initramfs); its install script writes it to BOOT (`mmcblk0p15`), after a kernel that came up has gone to RECOVERY as the spare (see [When a kernel does not boot](#when-a-kernel-does-not-boot)) | kernel version + build, `7.3.0+66`; `7.3.0+66.1` for the same build in a boot image made again (`packaging/t510-kernel/build`) |
 | `t510-archive-keyring` | the key the repository is signed with and its apt source | changes only with the key |
 | `libcamera0.7`, `libcamera-ipa` | Ubuntu's libcamera with `camera/libcamera-0.7.0-t510.patch` (the CSIS in the simple pipeline, the sensors, software ISP fixes), `camera/libcamera-0.7.0-t510-still.patch` (full-size stills, tap to focus) and `camera/libcamera-0.7.0-t510-unwind.patch` (a start that fails for want of memory fails cleanly), built by `camera/build-libcamera.sh` | Ubuntu's version + `+t510.N`, `0.7.0-1ubuntu2+t510.8` |
 | `libmutter-18-0`, `gir1.2-mutter-18` | Ubuntu's mutter with `packaging/mutter/*.patch` (a crash on a touch whose surface went away, menus that fit nowhere), built by `packaging/mutter/build-libmutter.sh` into `out/mutter/` | Ubuntu's version + `+t510.N`, `50.1-0ubuntu2.6+t510.2` |
@@ -187,8 +187,8 @@ The phone port's way back, on the tablet:
   Power. The image is the one BOOT had, byte for byte: S-Boot loads RECOVERY
   the same way (Android header v1, the same base and patch level as
   Samsung's recovery; vbmeta has verification off and names no recovery),
-  and the wrapper ignores S-Boot's device tree and command line from
-  either, so the kernel gets our command line and starts Ubuntu from
+  and the S-Boot shim (`mainline/sboot-shim`) ignores S-Boot's device tree
+  and command line from either, so the kernel gets our command line and starts Ubuntu from
   `userdata` as from BOOT.
 - **When it is written.** Before an install writes a new kernel to BOOT,
   RECOVERY gets the kernel BOOT holds, when that one came up here: the

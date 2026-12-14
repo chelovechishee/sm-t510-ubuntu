@@ -168,9 +168,9 @@ temperatures. `touch ~/.hushlogin` hides it.
 ## How it fits together
 
 - **Boot.** S-Boot (Samsung's bootloader) starts not the kernel from the BOOT
-  partition but [minimal_sboot_wrapper](https://github.com/VDavid003/minimal_sboot_wrapper),
-  which hands over to the 7.3 kernel with its own DTB and command line (and
-  S-Boot's charging mode). The initramfs (`initramfs/init`) mounts Ubuntu
+  partition but our small S-Boot shim (`mainline/sboot-shim/`), which hands
+  over to the 7.3 kernel with its own DTB and command line (and S-Boot's
+  charging mode). The initramfs (`initramfs/init`) mounts Ubuntu
   from `userdata`, or, if the previous boot failed, brings up a rescue shell
   over USB; when a charger turned the tablet on, it shows the charging screen
   first.
@@ -386,9 +386,9 @@ What the version numbers mean and how updates are made:
   speakers' channel order, the first start's account setup
   (`t510-login-setup`) and language packs (`a13-lang-pack`).
 - `initramfs/init` — boots Ubuntu, the rescue mode, the charging screen.
-- `mainline/` — the kernel: `patches/` (on Linux 7.3, and
-  `sboot-wrapper.patch` for minimal_sboot_wrapper), `configs/`
-  (`t510.fragment` and two for debugging), `build-kernel.sh`,
+- `mainline/` — the kernel: `patches/` (on Linux 7.3), `configs/`
+  (`t510.fragment` and two for debugging), `sboot-shim/` (the S-Boot shim
+  in front of the kernel, with its `SPEC.md` and tests), `build-kernel.sh`,
   `make-boot.sh`, `export-patches.sh`, the bring-up initramfs of stages 0
   and 1, and [README.md](mainline/README.md).
 - `overlay/` — the files of `t510-support`: services, udev rules,
@@ -421,7 +421,7 @@ What the version numbers mean and how updates are made:
 ## Thanks
 
 - Exynos 7885 support in mainline Linux (Galaxy A8 2018, `jackpotlte`) — the base of the kernel.
-- [VDavid003/minimal_sboot_wrapper](https://github.com/VDavid003/minimal_sboot_wrapper) — running mainline from S-Boot.
+- [VDavid003/minimal_sboot_wrapper](https://github.com/VDavid003/minimal_sboot_wrapper) — the approach of starting mainline from S-Boot was first shown by minimal_sboot_wrapper (our boot images before 1.0.0 carried it; since then our own shim, which has no code from it).
 - Samsung and [gta3xlwifi-dev](https://github.com/gta3xlwifi-dev/android_kernel_gta3xlwifi) — the GPL kernel code the Wi-Fi (SCSC) and audio (ABOX) drivers were ported from, and where many registers were looked up.
 - Panfrost and Mesa — Mali graphics without closed drivers.
 
@@ -445,8 +445,8 @@ Snapshot, Resources, libcamera, Mesa) under those projects' licences
 drivers ported from Samsung's GPL kernel (SCSC Wi-Fi and Bluetooth, ABOX,
 COD3035X) stay GPL-2.0-only and keep Samsung's copyright and authorship
 notices. [NOTICE](NOTICE) says where they come from and lists what the
-build fetches from others (Linux, minimal_sboot_wrapper, BusyBox, the
-keyboard's word list) with their licences; our packages carry theirs in
+build fetches from others (Linux and its libfdt, BusyBox, the keyboard's
+word list) with their licences; our packages carry theirs in
 `/usr/share/doc/PACKAGE/copyright`.
 
 ## Trademarks

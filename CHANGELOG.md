@@ -288,6 +288,9 @@ and were never published; everything they brought is below.
   those projects' licences: REUSE.toml, LICENSES/ and NOTICE say which
   file has which. Our packages carry a copyright file (t510-archive-keyring
   2 and t510-wallpaper 2 change only by it).
+- Our own S-Boot shim (`mainline/sboot-shim`) replaces
+  minimal_sboot_wrapper, which had no licence, in front of the kernel
+  (t510-kernel 7.3.0+103.1).
 
 Builds: #98 (energy-aware scheduling and utilization clamping, AppArmor,
 Landlock and Yama as in Ubuntu's kernels, the accelerometer's mount
@@ -301,8 +304,9 @@ charger), #101 (a test build: HS400, UHS-I, the rear camera's rotation of
 the PMIC's interrupt, the RTC's wake alarm and SMPL, the headset jack and
 its buttons; patches 0065-0075), #103 (the rear focus motor powered only
 with its sensor, no spare frame in the camera receiver, the clock's update
-waited for; patches 0076-0078). The jack's own test builds were compiled
-in a copy of the tree and are not listed.
+waited for; patches 0076-0078; built again with its time in UTC and
+packed with our S-Boot shim as t510-kernel 7.3.0+103.1). The jack's own
+test builds were compiled in a copy of the tree and are not listed.
 
 ## 0.13.0 — the tablet as a USB disk, a charging screen (build #97)
 
