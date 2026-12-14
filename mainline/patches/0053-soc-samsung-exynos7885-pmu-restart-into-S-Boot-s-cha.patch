@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 53/69] soc: samsung: exynos7885-pmu: restart into S-Boot's
+Subject: [PATCH 53/75] soc: samsung: exynos7885-pmu: restart into S-Boot's
  charging mode
 
 S-Boot reads INFORM2 after a reset: SEC_POWER_RESET (0x12345678) means a

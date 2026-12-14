@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 66/69] arm64: dts: gta3xlwifi: eMMC in HS400
+Subject: [PATCH 66/75] arm64: dts: gta3xlwifi: eMMC in HS400
 
 HS400 as the stock kernel: tuned in HS200, then 200 MHz DDR on 8 bits.
 The values are the downstream DT's: HS400 drive phase 2, sample 0, read

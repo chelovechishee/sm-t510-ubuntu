@@ -22,7 +22,7 @@ one DT, `exynos7885.dts`, between them.
 | — | USB-C host/OTG: S2MM005 CC controller (own `s2mm005` driver), dwc3 role switch, OTG boost of the S2MU005 | **works** |
 | — | Ubuntu 26.04.1 LTS on the 7.3 kernel | **works** |
 | — | Bluetooth: SCSC BT service + own BlueZ driver (`scsc_bluez`) | **works** |
-| — | COD3035 codec: built-in microphone (headphones without jack detection, untried) | **works** |
+| — | COD3035 codec: built-in microphones (MIC1 + MIC2); headset jack detection and buttons since #101, untried | **works** |
 
 The volume keys work together with the sound card (without it Xfce showed
 "no sound").
@@ -214,11 +214,22 @@ On 4.4 the PMIC was driven through the ACPM firmware (`exynos_acpm_read_reg`),
 and only the codec used SPEEDY directly; on mainline the PMIC goes directly
 through the batcher.
 
-- MFD: S2MPU08 added to `sec-*` (`samsung,s2mpu08-pmic`, node `pmic@1`), no
-  interrupts yet.
+- MFD: S2MPU08 added to `sec-*` (`samsung,s2mpu08-pmic`, node `pmic@1`).
+  Interrupts: one line, `gpa2-0` (active low, pulled up), for the PMIC and
+  the codec. The TOP block (device 0: source `0x01`, mask `0x02`) says which;
+  I2C clients cannot have address 0, so its regmap ("common") uses SMBus
+  transfers on the adapter. Two regmap IRQ chips: TOP (0 PMIC, 1 codec) in
+  the domain of the PMIC's node, so the codec node takes
+  `interrupts-extended = <&pmic 1>`; the PMIC's INT1–INT3 (clear on read)
+  chained to it, for the MFD cells (RTC alarm 0).
 - RTC: `rtc-s5m` with the S2MPU08 layout (update bits as on the S2MPS15, but
   time and alarms one register further — there is a millisecond register).
-  `rtc0`; the time at boot comes from the PMIC.
+  `rtc0`; the time at boot comes from the PMIC. With the alarm interrupt it
+  has `wakealarm` and wakes the system (`rtcwake`). SMPL (start again after
+  a short loss of the battery) is on, as in the vendor kernel
+  (`samsung,smpl-enable`); WTSR (power cycle after a watchdog reset,
+  `samsung,wtsr-enable`) is off: it may turn the warm reset after a panic,
+  which keeps ramoops, into a power cycle. The shutdown turns both off.
 - Regulators: S2MPU08 in `s2mps11.c` (LDO1–14, 33–37, BUCK1–8). The DT lists
   only regulators with consumers (ldo2 `vqmmc_sd` 1.8–3.375 V as stock, ldo35
   `vmmc_sd` 3.0 V): the kernel leaves the rest alone. BUCK1–5 are the DVFS rails (MIF,
@@ -549,9 +560,24 @@ ABOX DSP, whose Bluetooth side is not ported.
   CTRL0); with ABOX never suspended and LDO36/LDO37 always on the codec
   stays powered — no runtime PM or cache restore. The mic biases are DAPM
   supplies (`MICBIAS1`/`MICBIAS2`). PMIC register 0x59 bit 7 marks the
-  Lassen A02 revision (this tablet: 2). Not ported: jack, button and water
-  detection (PMIC interrupt + GPADC). The downstream write of 0x7D is
+  Lassen A02 revision (this tablet: 2). The downstream write of 0x7D is
   dropped (outside the register map, so it never reached the codec).
+- **Headset jack** (own code after the vendor's state machine): the codec
+  interrupt comes through the PMIC's TOP block (`interrupts-extended =
+  <&pmic 1>`). On an "AP check" the driver measures the ground contact on
+  ADC 7 (0x85 = 0xC0 while measuring): below 15 a plug, up to 120 a plug half
+  way in (again after 1 s), up to 3280 water (the codec polls until it is
+  dry), above that nothing (made sure over three readings). With a plug in,
+  the mic contact on ADC 3 above 1404 means a headset (0x94 = 0x30, the
+  headset mic boost gets a reset), otherwise headphones (0x94 = 0x20).
+  Buttons read the mic contact: 0–376 play/pause, 377–447 voice command,
+  448–627 volume up, 628–1161 volume down (`KEY_*` on BTN_0..3). The card
+  makes the "Headset Jack" control and the input device "SM-T510 Headset
+  Jack" (SW_HEADPHONE_INSERT / SW_MICROPHONE_INSERT and the keys);
+  `t510-audio` switches the output and the mic on it. The values come from
+  the vendor DT; `dmesg` shows "jack in: headset (mic contact N)" and "jack
+  out". Not used: the headphone impedance measurement (the vendor's
+  `jack-imp-tuning`), the mic mute during a button press.
 - **PipeWire**: WirePlumber 0.5 does not read `main.lua.d` — the rule "no
   automatic card setup" is in `/etc/wireplumber/wireplumber.conf.d/51-t510.conf`,
   otherwise WirePlumber tries every format (the DSP firmware crashes) and makes
