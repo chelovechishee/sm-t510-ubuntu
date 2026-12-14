@@ -33,6 +33,8 @@ Test builds for the owner's tablet.
   so (the extension, phone port 8e6b395).
 - The power menu (the power key held, or the quick settings' power
   button) has a third button, Log Out, for a new session.
+- The quick settings' volume slider is as long as the others again
+  (with one sound output its track ran into the device arrow's column).
 - The on-screen keyboard suggests words, as on the phone: three words
   over the keys while typing and the next word after a space, a mistyped
   word corrected at the space (backspace undoes it), in Russian and
