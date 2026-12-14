@@ -6,12 +6,14 @@ set -e
 # owner disabled stays off (deb-systemd-helper keeps that state)
 UNITS="usb-gadget.service resize-rootfs.service boot-ok.service
 	t510-firmware.service t510-firmware-fetch.service t510-audio.service
-	zram-manual.service t510-chrome.service t510-desktop-install.service"
+	zram-manual.service t510-desktop-install.service"
 # units for Samsung's 4.4 kernel (its framebuffer and low-memory killer),
-# in the package up to 0.12.3, and the first update of a new install up to
+# in the package up to 0.12.3, the first update of a new install up to
 # 0.14.x (t510-update.service: t510-updates' a13-first-update, the phone
-# port's, does it now): the links that enabled them go with them
-GONE="t510-display.service t510-no-lmk.service t510-update.service"
+# port's, does it now) and Chrome's install the first time online, up to
+# 0.15.0's test builds (t510-chrome.service: Chrome is the person's own
+# choice now): the links that enabled them go with them
+GONE="t510-display.service t510-no-lmk.service t510-update.service t510-chrome.service"
 
 # blueman's applet (tray icon, pairing agent) starts again now that there is
 # Bluetooth: 0.7.0-0.9.0 hid it with this file
@@ -25,6 +27,12 @@ dpkg-maintscript-helper rm_conffile /etc/apt/preferences.d/no-gnome 0.14.0~ t510
 
 case $1 in
 configure | abort-upgrade | abort-deconfigure | abort-remove)
+	# Chrome's install may still be waiting for the network or for apt's
+	# lock (it tried again every 2 minutes): it stops, and does not come
+	# back. A Chrome already installed stays.
+	if [ -d /run/systemd/system ]; then
+		systemctl --no-block stop t510-chrome.service >/dev/null 2>&1 || true
+	fi
 	for u in $GONE; do
 		deb-systemd-helper purge "$u" >/dev/null 2>&1 || true
 		find /etc/systemd/system -type l -name "$u" -delete 2>/dev/null || true

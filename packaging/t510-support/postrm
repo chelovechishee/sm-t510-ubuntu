@@ -4,7 +4,7 @@ set -e
 
 UNITS="usb-gadget.service resize-rootfs.service boot-ok.service
 	t510-firmware.service t510-firmware-fetch.service t510-audio.service
-	zram-manual.service t510-chrome.service t510-desktop-install.service"
+	zram-manual.service t510-desktop-install.service"
 
 undivert() {
 	dpkg-divert --package t510-support --rename --remove "$1" >/dev/null

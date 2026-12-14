@@ -2,8 +2,27 @@
 # t510-desktop: after its files are in place
 set -e
 
+# Up to 0.15.0's test builds the package put its own start of Chrome in
+# /opt/google/chrome/google-chrome and moved Google's aside (a diversion
+# to google-chrome.real). Chrome is the person's own choice now: the
+# diversion goes and Google's file comes back to its place, if Chrome is
+# installed (it stays installed). The package's start left with the
+# unpack; it is removed here too, in case dpkg kept it for Chrome's
+# package, which has the same path.
+# $DPKG_ROOT: dpkg's root when it runs the script outside one (tests)
+CHROME=/opt/google/chrome/google-chrome
+undivert_chrome() {
+	[ "$(dpkg-divert --listpackage "$CHROME")" = t510-desktop ] || return 0
+	rm -f "$DPKG_ROOT$CHROME"
+	dpkg-divert --package t510-desktop --remove --rename --divert "$CHROME.real" "$CHROME" >/dev/null
+	# no Chrome: its directories were only ours
+	dpkg-query -S /opt/google >/dev/null 2>&1 ||
+		rmdir "$DPKG_ROOT/opt/google/chrome" "$DPKG_ROOT/opt/google" 2>/dev/null || true
+}
+
 case $1 in
 configure)
+	undivert_chrome
 	# the first install: GDM and GNOME from the next start (an upgrade
 	# keeps what its owner chose with t510-desktop gnome|xfce)
 	if [ -z "$2" ]; then

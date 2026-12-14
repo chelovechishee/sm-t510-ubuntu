@@ -48,19 +48,19 @@ What changed between versions: [CHANGELOG.md](CHANGELOG.md).
 |---|---|
 | Display | KMS (own `exynos7885-decon` driver), 1200×1920, rotation from the accelerometer, backlight |
 | GPU | Mali-G71 on upstream Panfrost + Ubuntu's Mesa, X on modesetting + glamor, DVFS 343–845 MHz |
-| Touch | own STM FTS1BA90A driver, on-screen keyboard with word suggestions (English), right click by long press |
+| Touch | own STM FTS1BA90A driver, on-screen keyboard with word suggestions in Russian and English (the phone port's engine, `t510-words-ru`), right click by long press |
 | Wi-Fi | Samsung SCSC (ported Samsung driver), 2.4 and 5 GHz, NetworkManager |
 | Sound | speakers: ABOX + 2×TFA9896, PipeWire, volume keys; both built-in microphones (stereo) and the headset jack with its buttons (COD3035 codec, own port) |
 | Power | CPU DVFS through ACPM, cpuidle (C2) on all 8 cores, temperatures and throttling |
 | Battery | charge level (S2MU005), charging at stock currents by the kernel driver, set again for every cable (asleep too); a charging screen with the charge in per cent while the tablet is off |
 | USB | USB-C host and device by the S2MM005 controller: flash drives, keyboards, mice, network adapters, sound cards, webcams, phones; the USB network and console to a PC, or a USB disk for it (`t510-usb-disk`) |
 | Bluetooth | Samsung SCSC (ported Samsung service, own BlueZ driver), BlueZ + blueman: pairing, BLE, music from a phone to the speakers (A2DP; tried with an iPhone) |
-| Cameras | rear 8 MP (S5K4HA) and front 5 MP (S5K5E9): own drivers for the receivers (CSIS) and sensors, libcamera's software ISP; rear autofocus on a tap; the Camera program for photos and videos, other programs through PipeWire |
+| Cameras | rear 8 MP (S5K4HA) and front 5 MP (S5K5E9): own drivers for the receivers (CSIS) and sensors, libcamera's software ISP; GNOME Snapshot (Camera) for photos and videos at 1280x720, other programs through PipeWire |
 | Other | microSD (UHS-I), clock (RTC in the PMIC over the SPEEDY bus, wakes the tablet), network printing |
 
 **Not working yet:** Bluetooth calls (the headset profile: the firmware sends call audio to the
-audio DSP), continuous autofocus (the rear camera focuses when the
-preview is tapped). Shader derivatives are broken on the G71, so
+audio DSP), the cameras' full-size photos and the rear camera's autofocus
+in Snapshot (its photos are frames of the 1280x720 viewfinder). Shader derivatives are broken on the G71, so
 GTK4 draws with cairo (`GSK_RENDERER=cairo`).
 
 ## Using the tablet
@@ -85,16 +85,11 @@ The top panel, left to right:
 Turning the screen restarts the desktop: save your work first, open windows
 close. The dock at the bottom (it steps aside when a window covers it):
 show the desktop, terminal, home folder, browser, search for programs,
-camera, folders.
+folders.
 
-The Camera program: the button at the bottom takes a photo (or starts and
-stops a video, under Video), the one on the right switches between the
-cameras, the folder on the left opens Pictures/Camera, where photos and
-videos go. A tap on the preview meters the exposure there and focuses the
-rear camera on it (a yellow square: sharp; red: nothing to focus on).
-Enhance, under Photo/Video, retouches photos (colour and tone, learned from
-photographers' edits). A photo takes about a second: the camera restarts at
-full size for it.
+The camera is GNOME Snapshot (Camera, in the dash and the bottom bar):
+Photo or Video above the button at the bottom, the switch between the
+cameras beside it; photos go to Pictures/Camera, videos to Videos/Camera.
 
 The power key:
 
@@ -113,7 +108,10 @@ tablet off. Shutting down while the tablet charges leads to the same screen.
 On the touch screen: hold a finger still for a moment for a right click;
 desktop icons open with one tap. There is no mouse pointer: a small dot
 shows where the finger is. The on-screen keyboard suggests words above its
-keys and marks a misspelt word there; a tap on a suggestion types it.
+keys, in Russian and English as the layout is, and corrects a mistyped
+word when the space is tapped (backspace undoes it); a tap on a suggestion
+types it. It learns only word counts, kept in
+`~/.local/share/a13-words/learned.txt`.
 
 The USB-C port takes USB devices through an OTG adapter or a C-to-C cable;
 the tablet powers them. A phone on a C-to-C cable usually becomes the host
@@ -152,8 +150,8 @@ temperatures. `touch ~/.hushlogin` hides it.
   `t510-kernel`. GNOME and the tablet's interface come in modules, as on the
   phone port: `t510-desktop` (GNOME, the session's settings), `t510-shell`
   (the extension `a13-phone@a13`), `t510-battery`, `t510-wallpaper`,
-  `t510-face`; the updates themselves are `t510-updates`. All come from our
-  apt repository.
+  `t510-face`, `t510-words-ru` (the keyboard's words); the updates
+  themselves are `t510-updates`. All come from our apt repository.
 - **Updates.** What x.y.z mean, how a fix or a kernel security update reaches
   installed tablets, the checks before publishing:
   [docs/maintenance.md](docs/maintenance.md).
@@ -200,7 +198,7 @@ The published system image is a working tablet's system, cleaned:
 command for it is at the top of the script) and removes every user account
 and home, SSH host keys, the machine ID, Wi-Fi networks, VPNs, Bluetooth
 pairings, printers, the Ubuntu Pro attachment, logs and caches, the packages
-of `scripts/image-remove.txt` (games, development tools, GNOME, Chrome, the
+of `scripts/image-remove.txt` (games, development tools, GNOME, Google Chrome, the
 Russian language) and the Samsung firmware; then our packages from
 `out/debs/` are installed (`t510-support`: `overlay/` and the programs of
 `tools/`), and the files of `image/` go on top. Everything set up and tested
@@ -223,9 +221,11 @@ The image has no user, no keys, no Samsung firmware and no Google Chrome:
   deleted afterwards);
 - SSH host keys and the machine ID are made on the first boot, so each tablet
   has its own;
-- Chrome may not be redistributed: the image carries only Google's repository,
-  and the browser is installed from dl.google.com the first time the tablet is
-  online (`t510-chrome.service`), under Google's terms.
+- Google Chrome is not part of this system. To use it, download Google's
+  Linux package for ARM64 (`.deb`, arm64) from Google's own page,
+  <https://www.google.com/chrome/>, and install it in a terminal:
+  `sudo apt install ./google-chrome-stable_*arm64.deb`. It adds Google's
+  repository for its updates, under Google's terms.
 
 For your own tablet the Samsung firmware can go into the image right away
 (`scripts/get-firmware.sh`, then `build-image.sh --with-firmware`); an image you
@@ -259,8 +259,7 @@ publish must not contain it.
    the installed system to `out/logs/` through the same installer, without
    changing anything on the tablet, and puts the normal BOOT back.
 3. On the first boot the file system grows to the whole `userdata` partition,
-   your account is created, the audio firmware is read from VENDOR and Chrome
-   is installed from the network.
+   your account is created and the audio firmware is read from VENDOR.
 
 Keep the RECOVERY partition stock: with it you can always go back to Android by
 flashing the complete stock firmware.
@@ -319,8 +318,9 @@ What the version numbers mean and how updates are made:
 - `desktop/` — the GNOME desktop's files (`overlay/`) and the tablet's copy of
   the phone port's extension (`extension/`); `updates/` — the tablet's copy of
   the phone port's update mechanism (`phone/`) and its settings of it
-  (`overlay/`); `face/` — face unlock.
-- `tools/` — our programs (`longpress.c`, `nograb.c`, `noblank.c`, `camera.c`,
+  (`overlay/`); `face/` — face unlock; `words/` — the tablet's copy of the
+  phone port's word engine for the keyboard (`phone/`, `sync-words.sh`).
+- `tools/` — our programs (`longpress.c`, `nograb.c`, `noblank.c`,
   `charger.c` for the initramfs) and
   development tools (SPEEDY, ACPM, DSI, ASoC); `tools/gpu/` — GLES tests.
 - `gpu/` — the Mesa patch for derivatives on the G71 and a Mesa build to test it.

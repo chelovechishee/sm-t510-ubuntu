@@ -2,11 +2,16 @@
 # t510-desktop: after its files are gone
 set -e
 
-# Google's wrapper of Chrome back in its place (preinst)
+# Google's start of Chrome back in its place, if a t510-desktop of up to
+# 0.15.0's test builds left its diversion (postinst removes it; this is
+# for one that was unpacked and removed without being configured)
+CHROME=/opt/google/chrome/google-chrome
 case $1 in
 remove|abort-install|disappear)
-	dpkg-divert --package t510-desktop --remove --rename \
-		--divert /opt/google/chrome/google-chrome.real /opt/google/chrome/google-chrome >/dev/null
+	if [ "$(dpkg-divert --listpackage "$CHROME")" = t510-desktop ]; then
+		rm -f "$DPKG_ROOT$CHROME"
+		dpkg-divert --package t510-desktop --remove --rename --divert "$CHROME.real" "$CHROME" >/dev/null
+	fi
 	;;
 esac
 exit 0

@@ -1,8 +1,8 @@
 #!/bin/sh
 # t510-desktop-install.service: t510-desktop with apt, once, without
 # recommends (the unit says why). One apt at a time: the lock file that
-# t510-update and t510-chrome share, then dpkg's own lock (up to 15 min,
-# while the update that started this finishes)
+# the first update and Chrome's install of 0.14.x took, then dpkg's own lock
+# (up to 15 min, while the update that started this finishes)
 set -eu
 MARK=/var/lib/t510/desktop-installed
 APT="flock /run/lock/t510-apt apt-get -o DPkg::Lock::Timeout=900 -o Dpkg::Options::=--force-confold"

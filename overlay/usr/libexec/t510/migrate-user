@@ -88,37 +88,51 @@ if [ ! -e "$CFG/t510/migrated-0.11.0" ]; then
 	) &
 fi
 
-# 0.12.0: the cameras work, and t510-camera gets a button on the dock (the
-# panel with the directory menu), after its last launcher
-if [ ! -e "$CFG/t510/migrated-0.12.0" ]; then
+# 0.15.0: t510-camera, the camera program 0.12.0 put on the dock, is gone
+# (GNOME's camera is Snapshot, also Xfce's from its menu): its buttons
+# leave the panels, the one 0.12.0 added and any the user added. A
+# launcher with other programs too keeps those.
+if [ ! -e "$CFG/t510/migrated-0.15.0" ]; then
 	props=$(xfconf-query -c xfce4-panel -l -v 2>/dev/null)
-	if ! printf '%s\n' "$props" | grep -q t510-camera.desktop &&
-		! grep -qs '^Exec=t510-camera' "$CFG"/xfce4/panel/launcher-*/*.desktop; then
-		dir=$(printf '%s\n' "$props" | awk '$2 == "directorymenu" { print $1 }' | head -n1)
-		dir=${dir##*-}
+	for p in $(printf '%s\n' "$props" | awk '$1 ~ /^\/plugins\/plugin-[0-9]+$/ && $2 == "launcher" { print $1 }'); do
+		id=${p##*-}
+		dir=$CFG/xfce4/panel/launcher-$id
+		keep=
+		camera=0
+		# the items: the panel's own copies (launcher-N/*.desktop) or paths
+		for i in $(xfconf-query -c xfce4-panel -p "$p/items" 2>/dev/null | grep '\.desktop$'); do
+			case $i in
+			*/t510-camera.desktop) camera=1 ;;
+			*)
+				if grep -qs '^Exec=t510-camera' "$dir/$i"; then
+					camera=1
+					rm -f "$dir/$i"
+				else
+					keep="$keep -t string -s $i"
+				fi
+				;;
+			esac
+		done
+		[ "$camera" = 1 ] || continue
+		restart=1
+		if [ -n "$keep" ]; then
+			xfconf-query -c xfce4-panel -p "$p/items" --force-array $keep
+			continue
+		fi
+		# the whole launcher goes: out of its panel's list, then itself
 		for ids in $(printf '%s\n' "$props" | awk '$1 ~ /^\/panels\/panel-[0-9]+\/plugin-ids$/ { print $1 }'); do
 			old=$(xfconf-query -c xfce4-panel -p "$ids" | grep -E '^[0-9]+$')
-			[ -n "$dir" ] && printf '%s\n' "$old" | grep -qx "$dir" || continue
-			new=$(($(printf '%s\n' "$props" | sed -n 's|^/plugins/plugin-\([0-9]*\) .*|\1|p' | sort -n | tail -n1) + 1))
-			last=
-			for i in $old; do
-				[ "$(xfconf-query -c xfce4-panel -p "/plugins/plugin-$i" 2>/dev/null)" = launcher ] && last=$i
-			done
+			printf '%s\n' "$old" | grep -qx "$id" || continue
 			args=
-			[ -n "$last" ] || args="-t int -s $new"
 			for i in $old; do
-				args="$args -t int -s $i"
-				[ "$i" = "$last" ] && args="$args -t int -s $new"
+				[ "$i" = "$id" ] || args="$args -t int -s $i"
 			done
-			xfconf-query -c xfce4-panel -p "/plugins/plugin-$new" -n -t string -s launcher
-			xfconf-query -c xfce4-panel -p "/plugins/plugin-$new/items" -n --force-array \
-				-t string -s /usr/share/applications/t510-camera.desktop
-			xfconf-query -c xfce4-panel -p "$ids" --force-array $args
-			restart=1
-			break
+			[ -z "$args" ] || xfconf-query -c xfce4-panel -p "$ids" --force-array $args
 		done
-	fi
-	mark migrated-0.12.0
+		xfconf-query -c xfce4-panel -p "$p" -r -R
+		rm -rf "$dir"
+	done
+	mark migrated-0.15.0
 fi
 
 [ "$restart" = 0 ] || xfce4-panel -r

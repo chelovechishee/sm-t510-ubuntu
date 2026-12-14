@@ -4,8 +4,9 @@
 # tablet's own, built for arm64 on the PC without root. The package goes
 # to our apt repository as Ubuntu's version + "+t510.N"
 # (overlay/etc/apt/preferences.d/t510-gnome-snapshot keeps it also when
-# Ubuntu publishes a newer one, until we rebuild on top). It replaces the
-# GTK3 t510-camera of the Xfce session in GNOME.
+# Ubuntu publishes a newer one, until we rebuild on top). It is the
+# tablet's only camera program (the Xfce session's t510-camera went in
+# 0.15.0).
 #
 # The patches (packaging/gnome-snapshot/*.patch), in this order:
 #  - snapshot-a13-names.patch: IMG_20261207_184719.jpg and

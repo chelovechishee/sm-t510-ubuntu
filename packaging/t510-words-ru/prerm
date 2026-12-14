@@ -1,0 +1,22 @@
+#!/bin/sh
+# t510-words-ru: before its files go
+set -e
+
+# removed (not upgraded): the engine stops in the running sessions (it
+# would keep the deleted word list mapped until its 15 idle minutes end);
+# the keyboard then finds no engine and shows no words
+case $1 in
+remove)
+	if [ -d /run/systemd/system ]; then
+		for r in /run/user/[0-9]*; do
+			uid=${r##*/}
+			[ -S "$r/bus" ] && systemctl --quiet is-active "user@$uid.service" || continue
+			name=$(id -nu "$uid" 2>/dev/null) || continue
+			timeout 20 runuser -u "$name" -- env XDG_RUNTIME_DIR="$r" \
+				DBUS_SESSION_BUS_ADDRESS="unix:path=$r/bus" \
+				systemctl --user stop a13-words.service >/dev/null 2>&1 || true
+		done
+	fi
+	;;
+esac
+exit 0

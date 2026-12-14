@@ -5,8 +5,8 @@
 # and the files of image/.
 # The image holds no user account, no keys and no Samsung firmware: the person
 # installing adds an account through cloud-init (scripts/seed-image.sh), the
-# tablet takes its firmware from its own VENDOR partition (t510-firmware), and
-# Google Chrome comes from Google on the first boot online (t510-chrome).
+# tablet takes its firmware from its own VENDOR partition (t510-firmware). No
+# Google Chrome: the person installs Google's package if they want it.
 # Needs root (chroot) and, on an x86 PC, qemu-user with binfmt for arm64.
 #
 # Usage: sudo scripts/build-image.sh [--snapshot 20261029T000000Z] [--with-firmware]

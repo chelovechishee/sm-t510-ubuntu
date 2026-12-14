@@ -41,11 +41,18 @@
 #   t510-face             face unlock (face/): a13-faced and its engine,
 #                         built by packaging/t510-face/build-engine.sh into
 #                         out/t510-face/; the version is t510-support's
+#   t510-words-ru         the on-screen keyboard's word suggestions: the
+#                         phone port's engine (words/phone, words/sync-words.sh),
+#                         built here for the tablet's cores, and its word list
+#                         (WORDS=FILE, default out/words/words.a13w, checked
+#                         against packaging/t510-words-ru/words.sha256); its
+#                         own version, packaging/t510-words-ru/version: raise
+#                         it when the engine or the list changes
 # Install them on your own tablet to test them: scripts/publish.sh then
 # publishes exactly these files.
 #
-# Needs: dpkg-deb, the arm64 cross compiler and the arm64 X libraries
-#   sudo apt install gcc-aarch64-linux-gnu libx11-dev:arm64 libxi-dev:arm64 libxtst-dev:arm64
+# Needs: dpkg-deb, the arm64 cross compiler, the arm64 X libraries and libsystemd
+#   sudo apt install gcc-aarch64-linux-gnu libx11-dev:arm64 libxi-dev:arm64 libxtst-dev:arm64 libsystemd-dev:arm64
 # and the repository's key in packaging/t510-archive-keyring/ (docs/maintenance.md,
 # "The signing key"; T510_KEYRING=file for another one).
 #
@@ -95,18 +102,19 @@ MODULES=0.15.0~
 dpkg --compare-versions "$VERSION" ge "$MODULES" ||
 	die "the version $VERSION is older than the modules' split ($MODULES): raise CHANGELOG.md's or MODULES"
 WALLPAPER=$(cat "$P/t510-wallpaper/version")
+WORDS_VERSION=$(cat "$P/t510-words-ru/version")
 if [ "$CHECK" = 1 ]; then
 	for p in t510-support_"$VERSION"_arm64 t510-desktop_"$VERSION"_all t510-kernel_*_arm64 t510-archive-keyring_*_all \
 		t510-updates_"$VERSION"_all t510-shell_"$VERSION"_all t510-battery_"$VERSION"_all \
 		t510-wallpaper_"$WALLPAPER"_all \
 		"libmutter-18-0_*+t510.*_arm64" "gir1.2-mutter-18_*+t510.*_arm64" \
 		"gnome-control-center_*+t510.*_arm64" "gnome-control-center-data_*+t510.*_all" \
-		"gnome-snapshot_*+t510.*_arm64" "resources_*+t510.*_arm64" t510-face_"$VERSION"_arm64; do
+		"gnome-snapshot_*+t510.*_arm64" "resources_*+t510.*_arm64" t510-face_"$VERSION"_arm64 \
+		t510-words-ru_"$WORDS_VERSION"_arm64; do
 		ls "$O"/$p.deb >/dev/null 2>&1 || die "no $p.deb in $O: run scripts/make-debs.sh"
 	done
 	n=$(find "$T/overlay" "$T/desktop" "$T/updates" "$T/packaging" "$T/face/overlay" "$T/face/engine" "$T/tools/longpress.c" \
-		"$T/tools/nograb.c" "$T/tools/noblank.c" "$T/tools/camera.c" \
-		"$T/tools/camera-enhance.c" "$T/tools/camera-enhance.h" "$BOOT" -type f -newer "$(ls -tr "$O"/t510-*.deb | head -n1)" -print -quit)
+		"$T/tools/nograb.c" "$T/tools/noblank.c" "$T/words" "$BOOT" -type f -newer "$(ls -tr "$O"/t510-*.deb | head -n1)" -print -quit)
 	[ -z "$n" ] || die "the packages in $O are older than ${n#"$T"/}: run scripts/make-debs.sh"
 	# built with the repository's key, not a test one (T510_KEYRING)
 	[ -f "$P/t510-archive-keyring/t510-archive-keyring.gpg" ] &&
@@ -156,14 +164,7 @@ find "$S" -name __pycache__ -prune -exec rm -rf {} +
 	die "longpress does not link: sudo apt install libx11-dev:arm64 libxi-dev:arm64 libxtst-dev:arm64 libxfixes-dev:arm64 libxext-dev:arm64"
 "$CC" -O2 -shared -fPIC -o "$S/usr/libexec/t510/nograb.so" "$T/tools/nograb.c"
 "$CC" -O2 -shared -fPIC -o "$S/usr/libexec/t510/noblank.so" "$T/tools/noblank.c"
-mkdir -p "$S/usr/bin"
-GTKGST=$(PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig \
-	pkg-config --cflags --libs gtk+-3.0 gstreamer-1.0 gstreamer-video-1.0) &&
-[ -f /usr/include/onnxruntime/onnxruntime_c_api.h ] &&
-"$CC" -O2 -I/usr/include/onnxruntime -o "$S/usr/bin/t510-camera" \
-	"$T/tools/camera.c" "$T/tools/camera-enhance.c" $GTKGST -ldl -lm ||
-	die "t510-camera does not build: sudo apt install libgtk-3-dev:arm64 libgstreamer1.0-dev:arm64 libgstreamer-plugins-base1.0-dev:arm64 libonnxruntime-dev:arm64"
-aarch64-linux-gnu-strip "$S"/usr/libexec/t510/{longpress,nograb.so,noblank.so} "$S/usr/bin/t510-camera"
+aarch64-linux-gnu-strip "$S"/usr/libexec/t510/{longpress,nograb.so,noblank.so}
 chmod 644 "$S"/usr/libexec/t510/{nograb,noblank}.so
 chmod 440 "$S/etc/sudoers.d/t510-rotate"
 mkdir -p "$S/DEBIAN"
@@ -239,7 +240,7 @@ glib-compile-schemas --dry-run "$S/usr/share/glib-2.0/schemas" ||
 	die "desktop: the schemas or overrides do not compile"
 find "$S" -type d -exec chmod 755 {} +
 find "$S" -type f -exec chmod 644 {} +
-chmod 755 "$S/usr/sbin/t510-desktop" "$S/opt/google/chrome/google-chrome" "$S/usr/libexec/t510/gnome-from-xfce" \
+chmod 755 "$S/usr/sbin/t510-desktop" "$S/usr/libexec/t510/gnome-from-xfce" \
 	"$S/usr/bin/a13-battery-report" "$S/usr/bin/a13-wallpaper-import" "$S/usr/libexec/a13-gpu-top"
 # the desktop's modules: their files leave t510-desktop's tree under the
 # same paths (DEST PATH...: each path, a file, a link or a directory)
@@ -266,13 +267,12 @@ for m in t510-shell t510-battery t510-wallpaper; do
 done
 mkdir -p "$S/DEBIAN"
 (cd "$S" && find etc -type f | sort | sed 's|^|/|') > "$S/DEBIAN/conffiles"
-install -m 755 "$P/t510-desktop/preinst" "$P/t510-desktop/postinst" "$P/t510-desktop/prerm" \
-	"$P/t510-desktop/postrm" "$S/DEBIAN/"
+install -m 755 "$P/t510-desktop/postinst" "$P/t510-desktop/prerm" "$P/t510-desktop/postrm" "$S/DEBIAN/"
 build "$S" "$P/t510-desktop/control" -e "s/@VERSION@/$VERSION/g" -e "s/@MUTTER@/$MVER/g" \
 	-e "s/@GCC@/$GVER/g" -e "s/@SNAPSHOT@/$SVER/g" -e "s/@RESOURCES@/$RVER/g"
 for m in t510-shell t510-battery; do
 	build "$W/$m" "$P/$m/control" -e "s/@VERSION@/$VERSION/g" -e "s/@MODULES@/$MODULES/g" \
-		-e "s/@WALLPAPER@/$WALLPAPER/g"
+		-e "s/@WALLPAPER@/$WALLPAPER/g" -e "s/@WORDS@/$WORDS_VERSION/g"
 done
 build "$W/t510-wallpaper" "$P/t510-wallpaper/control" -e "s/@VERSION@/$WALLPAPER/g" -e "s/@MODULES@/$MODULES/g"
 
@@ -292,6 +292,33 @@ mkdir -p "$S/DEBIAN"
 (cd "$S" && find etc -type f | sort | sed 's|^|/|') > "$S/DEBIAN/conffiles"
 install -m 755 "$P/t510-updates/postinst" "$P/t510-updates/postrm" "$S/DEBIAN/"
 build "$S" "$P/t510-updates/control" -e "s/@VERSION@/$VERSION/g"
+
+# --- t510-words-ru: the keyboard's words (words/phone, the phone port's
+# engine), built for the tablet's Cortex-A73 and A53 (ARMv8.0: the phone's
+# Makefile tunes for its Cortex-A55, whose ARMv8.2 instructions, such as
+# the atomics, these cores do not have), and the word list
+WORDS=${WORDS:-$T/out/words/words.a13w}
+[ -f "$WORDS" ] && echo "$(cat "$P/t510-words-ru/words.sha256")  $WORDS" | sha256sum -c --quiet ||
+	die "no word list at $WORDS, or not the one of packaging/t510-words-ru/words.sha256 (words/phone/README.md, \"Build\")"
+S=$W/t510-words-ru
+make -s -C "$T/words/phone" B="$W/words-build" ARM_CFLAGS='-mcpu=cortex-a73.cortex-a53' arm >/dev/null ||
+	die "the word engine does not build: sudo apt install libsystemd-dev:arm64"
+aarch64-linux-gnu-objdump -d "$W/words-build/arm64/a13-words" "$W/words-build/arm64/a13-words-cli" |
+	grep -qE '\s(cas|casa|casal|casl|ldadd[a-z]*|ldset[a-z]*|ldclr[a-z]*|ldeor[a-z]*|swp[a-z]*|ldapr[a-z]*|[su]dot)\s' &&
+	die "the word engine has instructions the tablet's cores do not have"
+install -D -m 755 "$W/words-build/arm64/a13-words" "$W/words-build/arm64/a13-words-cli" -t "$S/usr/libexec"
+install -D -m 644 "$WORDS" "$S/usr/share/a13-words/words.a13w"
+install -D -m 644 "$T/words/phone/dist/systemd/a13-words.service" "$S/usr/lib/systemd/user/a13-words.service"
+install -D -m 644 "$T/words/phone/dist/systemd/org.a13.Words.service" \
+	"$S/usr/share/dbus-1/services/org.a13.Words.service"
+# the README where the unit's Documentation= points, as on the phone; the
+# word list's licences and attribution with the package's copyright
+install -D -m 644 "$T/words/phone/README.md" "$S/usr/share/doc/a13-words/README.md"
+install -D -m 644 -t "$S/usr/share/doc/t510-words-ru" "$T/words/phone/LICENSES.md" \
+	"$T/words/SOURCE" "$P/t510-words-ru/copyright"
+mkdir -p "$S/DEBIAN"
+install -m 755 "$P/t510-words-ru/postinst" "$P/t510-words-ru/prerm" "$S/DEBIAN/"
+build "$S" "$P/t510-words-ru/control" -e "s/@VERSION@/$WORDS_VERSION/g"
 
 # --- t510-face: face unlock (face/overlay, the engine of build-engine.sh)
 F=$T/out/t510-face

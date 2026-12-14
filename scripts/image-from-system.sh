@@ -16,8 +16,9 @@
 # development tools, GNOME, Chrome, Russian), Samsung firmware in /lib/firmware
 # (the audio DSP files become links to the tablet's own VENDOR partition).
 # What stays: the installed system and its settings, our packages (out/debs/,
-# scripts/make-debs.sh) with the services and the Xfce defaults for a tablet,
-# Google's apt source for Chrome.
+# scripts/make-debs.sh) with the services and the Xfce defaults for a tablet.
+# Google Chrome and its apt source go: the person installs Google's package
+# if they want it (README.md).
 #
 # Needs root (chroot) and, on an x86 PC, qemu-user with binfmt for arm64;
 # the network (apt).
@@ -115,12 +116,13 @@ rm -rf "$R"/etc/NetworkManager/system-connections/* "$R"/var/lib/NetworkManager/
 # the setup's own ssh access (key login for its user)
 rm -f "$R"/etc/ssh/sshd_config.d/20-t510-* "$R"/etc/NetworkManager/dispatcher.d/50-t510-ssh-*
 
-# apt: Ubuntu's archive and Google's Chrome repository (overlay), nothing else
+# apt: Ubuntu's archive, nothing else (Chrome's package wrote Google's source
+# and key; they go with it)
 # (sources.list and its leftovers .disabled, .distUpgrade...: files only,
 # sources.list.d is a directory)
 find "$R/etc/apt" -maxdepth 1 -type f -name 'sources.list*' -delete
 rm -f "$R"/etc/apt/sources.list.d/* "$R"/etc/apt/preferences.d/mozilla \
-	"$R"/etc/apt/keyrings/packages.mozilla.org.asc
+	"$R"/etc/apt/keyrings/packages.mozilla.org.asc "$R"/usr/share/keyrings/google-chrome.gpg
 sources() {
 	cat > "$R/etc/apt/sources.list.d/ubuntu.sources" <<-EOF
 	Types: deb

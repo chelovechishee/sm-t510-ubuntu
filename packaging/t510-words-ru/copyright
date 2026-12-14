@@ -1,0 +1,27 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: t510-words-ru
+Source: https://github.com/chelovechishee/sm-t510-ubuntu
+
+Files: *
+Copyright: the SM-T510 and SM-A137F ports' author
+License: GPL-2.0-or-later
+ The engine a13-words is the SM-A137F (phone) port's own code, the
+ tablet's copy in words/phone of the repository. On Debian and Ubuntu
+ systems the full text of the GNU General Public License version 2 is in
+ /usr/share/common-licenses/GPL-2.
+
+Files: usr/share/a13-words/words.a13w
+Copyright: the Tatoeba contributors; the Wikipedia contributors;
+ the SM-A137F port's author (the derived counts)
+License: CC-BY-SA-4.0
+ Word frequencies and n-gram counts derived from:
+ - Tatoeba (https://tatoeba.org), sentences in Russian and English,
+   CC BY 2.0 FR, by the Tatoeba contributors;
+ - Mozilla Common Voice Sentence Collector, Russian, CC0 1.0;
+ - Russian Wikipedia (https://ru.wikipedia.org), dump of 2026-11-02,
+   CC BY-SA 4.0, by the Wikipedia contributors.
+ Changes: text tokenised and lower-cased, counted, pruned; no sentences
+ are stored. The derived data are licensed under the Creative Commons
+ Attribution-ShareAlike 4.0 International licence,
+ https://creativecommons.org/licenses/by-sa/4.0/ (sources, downloads
+ and their sha256: LICENSES.md, next to this file).

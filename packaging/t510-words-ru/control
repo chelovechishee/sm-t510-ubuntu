@@ -1,0 +1,22 @@
+Package: t510-words-ru
+Version: @VERSION@
+Architecture: arm64
+Maintainer: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: libc6, libsystemd0, dbus-user-session
+Section: text
+Priority: optional
+Homepage: https://github.com/chelovechishee/sm-t510-ubuntu
+Description: the on-screen keyboard's word suggestions, Russian and English
+ Word suggestions over the keys, next-word prediction and typo correction
+ for the on-screen keyboard of the extension a13-phone@a13 (t510-shell):
+ the phone port's engine a13-words, the tablet's copy (words/phone, its
+ source commit in words/SOURCE), built for the tablet's Cortex-A73/A53,
+ with its word list of 200 000 Russian and 30 000 English words. A user
+ service of the session, started by D-Bus on the keyboard's first call;
+ it exits after 15 idle minutes. No neural network, no network access;
+ the only thing kept of what is typed is word counts, in
+ ~/.local/share/a13-words/learned.txt. The word list is CC BY-SA 4.0
+ (/usr/share/doc/t510-words-ru). Its own version, raised only when the
+ engine or the list changes, so that an update of the rest does not
+ download its 25 MB again.

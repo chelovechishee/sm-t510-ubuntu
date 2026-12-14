@@ -13,6 +13,8 @@
 # icon and a menu on the left, a minimise button), the middle click
 # lowering a window, Onboard as the lock screen's keyboard, light-locker's
 # keys, and GTK's print preview by Atril (gone with Xfce).
+# Step 3 (0.15.0): Xfce's camera program, t510-camera, is gone (GNOME's
+# camera is Snapshot): it leaves the dash's favourites, if it was there.
 set -u
 STATE=${XDG_STATE_HOME:-$HOME/.local/state}/t510
 
@@ -55,7 +57,18 @@ step2() {
 	done
 }
 
-for n in 1 2; do
+step3() {
+	fav=$(gsettings get org.gnome.shell favorite-apps 2>/dev/null) || return 0
+	case $fav in
+	*"'t510-camera.desktop'"*) ;;
+	*) return 0 ;;
+	esac
+	new=$(printf '%s\n' "$fav" | sed "s/'t510-camera\.desktop', //; s/, 't510-camera\.desktop'//; s/'t510-camera\.desktop'//")
+	gsettings set org.gnome.shell favorite-apps "$new" &&
+		echo "t510: org.gnome.shell favorite-apps: t510-camera.desktop removed"
+}
+
+for n in 1 2 3; do
 	[ -e "$STATE/gnome-from-xfce-$n" ] && continue
 	step$n
 	mkdir -p "$STATE" && : > "$STATE/gnome-from-xfce-$n"

@@ -28,6 +28,28 @@ Test builds for the owner's tablet.
   a new install takes them once the first time it is online
   (a13-first-update, in place of t510-update.service). The update
   notifier no longer starts with GNOME (32 MB) and nothing pops up.
+- The on-screen keyboard suggests words, as on the phone: three words
+  over the keys while typing and the next word after a space, a mistyped
+  word corrected at the space (backspace undoes it), in Russian and
+  English as the layout is. A new package, t510-words-ru: the phone
+  port's engine (words/phone), built for the tablet's cores, and its word
+  list of 200 000 Russian and 30 000 English words (25 MB, CC BY-SA 4.0).
+  It runs only while the keyboard is used (it stops after 15 idle
+  minutes) and keeps nothing typed but word counts. Its own version, so
+  other updates do not download it again.
+- The old camera program of the Xfce session, t510-camera, is gone with
+  its photo retouching model (1.8 MB): the camera is GNOME Snapshot.
+  The update removes its button from the Xfce panel and from the dash's
+  favourites. t510-support no longer pulls in ONNX Runtime and
+  GStreamer's GTK and GL sinks for it.
+- Google Chrome is no longer installed by itself the first time the
+  tablet is online, and t510-desktop no longer puts its own start in
+  place of Chrome's: whoever wants Chrome installs Google's package
+  (README.md). The update stops and removes that service and gives
+  Chrome's start back to Google's package; a Chrome already installed
+  stays, without the tablet's setting for half-screen windows in GNOME
+  (`--force-device-scale-factor=1`): a window tiled to a half may again
+  reach past the screen's edge in landscape.
 - The internal storage is faster: the kernel runs the eMMC in the mode
   Android uses (HS400; before, HS200).
 - A microSD card runs at its UHS speed when the card can; before, every
