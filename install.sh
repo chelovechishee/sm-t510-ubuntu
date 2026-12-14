@@ -21,6 +21,11 @@
 # Usage: ./install.sh          install (erases the tablet's data)
 #        ./install.sh --logs   copy the logs of the installed system to the PC
 #                              (out/logs/), changing nothing on the tablet
+#        ./install.sh --dry-run
+#                              everything the PC does (the download, the
+#                              image's checks, unpacking it, your account's
+#                              seed), then stop: no tablet is needed and none
+#                              is touched (no heimdall, no USB)
 set -euo pipefail
 
 T=$(cd "$(dirname "$0")" && pwd)
@@ -32,7 +37,7 @@ W=$T/out/install
 # the release these sources belong to (scripts/make-release.sh checks it
 # against CHANGELOG.md)
 REPO=chelovechishee/sm-t510-ubuntu
-RELEASE=v0.7.4
+RELEASE=v1.0.0
 REL=$T/dl/release
 TABLET=172.16.42.1
 
@@ -41,6 +46,7 @@ usage() { sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 1; }
 case ${1:-} in
 '') MODE=install ;;
 --logs) MODE=logs ;;
+--dry-run) MODE=dry ;;
 *) usage ;;
 esac
 # what to run when something fails: the same mode again (never a plain
@@ -184,7 +190,7 @@ own() { [ -f "$1" ] || { download+=("$(basename "$1")"); return 1; }; }
 if own "$BOOT"; then stale "$BOOT" "$T/initramfs"; else BOOT=$REL/boot-mainline.img; fi
 if own "$INSTALLER"; then stale "$INSTALLER" "$T/initramfs"; else INSTALLER=$REL/boot-install.img; fi
 OWN_IMAGE=1
-if [ "$MODE" = install ] && ! own "$IMAGE"; then
+if [ "$MODE" != logs ] && ! own "$IMAGE"; then
 	IMAGE=$REL/sm-t510-ubuntu.img.zst
 	OWN_IMAGE=0
 fi
@@ -253,16 +259,20 @@ free=$(df --output=avail -B1 "$W" | tail -n1)
 [ -z "$size" ] || [ "$size" -lt "$free" ] ||
 	die "Unpacking the image needs $((size >> 20)) MB in $W, there are $((free >> 20)) MB."
 
-cat <<'EOF'
+if [ "$MODE" = dry ]; then
+	say "Dry run: the steps on the PC only, the tablet is not touched"
+else
+	cat <<-'EOF'
 
-  Ubuntu for the Samsung Galaxy Tab A 10.1 (SM-T510)
+	  Ubuntu for the Samsung Galaxy Tab A 10.1 (SM-T510)
 
-  This ERASES EVERYTHING on the tablet's data partition: apps, files, the
-  Android setup. Android's system and vendor partitions stay, so you can go
-  back by flashing the stock firmware.
-EOF
-read -r -p $'\n  Type YES to continue: ' answer
-[ "$answer" = YES ] || die "Nothing was changed."
+	  This ERASES EVERYTHING on the tablet's data partition: apps, files, the
+	  Android setup. Android's system and vendor partitions stay, so you can go
+	  back by flashing the stock firmware.
+	EOF
+	read -r -p $'\n  Type YES to continue: ' answer
+	[ "$answer" = YES ] || die "Nothing was changed."
+fi
 
 say "1/5  Unpacking the system image"
 # holds your password hash once seeded: removed however the script ends
@@ -277,6 +287,14 @@ Build it again (README.md, \"Building\")."
 
 say "2/5  Your account on the tablet"
 "$T/scripts/seed-image.sh" "$W/userdata.img"
+
+if [ "$MODE" = dry ]; then
+	echo
+	echo "  Dry run done: the image is intact, ready for a first boot and takes"
+	echo "  a seed. Nothing was sent to a tablet; the unpacked copy with your"
+	echo "  seed is deleted."
+	exit 0
+fi
 
 say "3/5  Starting the installer on the tablet"
 start_installer --VBMETA "$VBMETA"

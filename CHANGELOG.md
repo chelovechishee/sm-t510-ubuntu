@@ -10,187 +10,282 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
-## 0.15.0 — modules, and updates as on the phone (build #103)
+## 1.0.0 — GNOME in place of Xfce (build #103)
 
-Test builds for the owner's tablet.
+For tablets coming from 0.13.0, in short:
 
-- The desktop comes in modules, as the phone port's: t510-desktop keeps
-  GNOME and the session's settings and depends on t510-shell (the
-  extension, its stats panel's helper, the lock screen's import),
-  t510-battery (Settings > Battery and its sampler) and t510-wallpaper
-  (the lock screen's loops, with a version of their own: an update of the
-  rest no longer downloads their 12 MB again). The files keep their
-  places; apt full-upgrade from 0.14.x moves them to the new packages.
-- Updates as on the phone (t510-updates, the phone port's files): they
-  install by themselves on the charger and not on a metered connection,
-  ours and Ubuntu's security updates, after a snapshot of the package
-  versions and /etc (`sudo a13-updates` shows what changed and goes back);
-  a new install takes them once the first time it is online
-  (a13-first-update, in place of t510-update.service). The update
-  notifier no longer starts with GNOME (32 MB) and nothing pops up.
-- An app's window opens maximized, filling the screen below the top
-  bar; dialogs keep their size, and a window un-maximized by hand stays
-  so (the extension, phone port 8e6b395).
-- The power menu (the power key held, or the quick settings' power
-  button) has a third button, Log Out, for a new session.
-- The quick settings' volume slider is as long as the others again
-  (with one sound output its track ran into the device arrow's column).
-- The on-screen keyboard suggests words, as on the phone: three words
-  over the keys while typing and the next word after a space, a mistyped
-  word corrected at the space (backspace undoes it), in Russian and
-  English as the layout is. A new package, t510-words-ru: the phone
-  port's engine (words/phone), built for the tablet's cores, and its word
-  list of 200 000 Russian and 30 000 English words (25 MB, CC BY-SA 4.0).
-  It runs only while the keyboard is used (it stops after 15 idle
-  minutes) and keeps nothing typed but word counts. Its own version, so
-  other updates do not download it again.
+- **The desktop is GNOME** on Wayland with GDM, with the tablet's own
+  interface (the Galaxy A13 phone port's, set up for a 10" screen) in
+  place of Xfce with LightDM and Onboard.
+- **It comes with the update**: `sudo apt update && sudo apt
+  full-upgrade`, then t510-support installs GNOME (the package
+  t510-desktop) in the background, which needs the network for a while
+  (about 85 packages, 27 MB to download). GNOME starts at the next
+  restart once that is done: `systemctl status t510-desktop-install`
+  shows how far it is. Xfce stays installed, without the tablet's
+  settings for it, and can be removed with apt.
+- **Updates install by themselves** on the charger from now on (ours and
+  Ubuntu's security updates), with a way back (`sudo a13-updates`).
+- **New:** GTK and the shell draw with the GPU, camera photos at the
+  sensors' full size with tap to focus, word suggestions on the on-screen
+  keyboard, face unlock, the headset jack, both microphones, a spare
+  kernel for a kernel that does not start, faster eMMC and microSD.
+- **New installs** start from a new system image (GNOME, GNOME Web as the
+  browser, no Google Chrome); `install.sh` downloads it.
+
+The 0.14.x and 0.15.0 versions were test builds on the owner's tablet
+and were never published; everything they brought is below.
+
+### The desktop
+
+- GNOME Shell on Wayland with GDM, with the interface of the Galaxy A13
+  port on top of it (the extension a13-phone@a13, the tablet's copy):
+  swipes along the edges, a lock screen with a clock and a PIN pad, the
+  quick settings, the power key (a short press locks and turns the
+  screen off, held for a second it opens the power menu: Power Off,
+  Restart, Log Out), ordinary windows with maximize and close (a double
+  tap on a header maximizes). Everything is at scale 5/3 (720 x 1152
+  points in portrait), the text a bit larger than GNOME's (1.4),
+  changed with the slider in the quick settings. The screen goes off
+  after 3 minutes; on battery the tablet sleeps after 5.
+- An app's window opens maximized, filling the screen below the top bar;
+  dialogs keep their size, and a window un-maximized by hand stays so.
+  A window comes loose from its tile or maximized state after ~6 mm.
+  Closing an app's window is immediate, without GNOME's fade and zoom;
+  closing the last one leaves the desktop, not the overview.
+- The screen turns by a button that shows in the corner when the tablet
+  is turned; the quick settings' Rotate tile makes it follow the tablet
+  by itself. No app turns the screen on its own.
+- Several screens, as on the phone: the swipe along the bottom edge
+  slides to the neighbouring screen under the finger, an empty one
+  always waits at the end; windows move between screens in the overview.
+- The top bar: the clock with the date, a dot for each app with unread
+  notifications, the processor's temperature and load; a tap on them
+  opens the stats panel (temperatures, memory, each core's load, the
+  GPU's load, frequency and temperature, and the apps using it).
+- The lock screen has its own moving backgrounds, Mist and Ripples, or
+  the person's own video or picture (Settings' lock screen page, or
+  `a13-wallpaper-import`); it reads its loop a frame at a time. Its
+  notifications show with their text, and a tap opens one.
+- The pointer is hidden while the screen is touched, and no arrow is
+  left on the lock screen.
+- The account's password may be a PIN of six digits or more, as on the
+  phone; a password with letters works on the PIN pad through its ABC
+  key. Installs in Settings and Software ask for the same PIN.
+- The phone port's icons and fonts: the A13 theme (Numix Circle's round
+  app icons with Adwaita's one-colour ones), Adwaita Sans, and Ubuntu's
+  wallpaper, light and dark.
+- The system's tools start hidden from the app grid (drivers, software
+  sources, updates, Synaptic, network connections, languages, Disks,
+  Disk Usage, Help...); hold an app's icon › Hide from apps to hide
+  another one, and the Hidden tile at the end of the list shows them.
+- Settings is our build of Ubuntu's (gnome-control-center
+  50.3-0ubuntu0.3+t510.1) with the phone port's pages: the lock screen's
+  background, Face and Unlock (with face unlock installed) and Battery,
+  the battery's use by app (the phone port's sampler and report with the
+  tablet's figures, package t510-battery). Power › Preserve Battery
+  Health holds the battery between 80 and 85 %.
+- The camera is GNOME Snapshot, our build of it (below); the system
+  monitor is Resources, our build of Ubuntu's (1.10.2-0ubuntu3.1+t510.1),
+  which knows the tablet's chip: both CPU clusters, the Mali GPU with its
+  clock, temperature and the apps' GPU memory, the eMMC and the SD card.
+- The terminal is Ptyxis, as on the phone. It starts login shells, so a
+  new terminal shows the tablet's short report (version, battery, memory,
+  disks, temperatures; `touch ~/.hushlogin` hides it). GNOME Terminal's
+  place in the dash goes to it; GNOME Terminal stays installed until its
+  owner removes it.
+- mutter, GNOME's window manager, is our build (50.1-0ubuntu2.6+t510.2):
+  Ubuntu's with the phone port's fixes for a crash when a touch started
+  on a surface that went away, for menus that fit nowhere on the screen,
+  and for a hidden pointer.
+- Once per account, the GNOME settings that Xfce's settings daemon wrote
+  while the tablet ran Xfce go back to the defaults, those only that
+  still hold Xfce's value: its 32-point drag threshold, its icon theme
+  (red "missing" marks in Settings), 'Sans 10', a 48-point cursor, the
+  title bars' extra buttons, the middle click lowering a window, Onboard
+  as the lock screen's keyboard. Xfce's camera leaves the dash.
+
+### The on-screen keyboard
+
+- It suggests words, as on the phone: three words over the keys while
+  typing and the next word after a space, a mistyped word corrected at
+  the space (backspace undoes it), in Russian and English as the layout
+  is. A new package, t510-words-ru: the phone port's engine, built for
+  the tablet's cores, and its word list of 200 000 Russian and 30 000
+  English words (25 MB, CC BY-SA 4.0). It runs only while the keyboard
+  is used (it stops after 15 idle minutes) and keeps nothing typed but
+  word counts.
+- In landscape it is split into two halves for the thumbs that mirror
+  each other (the same width and margins, a space bar on each side);
+  the square key in the gap joins them.
+
+### Graphics
+
+- GTK draws with the GPU, and its text shows: the tablet's Mesa is our
+  build of Ubuntu's (26.2.4-1ubuntu1~26.04.1+t510.1, pinned), which
+  computes shader derivatives without the lane exchange the Mali-G71
+  gets wrong. With Ubuntu's, GTK4's GL renderer lost all text and
+  blurred rounded corners and shadows, so since 0.6.0 GTK drew with
+  cairo, on the CPU. t510-desktop depends on our Mesa and sets
+  GSK_RENDERER=gl in /etc/environment (cairo again should Ubuntu's Mesa
+  be installed or t510-desktop removed). Ubuntu's updates of Mesa now
+  wait for our rebuild on top of them.
+
+### Cameras
+
+- Photos at the sensors' full size: 8 MP (3264x2448) at the back, 5 MP
+  (2592x1944) at the front, made from the sensor's raw frame with less
+  noise and colour speckle, hot pixels removed and a light sharpening, a
+  second or two after the shutter (the shutter is free again at once).
+- Tap to focus on the rear camera: a tap on the picture focuses there and
+  sets the exposure by that point; a square shows where, yellow when
+  sharp, red when nothing could be focused. The rear camera keeps its
+  focus by itself when the scene changes.
+- The viewfinder runs at a steady 30 frames a second without lag,
+  upright in portrait and landscape (the frames are turned, and the
+  front camera's mirrored, by a small filter of Snapshot's own); videos
+  are 1280x720 VP8 in real time (there is no H.264 encoder). Snapshot's
+  Russian is the phone port's; file names, Delete to the Trash and the
+  modes as words come from the phone port too.
+- A camera that cannot start for want of contiguous memory (CMA) tries
+  again with fewer buffers and otherwise reports the error to the app;
+  before, libcamera aborted the program it ran in, and through PipeWire
+  took the sound down with it (libcamera 0.7.0-1ubuntu2+t510.8). The
+  rear camera starts with 15 MB less CMA, and its focus motor is off
+  while the camera is closed.
+- Face unlock: a new package, t510-face, the phone port's a13-faced with
+  the tablet's front camera (640x480, 30 frames a second), its engine
+  built for the tablet's cores. Settings › Face and Unlock sets it up;
+  the two models are the person's own (`a13-face-models` adds them).
+  After a restart, once a day and after a few failed tries the PIN is
+  needed. Stay on while I look keeps the screen on while someone looks
+  at it.
 - The old camera program of the Xfce session, t510-camera, is gone with
-  its photo retouching model (1.8 MB): the camera is GNOME Snapshot.
-  The update removes its button from the Xfce panel and from the dash's
-  favourites. t510-support no longer pulls in ONNX Runtime and
-  GStreamer's GTK and GL sinks for it.
-- Google Chrome is no longer installed by itself the first time the
-  tablet is online, and t510-desktop no longer puts its own start in
-  place of Chrome's: whoever wants Chrome installs Google's package
-  (README.md). The update stops and removes that service and gives
-  Chrome's start back to Google's package; a Chrome already installed
-  stays, without the tablet's setting for half-screen windows in GNOME
-  (`--force-device-scale-factor=1`): a window tiled to a half may again
-  reach past the screen's edge in landscape.
-- The system image for new installs is GNOME instead of Xfce: GDM, the
-  tablet's GNOME (t510-desktop) and GNOME Web as the browser, with no
-  Xfce, LightDM or Onboard left in it. On the first start the account
-  made by the installer logs in by itself and GNOME opens at its lock
-  screen, which asks for the account's password; the keyboard layouts
-  chosen at install become GNOME's. The image is English: the installer
-  (`scripts/seed-image.sh`) now asks for the language and the keyboard
-  layouts, and the tablet fetches Ubuntu's translations for that language
-  the first time it is online (and later for a language chosen in
-  Settings). GNOME Web joins the dash's default favourites; a dash
-  someone already arranged stays as it is. `scripts/build-image.sh` no
-  longer needs root. Tablets that were already installed keep what they
-  have.
-- The rest of Xfce's time is gone from our packages too: t510-support no
-  longer has the settings and helpers of Xfce, LightDM and Onboard (the
-  Xfce panel and its defaults, Onboard's start and keyboard button, the
-  power key, right click by holding and screen rotation programs of the
-  Xfce session, the login screen's X server setup, the password window's
-  workaround for Onboard) and no longer needs Onboard's data or the X11
-  libraries. The update removes those files unless their owner changed
-  them, so Onboard, Xfce and GNOME Terminal can now be removed with apt
-  without taking any of the tablet's packages along. `t510-desktop xfce`,
-  the way back to Xfce, is gone.
-- The terminal is Ptyxis, as on the phone, in place of GNOME Terminal:
-  t510-desktop installs it, the image has it, and the update puts it in
-  GNOME Terminal's place in the dash if that was there. GNOME Terminal
-  stays installed until its owner removes it.
-- GTK draws with the GPU again, and its text shows: the tablet's Mesa is
-  our build of Ubuntu's (26.2.4-1ubuntu1~26.04.1+t510.1, packaging/mesa,
-  pinned like mutter), which computes shader derivatives without the lane
-  exchange the Mali-G71 gets wrong. With Ubuntu's, GTK4's GL renderer
-  lost all text and blurred rounded corners and shadows, so since 0.6.0
-  GTK drew with cairo, on the CPU. t510-desktop depends on our Mesa and
-  sets GSK_RENDERER=gl in /etc/environment, from the next login (cairo
-  again should Ubuntu's Mesa be installed or t510-desktop removed). The
-  image has it too. Ubuntu's updates of Mesa now wait for our rebuild on
-  top of them.
-- Ptyxis starts login shells, as Xfce's terminal did, so a new terminal
-  shows the tablet's short report again (version, battery, memory, disks,
-  temperatures; `touch ~/.hushlogin` hides it). A profile switched back in
-  Ptyxis' preferences stays so.
-- The speakers' left and right follow the screen in GNOME too: turned
-  half way round or to the other landscape, the sound's left still comes
-  from the left. The swap happens as the screen turns, without restarting
-  the sound (a moment's gap if something plays); headphones are never
-  swapped (under Xfce they were). A small program of the session
-  (`speaker-sides`, under 1 MB of its own) waits for the screen's and the
-  jack's changes and does nothing in between. It starts with the next
-  login (and in a desktop already open, with the update); the headphones
-  are told apart after the next restart.
-- The microphone starts at the level Xfce's accounts got once (x2,
-  +6 dB, 1.26 in `wpctl`) for every account, GNOME's included, unless the
-  account has set a level of its own.
-- The internal storage is faster: the kernel runs the eMMC in the mode
-  Android uses (HS400; before, HS200).
-- A microSD card runs at its UHS speed when the card can; before, every
-  card stayed in the slower high-speed mode.
-- The rear camera's picture is upright in Snapshot in portrait too; it
-  was upside down there.
-- Snapshot takes photos at the sensors' full size: 8 MP (3264x2448) at
-  the back, 5 MP (2592x1944) at the front; they were frames of the
-  1280x720 viewfinder. The photo is made from the sensor's raw frame
-  with less noise and colour speckle, hot pixels removed and a light
-  sharpening, in a second or two after the shutter (a spinner on the
-  thumbnail meanwhile; the shutter is free again at once).
-- Tap to focus on the rear camera: a tap on the picture focuses there
-  and sets the exposure by that point; a square shows where, yellow when
-  sharp, red when nothing could be focused. The rear camera also keeps
-  its focus by itself when the scene changes.
-- The viewfinder runs at a steady 30 frames a second from the sensors'
-  full readout (27 before, from the binned modes) and shows the middle
-  of the frame; videos stay 1280x720 VP8.
-- The viewfinder no longer lags (gnome-snapshot +t510.3). With GTK
-  drawing on the CPU, a picture that is turned as well as scaled cost it
-  about 210 ms a frame in portrait (under 5 frames a second) and 80 ms
-  for the rear camera in landscape. The frames are now turned for the
-  screen, and the front camera's mirrored, by a small filter of
-  Snapshot's own in 5 to 7 ms, and GTK scales the upright picture in
-  about 24 ms. Videos are turned by the same filter (videoflip took
-  60 ms a frame). The tap to focus, the guidelines and the QR frame
-  follow the turned picture.
-- A camera that cannot start for want of memory no longer takes the
-  sound down with it (libcamera `0.7.0-1ubuntu2+t510.8`). The rear
-  camera needs about 75 MB of contiguous memory (CMA) to run; when that
-  was short, libcamera ignored the failure, the camera gave no picture,
-  and on closing it libcamera aborted the program it ran in, through
-  PipeWire the sound server as well (it restarted by itself). Now the
-  camera tries again with fewer buffers (down to two, at a lower frame
-  rate) and, if that fails too, reports the error to the app; the camera
-  works again the next time it is opened. Also, a camera whose stream
-  did not start no longer leaves its program hanging.
-- The rear camera starts with 15 MB less contiguous memory (CMA): the
-  camera receiver no longer takes a spare frame's worth of it at every
-  start, the allocation that failed most often when CMA was short. A
-  frame that comes while the camera's program holds all its buffers is
-  dropped, as before.
-- The rear camera's focus motor is off while the camera is closed. The
-  sound server keeps the cameras' device files open for good, and that
-  kept the motor and its two supplies on, holding the lens wherever the
-  last session left it (libcamera parks it at the end, but a program
-  that ended abruptly could leave it drawing current). Now it is
-  powered with the rear sensor only, and a focus set meanwhile is
-  applied when the camera starts.
-- The kernel no longer logs "waiting for UDR update, reached max number
-  of retries" at each start: the clock's update is given the time it
-  takes.
-- Both built-in microphones record: the bottom one on the left channel,
-  the back one on the right, so recordings are stereo. A headset's
-  microphone replaces both.
-- The clock can wake the tablet: an alarm (`rtcwake`, or an app that
-  sets the clock's wake alarm) wakes it from sleep.
-- After a short dip of the battery's power the tablet starts again by
-  itself and keeps the time, as under Android.
+  its photo retouching model; t510-support no longer pulls in ONNX
+  Runtime and GStreamer's GTK and GL sinks for it.
+
+### Sound
+
+- The speakers' left and right follow the screen: turned half way round
+  or to the other landscape, the sound's left still comes from the left,
+  without restarting the sound; headphones are never swapped. A small
+  program of the session (`speaker-sides`) waits for the screen's and
+  the jack's changes and does nothing in between.
 - The headset jack works: headphones and headsets are detected when
-  plugged in, the sound and the microphone switch to them and back when
-  they are pulled out, and a headset's buttons work (play/pause, voice
-  command, volume up and down).
+  plugged in, the sound and the microphone switch to them and back, and
+  a headset's buttons work (play/pause, voice command, volume).
+- Both built-in microphones record: the bottom one on the left channel,
+  the back one on the right. A headset's microphone replaces both. The
+  microphone starts at x2 (+6 dB) for every account unless the account
+  has set a level of its own.
+
+### The hardware and the kernel
+
+- The internal storage is faster: the eMMC runs in the mode Android uses
+  (HS400; before, HS200). A microSD card runs at its UHS speed when it
+  can.
 - Charging follows Samsung's policy: up to 4.30 V, less current and a
   lower voltage when the battery is cool or warm, none below 0 or above
-  50 °C. A USB-C charger that offers 3 A now charges at 2 A instead of
-  0.5 A, and Power › «Preserve battery health» works.
-- A new kernel that misbehaves can be undone: `sudo t510-boot-image
-  rollback` writes back the last kernel that came up (the package keeps
-  it), then restart.
+  50 °C. A USB-C charger that offers 3 A charges at 2 A instead of
+  0.5 A.
+- The clock can wake the tablet (`rtcwake`, or an app that sets its wake
+  alarm). After a short dip of the battery's power the tablet starts
+  again by itself and keeps the time, as under Android.
+- The kernel has energy-aware scheduling and utilization clamping,
+  AppArmor, Landlock and Yama as in Ubuntu's kernels, the hardware
+  watchdog, the thermistors as thermal zones, the accelerometer's mount
+  matrix, and sets the Wi-Fi country (`/etc/default/t510-wifi`, else the
+  time zone's) each time Wi-Fi connects.
+- GNOME Shell gets the phone port's CPU floor (a big core whenever it
+  draws, all of it while a finger is down) and its memory is protected
+  up to 512 MB; systemd-oomd stops an app that keeps the system waiting
+  for memory for 20 s instead of the tablet freezing. Memory is freed
+  earlier and in the background, and real-time threads no longer run
+  the CPU at its top clock each time they wake.
+- power-profiles-daemon: the Balanced and Power Saver modes of the quick
+  settings, and the power saver at low battery, work.
+- The weekly trim now trims the system's partition too.
+
+### Kernel updates and the way back
+
 - A spare kernel, as on the phone: before a new kernel goes in, the one
-  that worked on this tablet is copied to the recovery partition. When
+  that worked on this tablet is copied to the RECOVERY partition. When
   the new kernel does not start, switch the tablet off (hold Volume Down
   + Power until the screen goes dark), then hold Volume Up + Power: the
   spare starts, puts itself back in place of the new kernel within two
   minutes, and plain restarts start it from then on. Samsung's recovery
   that the partition held is kept on the tablet.
-- Kernel updates are safe to take by themselves now: a new kernel is
-  written only once the spare is in place; until then it waits for the
-  next start that works.
+- `sudo t510-boot-image rollback` writes back the last kernel that came
+  up, for one that starts but misbehaves.
+- A new kernel is written only once the spare is in place; until then
+  it waits for the next start that works. That makes kernel updates safe
+  to take by themselves.
+
+### Updates
+
+- Updates as on the phone (the new package t510-updates, the phone
+  port's files): they install by themselves on the charger and not on a
+  metered connection, ours and Ubuntu's security updates, never with a
+  restart, after a snapshot of the package versions and /etc
+  (`sudo a13-updates` shows what changed and goes back). A new install
+  takes them once the first time it is online (a13-first-update, in
+  place of t510-update.service). Ubuntu's update notifier no longer
+  starts and nothing pops up; Ubuntu's other updates stay by hand
+  (`sudo apt full-upgrade`).
+- The desktop comes in packages of their own, as on the phone port:
+  t510-desktop (GNOME and the session's settings) depends on t510-shell
+  (the extension, its stats panel's helper), t510-battery and
+  t510-wallpaper (the lock screen's loops, 12 MB, with a version of their
+  own so that other updates do not download them again); t510-words-ru
+  and t510-face are packages of their own too.
+- Our builds of Ubuntu's packages (mutter, Settings, Snapshot, Resources,
+  Mesa, libcamera) are pinned above Ubuntu's: Ubuntu's updates of them
+  wait for our rebuild (docs/maintenance.md).
+
+### Gone with Xfce
+
+- t510-support no longer has the settings and helpers of Xfce, LightDM
+  and Onboard (the panel and its defaults, Onboard's start and keyboard
+  button, the power key, right click by holding and screen rotation
+  programs of the Xfce session, the login screen's X server setup, the
+  password window's workaround for Onboard) and no longer needs Onboard's
+  data or the X11 libraries. The update removes those files unless their
+  owner changed them (then they stay as `*.dpkg-bak`), so Xfce, LightDM,
+  Onboard and GNOME Terminal can be removed with apt without taking any
+  of the tablet's packages along. There is no way back to Xfce through
+  our packages.
+- Google Chrome is no longer installed by itself the first time a new
+  install is online: whoever wants Chrome installs Google's package
+  (README.md). The update stops and removes that service; a Chrome
+  already installed stays.
+- A tablet that runs the GNOME trial of December (gnome-trial-install.sh)
+  needs `sudo gnome-trial-remove.sh` first: until then the switch to
+  GNOME waits.
+
+### The system image and the installer
+
+- The image for new installs is GNOME: GDM, the tablet's GNOME
+  (t510-desktop and its modules), GNOME Web as the browser, no Xfce,
+  LightDM, Onboard or Google Chrome, built from a snapshot of Ubuntu's
+  archive of 2026-12-14. On the first start the account made by the
+  installer logs in by itself and GNOME opens at its lock screen, which
+  asks for the account's password; the keyboard layouts chosen at
+  install become GNOME's.
+- The image is English: the installer (`scripts/seed-image.sh`) asks for
+  the language and the keyboard layouts, and the tablet fetches Ubuntu's
+  translations for that language the first time it is online (and later
+  for a language chosen in Settings).
+- `scripts/build-image.sh` no longer needs root. `install.sh --dry-run`
+  goes through everything the PC does (the downloads, the image's
+  checks, the account's seed) and stops before the tablet is touched.
+
+### The licence
+
+- Our own code is GPL-2.0-or-later (the README said GPL-2.0 before); the
+  kernel patches are GPL-2.0-only, the drivers ported from Samsung's GPL
+  kernel keep Samsung's notices, and the patches to other projects take
+  those projects' licences: REUSE.toml, LICENSES/ and NOTICE say which
+  file has which. Our packages carry a copyright file.
 
 Builds: #98 (energy-aware scheduling and utilization clamping, AppArmor,
 Landlock and Yama as in Ubuntu's kernels, the accelerometer's mount
@@ -206,205 +301,6 @@ its buttons; patches 0065-0075), #103 (the rear focus motor powered only
 with its sensor, no spare frame in the camera receiver, the clock's update
 waited for; patches 0076-0078). The jack's own test builds were compiled
 in a copy of the tree and are not listed.
-
-## 0.14.7 — Resources for the tablet's chip (build #100)
-
-Test builds for the owner's tablet, still as 0.14.x.
-
-- Resources is our build of Ubuntu's (1.10.2-0ubuntu3.1+t510.1,
-  packaging/resources, pinned like mutter): the CPU's both clusters
-  ("6× Cortex-A53 + 2× Cortex-A73", 8 cores, the top clock), only the
-  real GPU (not the display controller), the Mali by name with its clock
-  (now / top) and its temperature, the apps' GPU memory (and their GPU
-  time while the top bar's panel has Panfrost's profiling on), the
-  eMMC's and the SD card's models, the SD card as such.
-
-## 0.14.6 — no arrow on the lock screen, the GPU in the stats (build #100)
-
-Test builds for the owner's tablet, still as 0.14.x.
-
-- No arrow left on the lock screen: mutter 50.1-0ubuntu2.6+t510.2 shows
-  nothing for a hidden pointer along every path to the cursor renderer
-  (cursor-renderer-Show-nothing-for-a-hidden-pointer.patch, the phone
-  port's); the extension also clears one left by an older mutter after
-  a lock, an unlock, a turn and the screen's waking.
-- Resources (GNOME's system monitor, as on the phone) comes with the
-  desktop, and reads every 2 s instead of every second (a lighter
-  redraw on the tablet's GPU).
-- The top bar's stats panel: the GPU's load and the apps on it (the
-  phone port's root helper a13-gpu-top, which now finds the GPU by its
-  driver, comes with the desktop), and the GPU's own temperature
-  (gpu-thermal) next to its frequency.
-
-## 0.14.5 — the phone's Settings pages, camera and face unlock (build #100)
-
-Test builds for the owner's tablet, still as 0.14.x.
-
-- An app's window closes at once, with no effect (GNOME's fade and zoom
-  are gone, the phone port's as well); dialogs too.
-- The windows' title bars as GNOME's: the settings Xfce left (the app's
-  icon and a menu on the left, a minimise button, the middle click
-  lowering a window), Onboard as the lock screen's keyboard,
-  light-locker's keys and Atril's print preview go back to the defaults
-  once (gnome-from-xfce, step 2).
-- The pointer is hidden while the screen is touched (the extension's
-  pointer.js).
-- Settings carries the phone port's pages (gnome-control-center
-  1:50.3-0ubuntu0.3+t510.1, our build of Ubuntu's, pinned like mutter):
-  the lock screen's background (the tablet's own loops, the person's own
-  video or photo, the tone, the dimming), «Лицо и разблокировка» (only
-  when the tablet's face service org.a13.Face is installed; no lift to
-  wake) and «Батарея», the battery's use by app. The phone-only pages
-  (the assistant, the extras) and the phone's search results stay out;
-  the pages say «планшет» where the phone's say «телефон». The charge
-  limit stays Power › «Preserve battery health» (80-85 %, the gauge's
-  own).
-- «Батарея» on the tablet: the phone port's sampler and report with the
-  tablet's figures (power_t510.py: the CPU's energy model from the
-  device tree, the screen and sleep figures estimated until
-  `a13-battery-report --fit` has the tablet's own records); the used
-  charge comes from the gauge's percentage of 6000 mAh (it has no
-  charge counter).
-- The lock screen's own loops, Mist and Ripples, and the still picture
-  in the tablet's shape: 360 x 576 at 15 fps for 8 s (25 MB of graphics
-  memory while the lock screen is lit), the still 600 x 960; a video of
-  the person's own becomes 480 x 768 (44 MB for 8 s).
-- The lock screen reads its loop a frame at a time: a 39 MB loop no
-  longer needs another 39 MB while it is loaded after the screen wakes
-  (the extension from the phone port's claude/lock-loop-cma).
-- The camera in GNOME is GNOME Snapshot, built for the tablet
-  (gnome-snapshot +t510.1, packaging/gnome-snapshot): the phone port's
-  patches (file names, Delete to the Trash, the modes as words) and the
-  tablet's own: the viewfinder at 1280x720 from the sensors' binned modes
-  (30 frames a second; larger ones ran at about 12), VP8 video in real
-  time (there is no H.264 encoder), and the picture and the files turned
-  with the screen in landscape. Its Russian is the phone's. The dock and
-  the bottom bar's camera mark open it; t510-camera stays Xfce's.
-- Face unlock: a new package t510-face, the phone port's a13-faced with the
-  tablet's front camera (the S5K5E9 at 640x480, 30 frames a second), its
-  engine built for the tablet's cores, and the accelerometer's hint for
-  the turn of the face. It adds its step to the login and lock screens'
-  PAM (gdm-password) and takes it out again when removed. The two models
-  are the person's own: a13-face-models adds them.
-
-## 0.14.4 — the wallpapers and a tidier app grid (build #100)
-
-Not published yet: a test build for the owner's tablet, on top of 0.14.3.
-
-- Ubuntu's wallpaper, light and dark, as on the phone port: the one named
-  before was Xfce's, gone with Xfce.
-- The lock screen plays the person's own loop when there is one
-  (~/.local/share/a13-wallpaper/frames.a13f), as on the phone; else the
-  still picture.
-- The system's tools start hidden from the app grid (drivers, software
-  sources, updates, Synaptic, network connections, languages, lstopo,
-  Onboard, Disks, Disk Usage, Help); a long press shows them again.
-
-## 0.14.3 — the phone's icons and fonts (build #98)
-
-Not published yet: a test build for the owner's tablet, on top of 0.14.2.
-
-- The phone port's icons: A13, Numix Circle's round app icons with
-  Adwaita's one-colour ones; GNOME's own theme and fonts (Adwaita Sans).
-  Xubuntu's settings, still installed for Xfce, gave GNOME Greybird,
-  Xfce's icons (red "missing" marks in Settings) and Noto Sans 9.
-- The one-time reset of the settings Xfce left now runs: its autostart
-  entry carried a key the session's systemd generator refuses.
-
-## 0.14.2 — several screens, Chrome in its tile, the settings Xfce left (build #98)
-
-Not published yet: a test build for the owner's tablet, on top of 0.14.1.
-
-- Several screens, as on the phone: the swipe along the bottom edge slides
-  to the neighbouring screen under the finger, an empty one always waits
-  at the end; windows move between screens in the overview.
-- Google Chrome keeps within its half of the screen: under Wayland it is
-  started at scale 1 (t510-desktop's wrapper; Google's own script is kept
-  as google-chrome.real), where the text scaling made it wider than the
-  half and its × went off the screen.
-- A window comes loose from its tile or maximized state after ~6 mm.
-- Once per account, the GNOME settings Xfce's settings daemon wrote while
-  the tablet ran Xfce go back to the defaults (only those still at Xfce's
-  value): its 32-point drag threshold (a window came loose only after
-  ~36 mm), its icon theme (missing icons showed as red marks in Settings),
-  'Sans 10', a 48-point cursor.
-
-## 0.14.1 — a quicker shell, memory, trim and power settings (build #98)
-
-Not published yet: a test build for the owner's tablet, on top of 0.14.0.
-
-- The on-screen keyboard's landscape halves mirror each other: the same
-  width and margins, a space bar on each side, and a square join key in
-  the gap instead of a long bar.
-- No app turns the tablet's screen any more (Chrome turned it to portrait
-  and back): only the rotate button does.
-- Closing the last window with its title bar's × leaves the desktop, not
-  the overview with the favourites.
-- GNOME Shell gets the phone port's CPU floor: whenever it draws it runs
-  on a big core (half of its capacity at least, all of it while a finger
-  is down), and it gets four times the CPU share of the session's other
-  services. Before, the extension's touch boost switched itself off: the
-  shell's cgroup had no CPU controller.
-- The shell's memory is protected up to 512 MB (its GPU buffers alone are
-  ~380 MB): under memory pressure the kernel takes apps' memory and caches
-  first, so the shell's menus do not come back from zram slowly.
-- systemd-oomd, Ubuntu's own out-of-memory handler with Ubuntu's settings,
-  is installed: an app that keeps the system waiting for memory for 20 s
-  is stopped instead of the tablet freezing. The shell, the sound and the
-  session bus are stopped last.
-- Memory is freed earlier and in the background (`vm.watermark_scale_factor`
-  125, `vm.min_free_kbytes` 8192), so apps and the shell wait less for it.
-- Real-time threads (sound, the display, the touch screen) no longer run
-  the CPU at its top clock each time they wake
-  (`kernel.sched_util_clamp_min_rt_default` 0, as Android does).
-- The weekly trim now trims the system's partition: `/` is not in
-  `/etc/fstab`, so it was never trimmed.
-- power-profiles-daemon is installed: the Balanced and Power Saver modes
-  of the quick settings, and the power saver at low battery, work.
-- "Preserve Battery Health" in Settings, Power, holds the battery between
-  80 and 85 % once the kernel offers the charge thresholds; off by default.
-- The Wi-Fi country (`/etc/default/t510-wifi`, else the time zone's) is
-  set each time Wi-Fi connects, once the kernel passes it to the Wi-Fi
-  driver; until then the firmware keeps its world setting.
-- All of it takes effect with the update, without a restart, except the
-  touch boost, which comes with the next start of the session.
-
-## 0.14.0 — GNOME in place of Xfce (build #97)
-
-Not published yet: a test build for the owner's tablet.
-
-- The desktop becomes GNOME on Wayland with GDM, with the interface of the
-  Galaxy A13 port on top of it, set up for a 10" screen: swipes, a lock
-  screen with a clock and a PIN pad, the power key (a short press locks
-  and turns the screen off, a long one asks to power off), the quick
-  settings, ordinary windows with maximize and close (a double tap on a
-  header maximizes), one workspace, the screen off after 3 minutes, and
-  on battery sleep after 5. The screen turns by a button that shows when
-  the tablet is turned; the quick settings can make it turn by itself.
-  Everything is at scale 5/3 (720 x 1152 points in portrait); the text a
-  bit larger than GNOME's (1.4), changed with the slider in the quick
-  settings.
-- It comes by `sudo apt upgrade` as usual: once that update is done,
-  t510-support installs the new package t510-desktop in the background
-  (about 85 packages, 27 MB to download, ~100 MB on the disk; GNOME's
-  recommended extras, a web engine, a media server and remote desktop
-  among them, are left out). GNOME starts at the next restart of the
-  tablet. `systemctl status t510-desktop-install` shows how far it is.
-- Xfce stays installed. `sudo t510-desktop xfce` starts LightDM and Xfce
-  again from the next restart, `sudo t510-desktop gnome` GNOME;
-  `t510-desktop status` tells which one is set.
-- A tablet that runs the GNOME trial of December (gnome-trial-install.sh)
-  needs `sudo gnome-trial-remove.sh` first: until then the switch waits.
-- The account password may be a PIN of six digits or more, as on the
-  phone; a password with letters works on the PIN pad through its «АБВ»
-  key.
-- mutter, GNOME's window manager, is our build (50.1-0ubuntu2.6+t510.1):
-  Ubuntu's with two fixes from the phone port, a crash when a touch
-  started on a surface that went away, and menus that fit nowhere on the
-  screen.
-- `t510-rotate` (Xfce's rotation, which restarts the session) refuses to
-  run when the display manager is not LightDM: GNOME turns the screen
-  itself.
 
 ## 0.13.0 — the tablet as a USB disk, a charging screen (build #97)
 

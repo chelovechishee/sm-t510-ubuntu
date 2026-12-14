@@ -1,14 +1,14 @@
 #!/bin/bash
 # Put the files of a GitHub release together in out/release/: the system
 # image, the two boot images and SHA256SUMS, plus NOTES.md (the CHANGELOG
-# sections since the last image release) to paste as the release text. install.sh downloads
+# sections since the last published version) to paste as the release text. install.sh downloads
 # exactly these names from the tag in its RELEASE= line.
 #
 # Checks first: the version in install.sh is the newest one in CHANGELOG.md,
 # the images are newer than what they are built from, the system image holds
 # the packages of out/debs/ and BOOT is t510-kernel's image, the system image is
-# ready for a first boot and holds no user, the kernel has no firmware built
-# in. Upload the files to the release by hand (github.com → Releases).
+# ready for a first boot and holds no user and no Samsung firmware, the kernel
+# has no firmware built in. Upload the files to the release by hand (github.com → Releases).
 #
 # Usage: scripts/make-release.sh
 set -euo pipefail
@@ -60,6 +60,14 @@ users=$(d 'cat /etc/passwd' | awk -F: '$3 >= 1000 && $3 < 60000 { print $1 }')
 [ -z "$users" ] || die "the image has user accounts: $users"
 homes=$(d 'ls /home' | tr -s ' ' '\n' | grep -vE '^$|^\.\.?$|^[0-9]+$|^\([0-9]+\)$' || true)
 [ -z "$homes" ] || die "the image has home directories: $homes"
+# no Samsung firmware: the tablet reads its own from VENDOR (links only),
+# and the ACPM plugin is fetched by the installer (scripts/seed-image.sh)
+for f in exynos7885_acpm_fvp.fw mx140.bin calliope_sram.bin calliope_dram.bin; do
+	t=$(d "stat /usr/lib/firmware/$f" | sed -n 's/.*Type: \([a-z]*\).*/\1/p')
+	[ -z "$t" ] || [ "$t" = symlink ] || die "the image has Samsung firmware: /usr/lib/firmware/$f"
+done
+n=$(d 'ls /usr/lib/firmware' | tr -s ' ' '\n' | grep -E '^mx140.*\.hcf$' || true)
+[ -z "$n" ] || die "the image has Samsung firmware: $n"
 
 # no Samsung firmware built into the kernel: it is read from the tablet itself
 K=${KERNEL_SRC:-$T/src/linux-7.3}
@@ -76,9 +84,10 @@ rm -rf "$O"
 mkdir -p "$O"
 cp "$IMAGE" "$BOOT" "$INSTALLER" "$O/"
 (cd "$O" && sha256sum sm-t510-ubuntu.img.zst boot-mainline.img boot-install.img > SHA256SUMS)
-# every version since the last image (z versions go out by apt only): the
-# RELEASE= of the published install.sh
-PREV=$(git -C "$T" show origin/main:install.sh 2>/dev/null | sed -n 's/^RELEASE=v//p')
+# every version since the last one published (each has a release of its
+# own, docs/maintenance.md): the top version of the published CHANGELOG.md
+PREV=$(git -C "$T" show origin/main:CHANGELOG.md 2>/dev/null |
+	sed -n 's/^## \([0-9][0-9.]*\) .*/\1/p' | head -n1)
 [ "$PREV" != "$VERSION" ] || PREV=
 awk -v v="$VERSION" -v prev="$PREV" '
 	/^## / {

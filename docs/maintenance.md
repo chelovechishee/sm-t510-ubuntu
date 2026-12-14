@@ -40,10 +40,10 @@ install by themselves on the charger (see "How updates arrive").
 
 | Package | Contents | Version |
 |---|---|---|
-| `t510-support` | `overlay/` (services, udev rules, PipeWire, memory and swap, apt pins; up to 0.15.0's test builds also Xorg, Xfce, LightDM and Onboard settings and the programs `longpress`, `nograb.so`, `noblank.so`) | the project version, `0.7.1` |
-| `t510-desktop` | GNOME in place of Xfce (0.14.0): depends on GDM, GNOME Shell, our mutter, Settings, Snapshot, Resources and Mesa, and on the three modules below; `desktop/overlay/` but their files (GSettings defaults, the session's memory and CPU drop-ins, `/etc/xdg/monitors.xml`, the PIN's rules, the icon theme A13, `t510-desktop gnome`; Ptyxis as the terminal). Its install script sets `GSK_RENDERER=gl` in `/etc/environment` (GTK on the GPU) while our Mesa is installed, and `cairo` again with Ubuntu's or when the package goes. `t510-support`'s `t510-desktop-install.service` installs it once, without recommends | the project version |
-| `t510-shell` | the extension `a13-phone@a13`, the tablet's copy of the phone port's (`desktop/sync-extension.sh PHONE_TREE`, the source commit in `desktop/extension/SOURCE`), its schemas, translation and the tablet's defaults (`91-t510-a13-phone.gschema.override`), the root helper of its stats panel, `a13-gpu-top` (its D-Bus, systemd and polkit files, copied by the same script into `desktop/extension/system/`), and `a13-wallpaper-import` | the project version (0.15.0 on; before, in `t510-desktop`) |
-| `t510-battery` | Settings › Battery: `a13-battery-report`, its sampler (`/usr/lib/a13-battery`) and its user timer | the project version (0.15.0 on; before, in `t510-desktop`) |
+| `t510-support` | `overlay/` (services, udev rules, PipeWire, memory and swap, apt pins; up to 0.13.0 also the settings of Xorg, Xfce, LightDM and Onboard and their helpers) | the project version, `0.7.1` |
+| `t510-desktop` | GNOME in place of Xfce (1.0.0): depends on GDM, GNOME Shell, our mutter, Settings, Snapshot, Resources and Mesa, and on the three modules below; `desktop/overlay/` but their files (GSettings defaults, the session's memory and CPU drop-ins, `/etc/xdg/monitors.xml`, the PIN's rules, the icon theme A13, `t510-desktop gnome`; Ptyxis as the terminal). Its install script sets `GSK_RENDERER=gl` in `/etc/environment` (GTK on the GPU) while our Mesa is installed, and `cairo` again with Ubuntu's or when the package goes. `t510-support`'s `t510-desktop-install.service` installs it once, without recommends | the project version |
+| `t510-shell` | the extension `a13-phone@a13`, the tablet's copy of the phone port's (`desktop/sync-extension.sh PHONE_TREE`, the source commit in `desktop/extension/SOURCE`), its schemas, translation and the tablet's defaults (`91-t510-a13-phone.gschema.override`), the root helper of its stats panel, `a13-gpu-top` (its D-Bus, systemd and polkit files, copied by the same script into `desktop/extension/system/`), and `a13-wallpaper-import` | the project version (a package of its own from 1.0.0; in the test builds 0.14.x, part of `t510-desktop`) |
+| `t510-battery` | Settings › Battery: `a13-battery-report`, its sampler (`/usr/lib/a13-battery`) and its user timer | the project version (a package of its own from 1.0.0; in the test builds 0.14.x, part of `t510-desktop`) |
 | `t510-wallpaper` | the lock screen's loops, `/usr/share/a13-wallpaper` (made by `desktop/a13-wallpaper-loops`, 49 MB installed) | its own number, `packaging/t510-wallpaper/version`: raise it when the loops change, so that other updates do not download them again |
 | `t510-updates` | the automatic updates (see "How updates arrive"): the phone port's files (`updates/sync-updates.sh PHONE_TREE` copies them into `updates/phone/`, the source commit in `updates/SOURCE`) and the tablet's settings of them (`updates/overlay/`) | the project version |
 | `t510-face` | face unlock: `a13-faced`, its engine and PAM step (`face/`); no model | the project version |
@@ -51,10 +51,11 @@ install by themselves on the charger (see "How updates arrive").
 | `t510-kernel` | the boot image (`boot-mainline.img`: kernel, DTB, initramfs); its install script writes it to BOOT (`mmcblk0p15`), after a kernel that came up has gone to RECOVERY as the spare (see [When a kernel does not boot](#when-a-kernel-does-not-boot)) | kernel version + build, `7.3.0+66` |
 | `t510-archive-keyring` | the key the repository is signed with and its apt source | changes only with the key |
 | `libcamera0.7`, `libcamera-ipa` | Ubuntu's libcamera with `camera/libcamera-0.7.0-t510.patch` (the CSIS in the simple pipeline, the sensors, software ISP fixes), `camera/libcamera-0.7.0-t510-still.patch` (full-size stills, tap to focus) and `camera/libcamera-0.7.0-t510-unwind.patch` (a start that fails for want of memory fails cleanly), built by `camera/build-libcamera.sh` | Ubuntu's version + `+t510.N`, `0.7.0-1ubuntu2+t510.8` |
-| `libmutter-18-0`, `gir1.2-mutter-18` | Ubuntu's mutter with `packaging/mutter/*.patch` (a crash on a touch whose surface went away, menus that fit nowhere), built by `packaging/mutter/build-libmutter.sh` into `out/mutter/` | Ubuntu's version + `+t510.N`, `50.1-0ubuntu2.6+t510.1` |
+| `libmutter-18-0`, `gir1.2-mutter-18` | Ubuntu's mutter with `packaging/mutter/*.patch` (a crash on a touch whose surface went away, menus that fit nowhere), built by `packaging/mutter/build-libmutter.sh` into `out/mutter/` | Ubuntu's version + `+t510.N`, `50.1-0ubuntu2.6+t510.2` |
 | `mesa-libgallium`, `libegl-mesa0`, `libgbm1`, `libglx-mesa0`, `libgl1-mesa-dri`, `libgbm-dev` | Ubuntu's Mesa with `packaging/mesa/mesa-26.2-g71-derivatives.patch` (shader derivatives on the Mali-G71: GTK's text and rounded corners), built by `packaging/mesa/build-mesa.sh` into `out/mesa/debs/`; only `libgallium` is rebuilt, the other five are Ubuntu's files with the new version (they depend on each other by exact version). The image installs `libgbm-dev` only over Ubuntu's | Ubuntu's version + `+t510.N`, `26.2.4-1ubuntu1~26.04.1+t510.1` |
 
-The desktop's modules came out of `t510-desktop` in 0.15.0 under the same
+The desktop's modules came out of `t510-desktop` in 0.15.0, a test build
+before 1.0.0 (no published version had `t510-desktop`), under the same
 paths: each `Replaces` and `Breaks` `t510-desktop (<< 0.15.0~)`
 (`MODULES` in `make-debs.sh`) and the new `t510-desktop` depends on them, so
 `apt full-upgrade` (or the automatic updates) from 0.14.x moves their files
@@ -162,7 +163,7 @@ routine one.
   that boot came up.
 - `boot-previous.img`: what BOOT held before the last write.
 
-and a spare kernel in RECOVERY (0.15.0 on, below). `sudo t510-boot-image
+and a spare kernel in RECOVERY (1.0.0 on, below). `sudo t510-boot-image
 status` shows the running kernel, BOOT, RECOVERY and the kept images.
 A kernel that starts but misbehaves (no Wi-Fi, no screen) goes back with
 
@@ -190,7 +191,7 @@ The phone port's way back, on the tablet:
   RECOVERY gets the kernel BOOT holds, when that one came up here: the
   spare is the kernel the tablet ran before the update, never an untested
   one. BOOT is written only while RECOVERY holds a kernel that came up. A
-  tablet without one (the first update after 0.15.0, or within two minutes
+  tablet without one (the first kernel update after 1.0.0, or within two minutes
   of a start, before the running kernel is confirmed) leaves BOOT alone,
   records the new kernel (`boot-deferred`, `status` says "waiting") and
   `t510-boot-confirm` writes the spare and then BOOT two minutes into the
@@ -210,7 +211,7 @@ The phone port's way back, on the tablet:
   no spare until the next kernel update writes one again.
   `T510_KERNEL_SPARE=no` in `/etc/default/t510-kernel` (a file of your
   own) leaves RECOVERY alone for good and writes BOOT without a way back,
-  as before 0.15.0.
+  as before 1.0.0.
 - **How to start it.** Switch the tablet off (the power menu; when it
   hangs, hold Volume Down + Power for 7 to 10 seconds until the screen goes
   dark). Then hold Volume Up + Power until the Samsung logo shows, and let

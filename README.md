@@ -207,8 +207,11 @@ we build carry no Samsung code.
 ## Building
 
 You need: Linux on a PC, `aarch64-linux-gnu-gcc`, `make`, `git`, `curl`,
-`mkbootimg`, `heimdall`, `zstd`, `debugfs` (e2fsprogs), `dpkg-deb`,
-`libsystemd-dev:arm64` for the word engine;
+`mkbootimg`, `heimdall`, `zstd`, `debugfs` (e2fsprogs), `dpkg-deb`;
+for the packages also `libsystemd-dev:arm64` (the word engine and
+`speaker-sides`), `gettext` (`msgfmt`), `libglib2.0-bin`
+(`glib-compile-schemas`) and `python3-numpy` (the lock screen's loops), and
+for the apt repository `dpkg-dev` (`dpkg-scanpackages`) and `gpg`;
 for the system image on x86 also `qemu-user` with binfmt for arm64
 (`qemu-user-binfmt`) and `uidmap` (subordinate ids in `/etc/subuid` and
 `/etc/subgid`, which Ubuntu gives every user): `build-image.sh` needs no root.
@@ -217,7 +220,7 @@ for the system image on x86 also `qemu-user` with binfmt for arm64
 mainline/build-kernel.sh              # Linux 7.3 + patches → Image and DTB (in src/linux-7.3)
 mainline/make-boot.sh initramfs       # → mainline/out/boot-mainline.img
 INSTALL=1 mainline/make-boot.sh initramfs   # → boot-install.img for install.sh
-scripts/make-debs.sh                  # our packages → out/debs/ (t510-support, t510-kernel, t510-archive-keyring)
+scripts/make-debs.sh                  # our packages → out/debs/ (t510-support, t510-kernel, t510-desktop and its modules...)
 scripts/build-image.sh                # the system image from scratch → out/sm-t510-ubuntu.img (+ .zst)
 sudo scripts/image-from-system.sh rootfs.tar.zst   # or: the system image from a set-up tablet
 scripts/make-release.sh               # checks them all → out/release/ for a GitHub release
@@ -329,7 +332,15 @@ sudo apt update && sudo apt full-upgrade
 ```
 
 A new kernel is written to the BOOT partition by the update and starts with
-the next restart. A tablet installed with 0.7.0 gets the repository once:
+the next restart.
+
+A tablet that still runs Xfce (0.13.0 or older) gets 1.0.0 and GNOME with
+the same `sudo apt update && sudo apt full-upgrade`, on the charger and
+online: once it is done, the tablet installs GNOME (`t510-desktop`) in the
+background, which takes a while, and GNOME starts at the next restart
+(`systemctl status t510-desktop-install` shows how far it is). The automatic
+updates come with 1.0.0 (CHANGELOG.md). A tablet installed with 0.7.0 gets
+the repository once:
 
 ```bash
 curl -fLo /tmp/t510-archive-keyring.deb https://chelovechishee.github.io/sm-t510-ubuntu-apt/t510-archive-keyring.deb
@@ -355,29 +366,56 @@ What the version numbers mean and how updates are made:
 
 ## Directories
 
-- `mainline/` — kernel patches, config (`configs/t510.fragment`),
-  `build-kernel.sh`, `make-boot.sh`, `export-patches.sh`, the debug initramfs
-  of bring-up stages 0/1.
-- `initramfs/init` — boots Ubuntu, rescue mode, the charging screen.
-- `overlay/` — the files of the package `t510-support` (services, udev rules,
-  settings); `desktop/` — GNOME's (`t510-desktop` and its modules, the
-  extension `a13-phone@a13`); `tools/` — programs of our own (the charging
-  screen, `speaker-sides`); `packaging/` — the
-  packages' control files and install scripts, and the builds of the
-  Ubuntu packages we patch (mutter, Settings, Snapshot, Resources, Mesa);
-  `image/` — files only the system image gets (they change on the tablet:
-  the hardware name; the first start's account setup and language
-  packs);
-  `scripts/` — packages, the apt repository, building and seeding the system
-  image, firmware, helpers.
-- `desktop/` — the GNOME desktop's files (`overlay/`) and the tablet's copy of
-  the phone port's extension (`extension/`); `updates/` — the tablet's copy of
-  the phone port's update mechanism (`phone/`) and its settings of it
-  (`overlay/`); `face/` — face unlock; `words/` — the tablet's copy of the
-  phone port's word engine for the keyboard (`phone/`, `sync-words.sh`).
-- `tools/` — our programs (`charger.c` for the initramfs) and
-  development tools (SPEEDY, ACPM, DSI, ASoC); `tools/gpu/` — GLES and GTK
-  renderer tests.
+- `camera/` — libcamera for the tablet's cameras: `build-libcamera.sh` and
+  the patches it puts on Ubuntu's libcamera (sensors, the CSIS in the simple
+  pipeline, full-size stills, tap to focus, a clean failure for want of
+  memory).
+- `configs/` — for the PC: `70-t510-console.rules` (ModemManager leaves the
+  tablet's USB console alone) and `sm-t510.pit.txt`, the tablet's partition
+  table as heimdall prints it.
+- `desktop/` — GNOME: `overlay/` (the files of `t510-desktop` and its
+  modules), `extension/` (the tablet's copy of the phone port's extension
+  `a13-phone@a13`, with `sync-extension.sh`), `a13-wallpaper-loops` (the lock
+  screen's loops), `test/`.
+- `docs/` — `maintenance.md` (versions, updates, kernel updates, releases)
+  and `userspace.md` (what each of our services and settings is for).
+- `face/` — face unlock (`t510-face`): its engine (`engine/`), the
+  service and its PAM step (`overlay/`), tests.
+- `image/` — files only the system image gets: the hardware name, the
+  speakers' channel order, the first start's account setup
+  (`t510-login-setup`) and language packs (`a13-lang-pack`).
+- `initramfs/init` — boots Ubuntu, the rescue mode, the charging screen.
+- `mainline/` — the kernel: `patches/` (on Linux 7.3, and
+  `sboot-wrapper.patch` for minimal_sboot_wrapper), `configs/`
+  (`t510.fragment` and two for debugging), `build-kernel.sh`,
+  `make-boot.sh`, `export-patches.sh`, the bring-up initramfs of stages 0
+  and 1, and [README.md](mainline/README.md).
+- `overlay/` — the files of `t510-support`: services, udev rules,
+  PipeWire and WirePlumber settings, memory and swap, apt pins, and the
+  programs `t510-audio`, `t510-firmware`, `t510-usb-disk`, `t510-greeting`,
+  `wifi-add`, `usb-gadget.sh`.
+- `packaging/` — our packages' control files and install scripts, the
+  repository's public key, and the builds of the Ubuntu packages we patch
+  (`mutter/`, `gnome-control-center/`, `gnome-snapshot/`, `resources/`,
+  `mesa/`: a `build-*.sh` and its patches).
+- `scripts/` — the packages (`make-debs.sh`), the apt repository
+  (`publish.sh`), the release (`make-release.sh`), the system image
+  (`build-image.sh` with `image-packages.txt` and `trim-services.sh`,
+  `image-from-system.sh` with `image-remove.txt`, `seed-image.sh`), the
+  firmware (`get-firmware.sh`), and helpers: `acm.py` (the USB console),
+  `tn.py` (the installer's telnet), `test-boot-image.sh`.
+- `tools/` — our programs: `charger.c` (the charging screen of the
+  initramfs), `speaker-sides.c` (in `t510-support`), `t510-still.c` (full-size
+  photos, built into our Snapshot); development tools for SPEEDY, ACPM, DSI
+  and ASoC (`*.py`), `usbregs/` (a module that dumps the USB registers), and
+  `gpu/` (GLES and GTK renderer tests).
+- `updates/` — `t510-updates`: the tablet's copy of the phone port's update
+  mechanism (`phone/`, `sync-updates.sh`) and its settings of it
+  (`overlay/`).
+- `words/` — `t510-words-ru`: the tablet's copy of the phone port's word
+  engine for the keyboard (`phone/`, `sync-words.sh`).
+- `install.sh` — the installer; `vbmeta.img` — VBMETA with verification
+  off, which `install.sh` writes.
 
 ## Thanks
 
@@ -385,17 +423,33 @@ What the version numbers mean and how updates are made:
 - [VDavid003/minimal_sboot_wrapper](https://github.com/VDavid003/minimal_sboot_wrapper) — running mainline from S-Boot.
 - Samsung and [gta3xlwifi-dev](https://github.com/gta3xlwifi-dev/android_kernel_gta3xlwifi) — the GPL kernel code the Wi-Fi (SCSC) and audio (ABOX) drivers were ported from, and where many registers were looked up.
 - Panfrost and Mesa — Mali graphics without closed drivers.
-- Claude (Anthropic) — a huge contribution to the translation: the documentation, changelog and interface strings were translated into English by Claude.
 
 ## Authors
 
 - [chelovechishee](https://github.com/chelovechishee) — author.
 - Claude (Anthropic), in Claude Code — co-author of the code, patches and
   documentation; named in the patches themselves (`Co-Authored-By`). Special
-  thanks for the huge work on the translation: the documentation, changelog
-  and interface strings were translated into English by Claude.
+  thanks for the huge work on the translation (the documentation, changelog
+  and interface strings were translated into English by Claude) and on the
+  system's graphical shell: the GNOME Shell extension that fits the desktop
+  to a touch screen — the top bar, quick settings, the on-screen keyboard,
+  the power menu, face unlock.
 
 ## License
 
-© chelovechishee. GPL-2.0 ([LICENSE](LICENSE)). Kernel patches ported from Samsung's
-kernel keep the authorship and copyright notices of the original.
+© chelovechishee. GPL-2.0-or-later ([LICENSE](LICENSE)); the kernel
+patches GPL-2.0-only, patches to other projects (mutter, Settings,
+Snapshot, Resources, libcamera, Mesa) under those projects' licences
+([REUSE.toml](REUSE.toml)); the licence texts are in `LICENSES/`. The
+drivers ported from Samsung's GPL kernel (SCSC Wi-Fi and Bluetooth, ABOX,
+COD3035X) stay GPL-2.0-only and keep Samsung's copyright and authorship
+notices. [NOTICE](NOTICE) says where they come from and lists what the
+build fetches from others (Linux, minimal_sboot_wrapper, BusyBox, the
+keyboard's word list) with their licences; our packages carry theirs in
+`/usr/share/doc/PACKAGE/copyright`.
+
+## Trademarks
+
+Ubuntu is a registered trademark of Canonical Ltd.; Samsung and Galaxy are
+trademarks of Samsung Electronics Co., Ltd. This project is not affiliated
+with, endorsed by or sponsored by Canonical or Samsung.
