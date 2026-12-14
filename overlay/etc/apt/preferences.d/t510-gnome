@@ -24,3 +24,9 @@ Pin-Priority: 1001
 Package: gnome-snapshot
 Pin: origin chelovechishee.github.io
 Pin-Priority: 1001
+
+# Our build of Resources (packaging/resources: the SoC's CPU clusters, the
+# Mali GPU, the eMMC and the SD card) stays the same way
+Package: resources
+Pin: origin chelovechishee.github.io
+Pin-Priority: 1001
