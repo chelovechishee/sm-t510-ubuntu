@@ -5,4 +5,3 @@ Comment=Brings this account's GNOME settings that Xfce wrote back to GNOME's def
 Exec=/usr/libexec/t510/gnome-from-xfce
 OnlyShowIn=GNOME;
 NoDisplay=true
-X-GNOME-Autostart-Phase=Initialization

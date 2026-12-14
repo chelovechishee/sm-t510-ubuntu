@@ -10,6 +10,17 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
+## 0.14.3 — the phone's icons and fonts (build #98)
+
+Not published yet: a test build for the owner's tablet, on top of 0.14.2.
+
+- The phone port's icons: A13, Numix Circle's round app icons with
+  Adwaita's one-colour ones; GNOME's own theme and fonts (Adwaita Sans).
+  Xubuntu's settings, still installed for Xfce, gave GNOME Greybird,
+  Xfce's icons (red "missing" marks in Settings) and Noto Sans 9.
+- The one-time reset of the settings Xfce left now runs: its autostart
+  entry carried a key the session's systemd generator refuses.
+
 ## 0.14.2 — several screens, Chrome in its tile, the settings Xfce left (build #98)
 
 Not published yet: a test build for the owner's tablet, on top of 0.14.1.
