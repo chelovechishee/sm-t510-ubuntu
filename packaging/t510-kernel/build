@@ -1,0 +1,4 @@
+# The boot image made again around the same kernel build: BUILD.N here gives
+# t510-kernel the version KERNEL+BUILD.N (scripts/make-debs.sh); a line for
+# another build is ignored. 103.1: build #103 with our own S-Boot shim.
+103.1

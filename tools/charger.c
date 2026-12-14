@@ -3,10 +3,10 @@
  *
  * S-Boot starts the kernel in its charging mode when a charger turns the
  * tablet on (or after "reboot charge", a shutdown on a charger); the boot
- * wrapper turns that into t510.boot=charge on the command line, and the
- * initramfs runs this instead of starting the system. It shows the battery
- * with its charge in per cent, turns the screen off after a while and on
- * again with a press of the power key.
+ * shim (mainline/sboot-shim) turns that into t510.boot=charge on the
+ * command line, and the initramfs runs this instead of starting the
+ * system. It shows the battery with its charge in per cent, turns the
+ * screen off after a while and on again with a press of the power key.
  *
  *   power key held for HOLD_MS   returns 0: the initramfs boots the system
  *   charger unplugged            powers the tablet off

@@ -30,9 +30,9 @@ for f in "$IMAGE" "$BOOT" "$INSTALLER"; do
 	[ -f "$f" ] || die "missing $f (README.md, \"Building\")"
 done
 newer() { find "${@:2}" -type f -newer "$1" -print -quit; }
-n=$(newer "$BOOT" "$T/initramfs")
+n=$(newer "$BOOT" "$T/initramfs" "$T/mainline/sboot-shim" "$T/tools/charger.c")
 [ -z "$n" ] || die "$BOOT is older than ${n#"$T"/}"
-n=$(newer "$INSTALLER" "$T/initramfs")
+n=$(newer "$INSTALLER" "$T/initramfs" "$T/mainline/sboot-shim" "$T/tools/charger.c")
 [ -z "$n" ] || die "$INSTALLER is older than ${n#"$T"/}"
 n=$(newer "$IMAGE" "$T/image" "$T/out/debs" "$T/scripts/image-packages.txt" \
 	"$T/scripts/image-remove.txt" "$T/scripts/trim-services.sh")

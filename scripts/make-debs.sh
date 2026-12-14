@@ -4,7 +4,9 @@
 #                         the top one of CHANGELOG.md
 #   t510-kernel           mainline/out/boot-mainline.img and t510-boot-image
 #                         (the way back to a kernel that came up); the
-#                         version is the kernel's and its build, 7.3.0+66
+#                         version is the kernel's and its build, 7.3.0+66,
+#                         or 7.3.0+66.1 for an image made again around the
+#                         same build (packaging/t510-kernel/build)
 #   t510-archive-keyring  the repository's apt source and public key
 #   t510-updates          the automatic updates, the phone port's mechanism
 #                         (updates/phone, updates/sync-updates.sh) with the
@@ -395,7 +397,7 @@ if [ "$KERNEL" = 1 ]; then
 IMAGE=$K/arch/arm64/boot/Image
 [ -f "$BOOT" ] && [ -f "$IMAGE" ] || die "no kernel build (README.md, \"Building\")"
 n=$(find "$K/.config" "$IMAGE" "$T/initramfs" "$T/tools/charger.c" \
-	"$T/mainline/patches/sboot-wrapper.patch" -newer "$BOOT" -print -quit)
+	"$T/mainline/sboot-shim" -type f -newer "$BOOT" -print -quit)
 [ -z "$n" ] || die "$BOOT is older than $n: run mainline/make-boot.sh initramfs"
 # its initramfs starts Ubuntu: make-boot.sh without an argument packs the
 # bring-up one (initramfs-phase0, stops after its report), INSTALL=1 the
@@ -423,6 +425,11 @@ KVER=$(make -s -C "$K" kernelversion)
 BUILD=$(LC_ALL=C grep -a -o '#[0-9][0-9]* SMP PREEMPT' "$IMAGE" | head -n1 | tr -dc 0-9)
 [ -n "$BUILD" ] || die "no build number (#N) in $IMAGE"
 LC_ALL=C grep -aq "#$BUILD SMP PREEMPT" "$BOOT" || die "$BOOT does not hold build #$BUILD"
+# a boot image made again around the same kernel build (another S-Boot shim
+# or initramfs) is BUILD.N: packaging/t510-kernel/build says N for that build
+PKGBUILD=$BUILD
+R=$(sed -n 's/^\([0-9][0-9.]*\)$/\1/p' "$P/t510-kernel/build" 2>/dev/null | head -n1)
+case $R in "$BUILD".[0-9]*) PKGBUILD=$R ;; esac
 S=$W/t510-kernel
 install -D -m 644 "$BOOT" "$S/usr/lib/t510/boot-mainline.img"
 install -D -m 755 "$P/t510-kernel/postinst" "$S/DEBIAN/postinst"
@@ -430,7 +437,7 @@ install -D -m 755 "$P/t510-kernel/postrm" "$S/DEBIAN/postrm"
 install -D -m 755 "$P/t510-kernel/t510-boot-image" "$S/usr/sbin/t510-boot-image"
 install -D -m 644 -t "$S/usr/lib/systemd/system" \
 	"$P/t510-kernel/t510-boot-confirm.service" "$P/t510-kernel/t510-boot-confirm.timer"
-build "$S" "$P/t510-kernel/control" -e "s/@VERSION@/$KVER+$BUILD/" \
+build "$S" "$P/t510-kernel/control" -e "s/@VERSION@/$KVER+$PKGBUILD/" \
 	-e "s/@KERNEL@/$KVER/" -e "s/@BUILD@/$BUILD/"
 fi
 

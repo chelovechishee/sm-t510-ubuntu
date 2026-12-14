@@ -4,7 +4,6 @@
 /out/
 /rootfs/
 /mainline/out/
-/mainline/minimal_sboot_wrapper/
 /gpu/mesa-*/
 __pycache__/
 # closed firmware collected by scripts/get-firmware.sh: never commit
