@@ -115,7 +115,10 @@ updates most often (see [Mesa](#mesa)).
    version changes what it says.
    With a new image (see "Version numbers"): README.md, "Building", then
    `scripts/make-release.sh`, and its files go to the release; the image
-   carries the same packages, installed. Without one, the release is the
+   carries the same packages, installed. `./install.sh --dry-run` goes
+   through the PC's part of an install with them (with
+   `T510_RELEASE_URL=file://.../out/release` and the builds moved aside, the
+   release's own files) without a tablet. Without one, the release is the
    tag and the notes only, and says which image a new install starts from.
 
 Only the files you tested get published. That is why packages are built
