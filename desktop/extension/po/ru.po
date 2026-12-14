@@ -246,6 +246,9 @@ msgstr "Питание"
 msgid "Restart"
 msgstr "Перезагрузить"
 
+msgid "Log Out"
+msgstr "Выйти"
+
 msgctxt "power menu button"
 msgid "Power Off"
 msgstr "Выключить"

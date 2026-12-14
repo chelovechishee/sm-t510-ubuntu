@@ -69,11 +69,10 @@
 // Android's keyboard window is none of this: android.js places it over its
 // app (not an app window here: no screen, no maximize, no "last window").
 //
-// The tablet (device.js; tablet council 1, #3): GNOME's windows. Nothing
-// is maximized or given a screen of its own here: mutter maximizes a window
-// that comes nearly as big as its work area (auto-maximize), smaller ones
-// float, and the header's buttons maximize and close (the tablet's gschema
-// override: edge tiling). The screens (workspaces) are GNOME's dynamic ones,
+// The tablet (device.js; tablet council 1, #3): GNOME's windows. An app's
+// window opens maximized (the owner, 12-14), once: no screen of its own and
+// no re-maximize, so one the person un-maximizes floats, and the header's
+// buttons maximize and close (the tablet's gschema override: edge tiling). The screens (workspaces) are GNOME's dynamic ones,
 // as on the phone (the owner, 12-14), but a screen holds as many windows as
 // the person puts there: a new window opens on the screen shown, also one
 // opened from the app grid, and the overview drags windows between
@@ -508,9 +507,20 @@ export class Apps {
             !(window.can_maximize() || window.allows_resize?.() || isCalls(window))))
             return;
         this._watch(window);
-        // (the tablet: mutter's auto-maximize, the screen shown)
-        if (TABLET)
+        // the tablet: an app's window opens maximized, once (the owner,
+        // 12-14); un-maximized by the person it stays so, and dialogs float
+        if (TABLET) {
+            if (window.get_compositor_private()?.visible) {
+                maximize(window);
+            } else {
+                const id = window.connect('shown', () => {
+                    window.disconnect(id);
+                    if (isAppWindow(window))
+                        maximize(window);
+                });
+            }
             return;
+        }
         // once its first size is known
         if (window.get_compositor_private()?.visible) {
             if (android)
