@@ -341,7 +341,7 @@ invisible or blurred with it. So no tablet takes Ubuntu's Mesa: every
 Ubuntu update of Mesa, a security one too, waits until we rebuild ours on
 top of it. Look for one whenever Ubuntu's updates come
 (`apt-cache policy mesa-libgallium` on the tablet lists Ubuntu's newer
-version under ours, at priority 500), and then:
+version at priority 500 above ours, the candidate at 1001), and then:
 
 1. In `packaging/mesa/build-mesa.sh`: `UBUNTU_VER` the new version;
    `SRC_SUMS` the sums of its source (the SHA-256 of the `.dsc` file in
@@ -357,14 +357,14 @@ version under ours, at priority 500), and then:
    (the pass is `src/panfrost/compiler/bifrost/bifrost_nir_lower_derivatives.c`
    and its quirk `BIFROST_NO_CLPER`). The six packages land in
    `out/mesa/debs/` with `SHA256SUMS`.
-3. Install all six on your own tablet (`sudo apt install
+3. Install them on your own tablet (`sudo apt install
    ./mesa-libgallium_*.deb ./libegl-mesa0_*.deb ./libgbm1_*.deb
-   ./libglx-mesa0_*.deb ./libgl1-mesa-dri_*.deb ./libgbm-dev_*.deb`), log
-   out and in, and check: the text of Settings, Files and the dash's
-   labels, rounded corners and shadows (GTK draws with `gl`), `glxinfo -B`
-   names Panfrost; `tools/gpu/gsk-render-all.sh` (a node scene of
-   `tools/gpu/gsk-testnodes.py`) draws with `gl` what it draws with
-   `cairo`; `tools/gpu/gles-deriv-exact.c` agrees.
+   ./libglx-mesa0_*.deb ./libgl1-mesa-dri_*.deb`, and `./libgbm-dev_*.deb`
+   where Ubuntu's is installed), log out and in, and check: the text,
+   rounded corners and shadows of GTK4 apps (Settings, Files; GTK draws
+   with `gl`), `glxinfo -B` names Panfrost; `tools/gpu/gsk-render-all.sh`
+   (a node scene of `tools/gpu/gsk-testnodes.py`) draws with `gl` what it
+   draws with `cairo`; `tools/gpu/gles-deriv-exact.c` agrees.
 4. `scripts/make-debs.sh` takes the newest build of `out/mesa/debs/`
    (`MESA_DEBS=DIR` for another directory) and makes `t510-desktop` depend
    on that version; then a z version in CHANGELOG.md and `publish.sh`, as
