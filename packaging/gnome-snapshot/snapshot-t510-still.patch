@@ -1,0 +1,120 @@
+Description: the SM-T510's photos at the sensors' full size, tap to focus turned
+ libcamera +t510.7 on the tablet has the SM-A137F port's still socket
+ (snapshot-a13-still.patch), and this package brings the tablet's copy of
+ a13-still as /usr/libexec/snapshot/t510-still (built from the port's
+ tools/t510-still.c by debian/rules). It is the developer when it is
+ there; it gets the screen's turn at the shutter (--turn DEGREES,
+ t510_picture_turn), so a photo is turned like the viewfinder's picture
+ and the video files (snapshot-t510-cameras.patch).
+ Tap to focus: the viewfinder's picture is turned with the screen, so a
+ tap is taken into the picture's own coordinates (compute_point) before
+ its content fit is undone; the bounds of the turned picture were the
+ wrong box.
+Author: SM-T510 port
+Forwarded: not-needed
+Last-Update: 2026-12-14
+---
+diff --git a/aperture/src/viewfinder.rs b/aperture/src/viewfinder.rs
+index 567d798..57745e8 100644
+--- a/aperture/src/viewfinder.rs
++++ b/aperture/src/viewfinder.rs
+@@ -118,6 +118,10 @@ fn t510_file_filter(turn: &gst::Element) -> gst::Element {
+     bin.upcast()
+ }
+ 
++/// SM-T510: the tablet's copy of a13-still, in this package; it takes the
++/// screen's turn as `--turn DEGREES`.
++const T510_STILL: &str = "/usr/libexec/snapshot/t510-still";
++
+ /// A13 port: the still socket of libcamera's soft ISP, if it is there and
+ /// so is a13-still.
+ fn a13_still_socket() -> Option<PathBuf> {
+@@ -131,6 +135,11 @@ fn a13_camera_socket() -> Option<PathBuf> {
+ }
+ 
+ fn a13_still_program() -> Option<PathBuf> {
++    // SM-T510: the package's own developer first
++    let packaged = Path::new(T510_STILL);
++    if packaged.exists() {
++        return Some(packaged.to_owned());
++    }
+     let installed = Path::new("/usr/local/bin/a13-still");
+     if installed.exists() {
+         return Some(installed.to_owned());
+@@ -198,15 +207,21 @@ async fn a13_socket_request(socket: &Path, request: &[u8]) -> Result<String, Str
+ /// runs at a lower priority (nice 10): it takes every core for a second or
+ /// two, and the viewfinder, this window and the Shell must not stutter
+ /// meanwhile. It is a process of its own: the photo is finished even when
+-/// Snapshot quits meanwhile.
+-async fn a13_develop(raw: &Path, location: &Path) -> Result<(), String> {
++/// Snapshot quits meanwhile. SM-T510: t510-still also gets the screen's
++/// turn (`turn`, clockwise degrees), as the other files have it.
++async fn a13_develop(raw: &Path, location: &Path, turn: u32) -> Result<(), String> {
+     let program = a13_still_program().ok_or("not installed")?;
+     let nice = Path::new("/usr/bin/nice");
++    let turn = turn.to_string();
+     let mut argv: Vec<&std::ffi::OsStr> = Vec::new();
+     if nice.exists() {
+         argv.extend([nice.as_os_str(), "-n".as_ref(), "10".as_ref()]);
+     }
+-    argv.extend([program.as_os_str(), raw.as_os_str(), location.as_os_str()]);
++    argv.push(program.as_os_str());
++    if program.as_path() == Path::new(T510_STILL) {
++        argv.extend(["--turn".as_ref(), std::ffi::OsStr::new(&turn)]);
++    }
++    argv.extend([raw.as_os_str(), location.as_os_str()]);
+     let process = gio::Subprocess::newv(&argv, gio::SubprocessFlags::NONE)
+         .map_err(|err| err.to_string())?;
+     process
+@@ -1038,6 +1053,8 @@ impl Viewfinder {
+     /// Whatever fails falls back to camerabin's capture.
+     async fn a13_take_still(&self, socket: &Path, location: &Path) {
+         let started = std::time::Instant::now();
++        // SM-T510: the screen's turn at the shutter
++        let turn = t510_picture_turn(self.imp().t510_turn.get(), self.imp().is_front_camera.get());
+         let raw = glib::future_with_timeout(
+             std::time::Duration::from_secs(A13_STILL_TIMEOUT),
+             a13_request_still(socket),
+@@ -1065,7 +1082,7 @@ impl Viewfinder {
+         }
+ 
+         let developing = std::time::Instant::now();
+-        match a13_develop(&raw, location).await {
++        match a13_develop(&raw, location, turn).await {
+             Ok(()) => {
+                 log::info!(
+                     "a13-still: JPEG in {} ms ({} ms from the shutter)",
+@@ -1183,17 +1200,18 @@ impl Viewfinder {
+     /// The point of the frame under a tap, (0..1, 0..1) from the top left
+     /// of the upright, unmirrored frame; None off the visible picture. This
+     /// undoes what is done to show the frame: the mirror of snapshot() for
+-    /// a front camera (the whole widget, around its width), then the
+-    /// GtkPicture's placement of the frame by its content fit (centred;
+-    /// letterboxed for contain and scale-down, cropped for cover).
++    /// a front camera (the whole widget, around its width), the turn with
++    /// the screen (SM-T510: size_allocate(); the point in the picture's own
++    /// coordinates), then the GtkPicture's placement of the frame by its
++    /// content fit (centred; letterboxed for contain and scale-down,
++    /// cropped for cover).
+     fn a13_frame_point(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+         let imp = self.imp();
+         let picture = &imp.picture;
+         let paintable = picture.paintable()?;
+ 
+-        let bounds = picture.compute_bounds(self)?;
+-        let (bx, by) = (f64::from(bounds.x()), f64::from(bounds.y()));
+-        let (bw, bh) = (f64::from(bounds.width()), f64::from(bounds.height()));
++        let (bx, by) = (0.0, 0.0);
++        let (bw, bh) = (f64::from(picture.width()), f64::from(picture.height()));
+         if bw < 1.0 || bh < 1.0 {
+             return None;
+         }
+@@ -1203,6 +1221,8 @@ impl Viewfinder {
+         } else {
+             x
+         };
++        let point = self.compute_point(picture, &graphene::Point::new(x as f32, y as f32))?;
++        let (x, y) = (f64::from(point.x()), f64::from(point.y()));
+         // only what is shown: cover crops the frame to the picture's box
+         if x < bx || y < by || x > bx + bw || y > by + bh {
+             return None;

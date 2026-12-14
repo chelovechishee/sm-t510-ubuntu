@@ -69,6 +69,19 @@ Test builds for the owner's tablet.
   card stayed in the slower high-speed mode.
 - The rear camera's picture is upright in Snapshot in portrait too; it
   was upside down there.
+- Snapshot takes photos at the sensors' full size: 8 MP (3264x2448) at
+  the back, 5 MP (2592x1944) at the front; they were frames of the
+  1280x720 viewfinder. The photo is made from the sensor's raw frame
+  with less noise and colour speckle, hot pixels removed and a light
+  sharpening, in a second or two after the shutter (a spinner on the
+  thumbnail meanwhile; the shutter is free again at once).
+- Tap to focus on the rear camera: a tap on the picture focuses there
+  and sets the exposure by that point; a square shows where, yellow when
+  sharp, red when nothing could be focused. The rear camera also keeps
+  its focus by itself when the scene changes.
+- The viewfinder runs at a steady 30 frames a second from the sensors'
+  full readout (27 before, from the binned modes) and shows the middle
+  of the frame; videos stay 1280x720 VP8.
 - Both built-in microphones record: the bottom one on the left channel,
   the back one on the right, so recordings are stereo. A headset's
   microphone replaces both.

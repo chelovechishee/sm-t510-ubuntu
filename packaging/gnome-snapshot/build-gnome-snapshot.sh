@@ -19,14 +19,17 @@
 #  - snapshot-a13-modes.patch: Photo / Video as words above the shutter,
 #    QR as a button of its own
 #  - snapshot-a13-still.patch: full-size photos and tap to focus through
-#    libcamera's still socket and a13-still (the phone's libcamera has
-#    them, the tablet's not yet: there the photo is a frame of the
+#    libcamera's still socket and a13-still (the tablet's libcamera has
+#    them since +t510.7; without the socket the photo is a frame of the
 #    viewfinder, as upstream's, and a tap does nothing); nothing waits in
 #    the window (a spinner on the thumbnail, a close hides at once)
-#  - snapshot-t510-cameras.patch: the tablet's own: the viewfinder at the
-#    sensors' binned modes (30 frames a second), VP8 in real time (no
-#    H.264 encoder here), the picture and the files turned with the
-#    screen (landscape)
+#  - snapshot-t510-cameras.patch: the tablet's own: the viewfinder at
+#    1280x720 (30 frames a second), VP8 in real time (no H.264 encoder
+#    here), the picture and the files turned with the screen (landscape)
+#  - snapshot-t510-still.patch: the tablet's own: the photo developed by
+#    /usr/libexec/snapshot/t510-still (tools/t510-still.c, built here by
+#    debian/rules; libjpeg-dev added to the build dependencies), turned
+#    with the screen; a tap to focus through the turned picture
 # The phone's snapshot-a13-no-ru-mo.patch is left out: the phone's image
 # brings its own snapshot.mo, the tablet gets it from the package: ru.po
 # (the phone's translation) replaces upstream's po/ru.po.
@@ -53,14 +56,15 @@ T=$(cd "$(dirname "$0")/../.." && pwd)
 HERE=$T/packaging/gnome-snapshot
 BASE=${BASE:-$T/dl/ubuntu-base-26.04.1-base-arm64.tar.gz}
 UBUNTU_VER=50.0-0ubuntu1
-T510REV=${T510REV:-1}
+T510REV=${T510REV:-2}
 VER=$UBUNTU_VER+t510.$T510REV
 PATCHES="snapshot-a13-names.patch
 snapshot-a13-trash.patch
 snapshot-a13-shotwell.patch
 snapshot-a13-modes.patch
 snapshot-a13-still.patch
-snapshot-t510-cameras.patch"
+snapshot-t510-cameras.patch
+snapshot-t510-still.patch"
 O=$T/out/gnome-snapshot
 POOL=http://archive.ubuntu.com/ubuntu/pool/main/g/gnome-snapshot
 SUMS="323bb12f091967124db0a2e6922c33df64630df2c5e8cc402b591782f06d50c4  gnome-snapshot_50.0.orig.tar.bz2
@@ -89,9 +93,14 @@ gnome-snapshot ($VER) resolute; urgency=medium
       snapshot-a13-still.patch: the SM-A137F port's (file names, the
       Trash, Shotwell, the modes as words, full-size stills where
       libcamera has its still socket)
-    - snapshot-t510-cameras.patch: the viewfinder at 1280x720 (the
-      sensors' binned modes, 30 frames a second), VP8 in real time, the
-      picture and the files turned with the screen
+    - snapshot-t510-cameras.patch: the viewfinder at 1280x720 (30
+      frames a second), VP8 in real time, the picture and the files
+      turned with the screen
+    - snapshot-t510-still.patch: photos at the sensors' full size,
+      developed by t510-still and turned with the screen; tap to focus
+      on the turned picture
+  * debian/t510/t510-still.c (the port's tools/t510-still.c), built into
+    /usr/libexec/snapshot/t510-still; Build-Depends: libjpeg-dev
   * po/ru.po: the SM-A137F port's Russian
 
  -- SM-T510 port <root@localhost>  $(LC_ALL=C TZ=UTC date -R)
@@ -101,7 +110,7 @@ EOF
 # Ubuntu Base in a user namespace (root inside, the user outside), the
 # build in it through qemu-user; no tests, no documentation
 unshare --map-auto --map-root-user --mount --pid --fork --kill-child \
-	env HERE="$HERE" O="$O" BASE="$BASE" R="$R" VER="$VER" UBUNTU_VER="$UBUNTU_VER" \
+	env HERE="$HERE" STILL="$T/tools/t510-still.c" O="$O" BASE="$BASE" R="$R" VER="$VER" UBUNTU_VER="$UBUNTU_VER" \
 	PATCHES="$PATCHES" ENTRY="$ENTRY" JOBS="$(nproc)" \
 	bash -euo pipefail -c '
 umask 022
@@ -135,6 +144,20 @@ for p in $PATCHES; do
 	echo "t510/$p" >> "$S/debian/patches/series"
 done
 cp "$HERE/ru.po" "$S/po/ru.po"
+# the developer of the photos, built with the package flags; its libjpeg
+# dependency comes from dh_shlibdeps
+mkdir -p "$S/debian/t510"
+cp "$STILL" "$S/debian/t510/"
+sed -i "s/^ libseccomp-dev,\$/ libseccomp-dev,\n libjpeg-dev,/" "$S/debian/control"
+grep -q "^ libjpeg-dev,\$" "$S/debian/control"
+cat >> "$S/debian/rules" <<"RULES"
+
+execute_after_dh_auto_install:
+	mkdir -p debian/gnome-snapshot/usr/libexec/snapshot
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall $(LDFLAGS) \
+		-o debian/gnome-snapshot/usr/libexec/snapshot/t510-still \
+		debian/t510/t510-still.c -ljpeg -lm -lpthread
+RULES
 { printf "%s\n\n" "$ENTRY"; cat "$S/debian/changelog"; } > "$S/debian/changelog.new"
 mv "$S/debian/changelog.new" "$S/debian/changelog"
 step "build dependencies"
