@@ -2,3 +2,4 @@
 commit 2e5ebdd32af62ef56ec0071c3d48c8f09074365f
 branch claude/lock-loop-cma
 changed no
+local device.js: the tablet's cameraApp is org.gnome.Snapshot.desktop (round 2, t510's own Snapshot build); the same line still to go to claude/tablet-shell

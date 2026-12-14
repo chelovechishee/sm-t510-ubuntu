@@ -3,7 +3,7 @@ Version: @VERSION@
 Architecture: all
 Maintainer: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
 Installed-Size: @SIZE@
-Depends: t510-support (>= @VERSION@), gdm3, gnome-shell, gnome-session, gnome-settings-daemon, gnome-control-center (>= @GCC@), gnome-control-center-data (>= @GCC@), gnome-keyring, libpam-gnome-keyring, iio-sensor-proxy, power-profiles-daemon, xdg-desktop-portal-gnome, nautilus, gnome-shell-extension-prefs, fonts-cantarell, adwaita-icon-theme, numix-icon-theme-circle, ubuntu-wallpapers, dconf-cli, libmutter-18-0 (>= @MUTTER@), gir1.2-mutter-18 (>= @MUTTER@), python3-gi, gir1.2-gstreamer-1.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-plugins-good
+Depends: t510-support (>= @VERSION@), gdm3, gnome-shell, gnome-session, gnome-settings-daemon, gnome-control-center (>= @GCC@), gnome-control-center-data (>= @GCC@), gnome-keyring, libpam-gnome-keyring, iio-sensor-proxy, power-profiles-daemon, xdg-desktop-portal-gnome, nautilus, gnome-shell-extension-prefs, fonts-cantarell, adwaita-icon-theme, numix-icon-theme-circle, ubuntu-wallpapers, dconf-cli, libmutter-18-0 (>= @MUTTER@), gir1.2-mutter-18 (>= @MUTTER@), python3-gi, gir1.2-gstreamer-1.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-plugins-good, gnome-snapshot (>= @SNAPSHOT@)
 Section: misc
 Priority: optional
 Homepage: https://github.com/chelovechishee/sm-t510-ubuntu
@@ -12,9 +12,10 @@ Description: GNOME on the Samsung Galaxy Tab A 10.1 (2019, SM-T510)
  tablet's interface on top of it: the extension a13-phone@a13 of the
  Galaxy A13 port, set up for a 10" screen in portrait and landscape
  (swipes, a lock screen with a PIN pad and its own moving backgrounds,
- the power key, ordinary windows), and Settings' pages of that port: the
- lock screen's background, face unlock (when the tablet's face service is
- installed) and the battery's use by app.
+ the power key, ordinary windows), Settings' pages of that port (the
+ lock screen's background, face unlock when the tablet's face service is
+ installed, the battery's use by app) and GNOME Snapshot built for its
+ cameras as the camera.
  Its defaults: scale 5/3, the screen off after 3 minutes, rotation by a
  button. Xfce stays installed: "sudo t510-desktop xfce" starts it again
  from the next start of the tablet.

@@ -1,0 +1,17 @@
+Package: t510-face
+Version: @VERSION@
+Architecture: arm64
+Maintainer: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: dbus, gir1.2-glib-2.0, gir1.2-gstreamer-1.0, gstreamer1.0-libcamera, gstreamer1.0-plugins-base, libc6, libgcc-s1, libopencv-calib3d410 (>= @OPENCV@), libopencv-core410 (>= @OPENCV@), libopencv-imgproc410 (>= @OPENCV@), libopencv-objdetect410 (>= @OPENCV@), libopencv-video410 (>= @OPENCV@), libstdc++6, polkitd, python3, python3-gi, t510-desktop
+Section: misc
+Priority: optional
+Homepage: https://github.com/chelovechishee/sm-t510-ubuntu
+Description: face unlock for the tablet's lock screen (a13-faced)
+ The front camera checks the face at the GNOME lock screen of the Samsung
+ Galaxy Tab A 10.1 (SM-T510): a13-faced (org.a13.Face on the system bus),
+ its OpenCV engine, the PAM step that lets a face unlock follow an accepted
+ password, the polkit rules. The two AI models (an ONNX face detector for
+ OpenCV's FaceDetectorYN and an ONNX face recognizer for FaceRecognizerSF)
+ are not part of it: the person adds them (a13-face-models). No image is
+ ever stored, only the enrolled faces' descriptions, in /var/lib/a13-face.

@@ -17,6 +17,12 @@
 #                         Ubuntu's Settings with the phone port's pages,
 #                         copied from out/gnome-control-center/
 #                         (packaging/gnome-control-center/build-gnome-control-center.sh)
+#   gnome-snapshot        Ubuntu's GNOME Snapshot (the camera) with our
+#                         patches, copied from out/gnome-snapshot/
+#                         (packaging/gnome-snapshot/build-gnome-snapshot.sh)
+#   t510-face             face unlock (face/): a13-faced and its engine,
+#                         built by packaging/t510-face/build-engine.sh into
+#                         out/t510-face/; the version is t510-support's
 # Install them on your own tablet to test them: scripts/publish.sh then
 # publishes exactly these files.
 #
@@ -34,6 +40,9 @@
 #        GCC_DEBS=DIR scripts/make-debs.sh
 #                                       our Settings debs from DIR, not
 #                                       out/gnome-control-center
+#        SNAPSHOT_DEBS=DIR scripts/make-debs.sh
+#                                       our gnome-snapshot from DIR, not
+#                                       out/gnome-snapshot
 #        scripts/make-debs.sh --check   only check that out/debs/ holds them,
 #                                       newer than their sources (the image
 #                                       builders ask)
@@ -61,10 +70,11 @@ VERSION=$(sed -n 's/^## \([0-9][0-9.]*\) .*/\1/p' "$T/CHANGELOG.md" | head -n1)
 if [ "$CHECK" = 1 ]; then
 	for p in t510-support_"$VERSION"_arm64 t510-desktop_"$VERSION"_all t510-kernel_*_arm64 t510-archive-keyring_*_all \
 		"libmutter-18-0_*+t510.*_arm64" "gir1.2-mutter-18_*+t510.*_arm64" \
-		"gnome-control-center_*+t510.*_arm64" "gnome-control-center-data_*+t510.*_all"; do
+		"gnome-control-center_*+t510.*_arm64" "gnome-control-center-data_*+t510.*_all" \
+		"gnome-snapshot_*+t510.*_arm64" t510-face_"$VERSION"_arm64; do
 		ls "$O"/$p.deb >/dev/null 2>&1 || die "no $p.deb in $O: run scripts/make-debs.sh"
 	done
-	n=$(find "$T/overlay" "$T/desktop" "$T/packaging" "$T/tools/longpress.c" \
+	n=$(find "$T/overlay" "$T/desktop" "$T/packaging" "$T/face/overlay" "$T/face/engine" "$T/tools/longpress.c" \
 		"$T/tools/nograb.c" "$T/tools/noblank.c" "$T/tools/camera.c" \
 		"$T/tools/camera-enhance.c" "$T/tools/camera-enhance.h" "$BOOT" -type f -newer "$(ls -tr "$O"/t510-*.deb | head -n1)" -print -quit)
 	[ -z "$n" ] || die "the packages in $O are older than ${n#"$T"/}: run scripts/make-debs.sh"
@@ -103,7 +113,7 @@ build() {
 
 # only our own packages: libcamera's come from camera/build-libcamera.sh
 rm -f "$O"/t510-*.deb "$O"/libmutter-18-0_*.deb "$O"/gir1.2-mutter-18_*.deb \
-	"$O"/gnome-control-center_*.deb "$O"/gnome-control-center-data_*.deb
+	"$O"/gnome-control-center_*.deb "$O"/gnome-control-center-data_*.deb "$O"/gnome-snapshot_*.deb
 mkdir -p "$O"
 
 # --- t510-support
@@ -152,6 +162,13 @@ GCCDATA=$(ls "${GCC_DEBS:-$T/out/gnome-control-center}"/gnome-control-center-dat
 GVER=$(dpkg-deb -f "$GCC" Version)
 [ "$(dpkg-deb -f "$GCCDATA" Version)" = "$GVER" ] || die "gnome-control-center and its -data differ in version"
 cp "$GCC" "$GCCDATA" "$O/"
+
+# the camera of GNOME (t510-desktop depends on our build)
+SNAPSHOT=$(ls "${SNAPSHOT_DEBS:-$T/out/gnome-snapshot}"/gnome-snapshot_*+t510.*_arm64.deb 2>/dev/null | sort -V | tail -n1)
+[ -n "$SNAPSHOT" ] ||
+	die "no gnome-snapshot in ${SNAPSHOT_DEBS:-out/gnome-snapshot}: run packaging/gnome-snapshot/build-gnome-snapshot.sh"
+SVER=$(dpkg-deb -f "$SNAPSHOT" Version)
+cp "$SNAPSHOT" "$O/"
 E=$T/desktop/extension
 [ -f "$E/a13-phone@a13/metadata.json" ] || die "no extension in desktop/extension: run desktop/sync-extension.sh"
 S=$W/t510-desktop
@@ -184,7 +201,29 @@ mkdir -p "$S/DEBIAN"
 (cd "$S" && find etc -type f | sort | sed 's|^|/|') > "$S/DEBIAN/conffiles"
 install -m 755 "$P/t510-desktop/preinst" "$P/t510-desktop/postinst" "$P/t510-desktop/prerm" \
 	"$P/t510-desktop/postrm" "$S/DEBIAN/"
-build "$S" "$P/t510-desktop/control" -e "s/@VERSION@/$VERSION/g" -e "s/@MUTTER@/$MVER/g" -e "s/@GCC@/$GVER/g"
+build "$S" "$P/t510-desktop/control" -e "s/@VERSION@/$VERSION/g" -e "s/@MUTTER@/$MVER/g" \
+	-e "s/@GCC@/$GVER/g" -e "s/@SNAPSHOT@/$SVER/g"
+
+# --- t510-face: face unlock (face/overlay, the engine of build-engine.sh)
+F=$T/out/t510-face
+[ -f "$F/a13-face-engine" ] && [ -f "$F/OPENCV" ] &&
+	[ -z "$(find "$T/face/engine" -type f -newer "$F/a13-face-engine" -print -quit)" ] ||
+	die "no a13-face-engine in out/t510-face, or older than face/engine: run packaging/t510-face/build-engine.sh"
+S=$W/t510-face
+mkdir -p "$S"
+cp -a "$T/face/overlay/." "$S/"
+find "$S" -name __pycache__ -prune -exec rm -rf {} +
+install -m 755 "$F/a13-face-engine" "$S/usr/lib/a13-face/"
+install -D -m 644 "$T/face/engine/README.models" "$S/usr/share/doc/t510-face/README.models"
+find "$S" -type d -exec chmod 755 {} +
+find "$S" -type f -exec chmod 644 {} +
+chmod 755 "$S"/usr/lib/a13-face/{a13faced.py,a13-face-models,a13-face-pin,a13-face-engine}
+python3 -m py_compile "$S"/usr/lib/a13-face/*.py && find "$S" -name __pycache__ -prune -exec rm -rf {} + ||
+	die "face/overlay: a13-faced does not compile"
+mkdir -p "$S/DEBIAN"
+echo /etc/a13-face.conf > "$S/DEBIAN/conffiles"
+install -m 755 "$P/t510-face/postinst" "$P/t510-face/prerm" "$P/t510-face/postrm" "$S/DEBIAN/"
+build "$S" "$P/t510-face/control" -e "s/@VERSION@/$VERSION/g" -e "s/@OPENCV@/$(cat "$F/OPENCV")/g"
 
 # --- t510-kernel: the boot image of the kernel tree as it is built now
 if [ "$KERNEL" = 1 ]; then

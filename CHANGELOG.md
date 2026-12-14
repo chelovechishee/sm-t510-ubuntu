@@ -12,6 +12,8 @@ y a large feature update, z security and bug fixes
 
 ## Unreleased (round 2)
 
+Test builds for the owner's tablet, still as 0.14.x.
+
 - Settings carries the phone port's pages (gnome-control-center
   1:50.3-0ubuntu0.3+t510.1, our build of Ubuntu's, pinned like mutter):
   the lock screen's background (the tablet's own loops, the person's own
@@ -35,6 +37,20 @@ y a large feature update, z security and bug fixes
 - The lock screen reads its loop a frame at a time: a 39 MB loop no
   longer needs another 39 MB while it is loaded after the screen wakes
   (the extension from the phone port's claude/lock-loop-cma).
+- The camera in GNOME is GNOME Snapshot, built for the tablet
+  (gnome-snapshot +t510.1, packaging/gnome-snapshot): the phone port's
+  patches (file names, Delete to the Trash, the modes as words) and the
+  tablet's own: the viewfinder at 1280x720 from the sensors' binned modes
+  (30 frames a second; larger ones ran at about 12), VP8 video in real
+  time (there is no H.264 encoder), and the picture and the files turned
+  with the screen in landscape. Its Russian is the phone's. The dock and
+  the bottom bar's camera mark open it; t510-camera stays Xfce's.
+- Face unlock: a new package t510-face, the phone port's a13-faced with the
+  tablet's front camera (the S5K5E9 at 640x480, 30 frames a second), its
+  engine built for the tablet's cores, and the accelerometer's hint for
+  the turn of the face. It adds its step to the login and lock screens'
+  PAM (gdm-password) and takes it out again when removed. The two models
+  are the person's own: a13-face-models adds them.
 
 ## 0.14.4 — the wallpapers and a tidier app grid (build #100)
 
