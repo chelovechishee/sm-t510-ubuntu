@@ -311,8 +311,8 @@ CONFIG_THERMAL_GOV_STEP_WISE=y
 CONFIG_CPU_THERMAL=y
 CONFIG_CPU_FREQ_THERMAL=y
 CONFIG_EXYNOS7885_THERMAL=y
-# The thermistors on the general purpose ADC: battery (the charger's
-# temperature policy), SoC, "PA", board
+# The general purpose ADC: the thermistors, battery (the charger's
+# temperature policy), SoC and board; the headset jack's contacts
 CONFIG_EXYNOS_ADC=y
 CONFIG_GENERIC_ADC_THERMAL=y
 

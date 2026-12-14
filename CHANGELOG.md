@@ -10,7 +10,7 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
-## 0.15.0 — modules, and updates as on the phone (build #100)
+## 0.15.0 — modules, and updates as on the phone (build #102)
 
 Test builds for the owner's tablet.
 
@@ -28,6 +28,43 @@ Test builds for the owner's tablet.
   a new install takes them once the first time it is online
   (a13-first-update, in place of t510-update.service). The update
   notifier no longer starts with GNOME (32 MB) and nothing pops up.
+- The internal storage is faster: the kernel runs the eMMC in the mode
+  Android uses (HS400; before, HS200).
+- A microSD card runs at its UHS speed when the card can; before, every
+  card stayed in the slower high-speed mode.
+- The rear camera's picture is upright in Snapshot in portrait too; it
+  was upside down there.
+- Both built-in microphones record: the bottom one on the left channel,
+  the back one on the right, so recordings are stereo. A headset's
+  microphone replaces both.
+- The clock can wake the tablet: an alarm (`rtcwake`, or an app that
+  sets the clock's wake alarm) wakes it from sleep.
+- After a short dip of the battery's power the tablet starts again by
+  itself and keeps the time, as under Android.
+- The headset jack works: headphones and headsets are detected when
+  plugged in, the sound and the microphone switch to them and back when
+  they are pulled out, and a headset's buttons work (play/pause, voice
+  command, volume up and down).
+- Charging follows Samsung's policy: up to 4.30 V, less current and a
+  lower voltage when the battery is cool or warm, none below 0 or above
+  50 °C. A USB-C charger that offers 3 A now charges at 2 A instead of
+  0.5 A, and Power › «Preserve battery health» works.
+- A new kernel that misbehaves can be undone: `sudo t510-boot-image
+  rollback` writes back the last kernel that came up (the package keeps
+  it), then restart.
+
+Builds: #98 (energy-aware scheduling and utilization clamping, AppArmor,
+Landlock and Yama as in Ubuntu's kernels, the accelerometer's mount
+matrix), #99 (the general purpose ADC and the thermistors as thermal
+zones, the charging policy, the Type-C current, the charge thresholds,
+the hardware watchdog, the RTC in sysfs, the Wi-Fi country command; the
+power supplies stayed empty), #100 (the power supplies without a probe
+cycle; t510-boot-image confirms a boot only with the battery and the
+charger), #101 (a test build: HS400, UHS-I, the rear camera's rotation of
+270, no "PA" thermal zone: that thermistor is not fitted), #102 (#101 with
+the PMIC's interrupt, the RTC's wake alarm and SMPL, the headset jack and
+its buttons; patches 0065-0075). The jack's own test builds were compiled
+in a copy of the tree and are not listed.
 
 ## 0.14.7 — Resources for the tablet's chip (build #100)
 
