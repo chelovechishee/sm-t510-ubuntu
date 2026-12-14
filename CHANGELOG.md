@@ -23,6 +23,8 @@ Test builds for the owner's tablet, still as 0.14.x.
   once (gnome-from-xfce, step 2).
 - The pointer is hidden while the screen is touched (the extension's
   pointer.js).
+- Resources (GNOME's system monitor, as on the phone) comes with the
+  desktop.
 
 - Settings carries the phone port's pages (gnome-control-center
   1:50.3-0ubuntu0.3+t510.1, our build of Ubuntu's, pinned like mutter):
