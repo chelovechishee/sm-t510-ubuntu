@@ -70,11 +70,11 @@ phone port's, reworked for a tablet). The system is English; Settings ›
 Keyboard adds layouts (the image has those chosen at install).
 
 **The top bar.** On the left the clock with the date, a dot for each app
-with unread notifications, and a chip with the chip's temperature and the
-processor's load (amber from 60 °, red from 75 °). On the right the status
+with unread notifications, and the processor's temperature and load
+(amber from 60 °, red from 75 °). On the right the status
 icons and the battery in per cent. A tap or a pull down on the left half
 opens the notifications and the calendar, on the right half the quick
-settings. A tap on the chip opens a panel with the temperatures, memory,
+settings. A tap on the temperature opens a panel with the temperatures, memory,
 each core's load, the GPU's load and the apps using it.
 
 **The quick settings:** Wi-Fi, Bluetooth, dark style (it also changes by
@@ -109,9 +109,9 @@ English as the layout is, and corrects a mistyped word at the space
 learns only word counts, kept in `~/.local/share/a13-words/learned.txt`.
 In landscape it is split into two halves for the thumbs; the square key
 between them joins them, and the one at the start of the suggestions' row
-splits them again. Tap the language key to switch the layout; hold a key for its
-variants; hold the space bar for Select All, Copy, Paste and the cursor
-keys.
+splits them again. Tap the language key to switch the layout; hold a key
+for its variants; hold the space bar for Select All, Copy, Paste and the
+cursor keys.
 
 **The power key:**
 
