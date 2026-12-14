@@ -10,6 +10,18 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
+## 0.14.7 — Resources for the tablet's chip (build #100)
+
+Test builds for the owner's tablet, still as 0.14.x.
+
+- Resources is our build of Ubuntu's (1.10.2-0ubuntu3.1+t510.1,
+  packaging/resources, pinned like mutter): the CPU's both clusters
+  ("6× Cortex-A53 + 2× Cortex-A73", 8 cores, the top clock), only the
+  real GPU (not the display controller), the Mali by name with its clock
+  (now / top) and its temperature, the apps' GPU memory (and their GPU
+  time while the top bar's panel has Panfrost's profiling on), the
+  eMMC's and the SD card's models, the SD card as such.
+
 ## 0.14.6 — no arrow on the lock screen, the GPU in the stats (build #100)
 
 Test builds for the owner's tablet, still as 0.14.x.
