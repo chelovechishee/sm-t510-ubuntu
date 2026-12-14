@@ -10,6 +10,23 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
+## 0.14.6 — no arrow on the lock screen, the GPU in the stats (build #100)
+
+Test builds for the owner's tablet, still as 0.14.x.
+
+- No arrow left on the lock screen: mutter 50.1-0ubuntu2.6+t510.2 shows
+  nothing for a hidden pointer along every path to the cursor renderer
+  (cursor-renderer-Show-nothing-for-a-hidden-pointer.patch, the phone
+  port's); the extension also clears one left by an older mutter after
+  a lock, an unlock, a turn and the screen's waking.
+- Resources (GNOME's system monitor, as on the phone) comes with the
+  desktop, and reads every 2 s instead of every second (a lighter
+  redraw on the tablet's GPU).
+- The top bar's stats panel: the GPU's load and the apps on it (the
+  phone port's root helper a13-gpu-top, which now finds the GPU by its
+  driver, comes with the desktop), and the GPU's own temperature
+  (gpu-thermal) next to its frequency.
+
 ## 0.14.5 — the phone's Settings pages, camera and face unlock (build #100)
 
 Test builds for the owner's tablet, still as 0.14.x.
@@ -23,13 +40,6 @@ Test builds for the owner's tablet, still as 0.14.x.
   once (gnome-from-xfce, step 2).
 - The pointer is hidden while the screen is touched (the extension's
   pointer.js).
-- Resources (GNOME's system monitor, as on the phone) comes with the
-  desktop.
-- The top bar's stats panel: the GPU's load and the apps on it (the
-  phone port's root helper a13-gpu-top, which now finds the GPU by its
-  driver, comes with the desktop), and the GPU's own temperature
-  (gpu-thermal) next to its frequency.
-
 - Settings carries the phone port's pages (gnome-control-center
   1:50.3-0ubuntu0.3+t510.1, our build of Ubuntu's, pinned like mutter):
   the lock screen's background (the tablet's own loops, the person's own

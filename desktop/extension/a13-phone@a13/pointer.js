@@ -28,7 +28,20 @@
 // mouse moves: a touchscreen is there); from then on mutter's own rule
 // applies (hidden on a touch, shown when the mouse moves). Without a
 // touchscreen (a PC) touch mode is never on and nothing changes.
+//
+// A hidden pointer could still leave an arrow (the tablet's lock screen,
+// at the start position): mutter's cursor renderer is updated along paths
+// that do not ask whether the pointer is hidden (handing the renderer back
+// to the pointer, a forced update; fixed in our libmutter, pkg/mutter/
+// cursor-renderer-Show-nothing-for-a-hidden-pointer.patch), and a touch
+// does not correct it, as the pointer is already hidden. Until every
+// device runs that libmutter, after a lock or unlock, a change of the
+// monitors and the screen coming on, the extension shows the pointer and
+// hides it again within one call (no frame is painted between): the hide
+// goes through mutter's checked path and clears whatever the renderer
+// showed.
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
@@ -40,7 +53,38 @@ export class TouchPointer {
         this._seat.connectObject(
             'notify::touch-mode', () => this._sync(),
             'device-added', (_seat, device) => this._added(device), this);
+        Main.sessionMode.connectObject('updated', () => this._queueRefresh(), this);
+        Main.layoutManager.connectObject('monitors-changed', () => this._queueRefresh(), this);
+        global.backend.get_monitor_manager().connectObject(
+            'power-save-mode-changed', () => this._queueRefresh(), this);
+        this._refreshId = 0;
         this._sync();
+        this._queueRefresh();
+    }
+
+    _queueRefresh() {
+        // (after the shell's own handlers of the same change)
+        if (this._refreshId)
+            return;
+        this._refreshId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._refreshId = 0;
+            this._refresh();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _refresh() {
+        if (!this._inhibited)
+            return;
+        // lift every inhibitor (ours, the lock screen's, mutter's own for
+        // touch) until the pointer shows, then put them all back
+        let lifted = 0;
+        while (!this._tracker.get_pointer_visible() && lifted < 32) {
+            this._tracker.uninhibit_cursor_visibility();
+            lifted++;
+        }
+        while (lifted-- > 0)
+            this._tracker.inhibit_cursor_visibility();
     }
 
     _sync() {
@@ -76,7 +120,13 @@ export class TouchPointer {
     }
 
     destroy() {
+        if (this._refreshId)
+            GLib.source_remove(this._refreshId);
+        this._refreshId = 0;
         this._seat.disconnectObject(this);
+        Main.sessionMode.disconnectObject(this);
+        Main.layoutManager.disconnectObject(this);
+        global.backend.get_monitor_manager().disconnectObject(this);
         if (this._inhibited) {
             this._tracker.uninhibit_cursor_visibility();
             this._inhibited = false;

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Ubuntu's mutter with two fixes for the tablet's GNOME session, built for
+# Ubuntu's mutter with three fixes for the tablet's GNOME session, built for
 # arm64 on the PC without root. The packages go to our apt repository with
 # the version Ubuntu's + "+t510.N", so apt prefers them to the archive's of
 # the same Ubuntu version (overlay/etc/apt/preferences.d/t510-mutter keeps
@@ -16,7 +16,12 @@
 #    popup with no room on either side of its parent (a submenu of a wide
 #    menu on a narrow screen) got a garbage position and closed at once;
 #    it is slid back onto the screen instead.
-# Both come from the SM-A137F (phone) port of the same author, where they
+#  - cursor-renderer-Show-nothing-for-a-hidden-pointer.patch: on a
+#    touch-only screen an arrow stayed at the pointer's start position
+#    (the lock screen too), though the pointer was hidden: the renderer
+#    was handed the sprite's cursor along a path that did not ask whether
+#    the pointer is shown.
+# All come from the SM-A137F (phone) port of the same author, where they
 # run since 2026-11-27.
 #
 #   packaging/mutter/build-libmutter.sh
@@ -49,10 +54,11 @@ T=$(cd "$(dirname "$0")/../.." && pwd)
 HERE=$T/packaging/mutter
 BASE=${BASE:-$T/dl/ubuntu-base-26.04.1-base-arm64.tar.gz}
 UBUNTU_VER=50.1-0ubuntu2.6
-T510REV=${T510REV:-1}
+T510REV=${T510REV:-2}
 VER=$UBUNTU_VER+t510.$T510REV
 PATCHES="wayland-touch-Do-not-crash-on-empty-focus-surface.patch
-constraints-Keep-popups-that-fit-nowhere-on-the-work-area.patch"
+constraints-Keep-popups-that-fit-nowhere-on-the-work-area.patch
+cursor-renderer-Show-nothing-for-a-hidden-pointer.patch"
 O=$T/out/mutter
 POOL=http://archive.ubuntu.com/ubuntu/pool/main/m/mutter
 SUMS="9344502ce473f788795f26b45f8b8ff53c0a36b867470d705a11a3ee0911021e  mutter_50.1.orig.tar.xz
@@ -82,6 +88,9 @@ mutter ($VER) resolute; urgency=medium
     - constraints-Keep-popups-that-fit-nowhere-on-the-work-area.patch: a
       popup with no room on either side of its parent is slid onto the
       work area instead of getting a garbage position and being dismissed
+    - cursor-renderer-Show-nothing-for-a-hidden-pointer.patch: no arrow
+      left on a touch-only screen (the lock screen) while the pointer is
+      hidden
 
  -- SM-T510 port <root@localhost>  $(LC_ALL=C TZ=UTC date -R)
 EOF
