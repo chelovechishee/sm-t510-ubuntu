@@ -1,0 +1,45 @@
+# PROPOSAL, not built and not in t510.fragment (2026-12-14): hwmon for the
+# system monitors. Try it with
+#   EXTRA_FRAGMENTS=mainline/configs/proposal-hwmon.fragment mainline/build-kernel.sh
+#
+# Why it was looked at: the tablet's kernel (#100) has "# CONFIG_HWMON is
+# not set", so there is no /sys/class/hwmon at all (the phone's kernel has
+# none either). GNOME's Resources (1.10.2) and the top bar's stats panel
+# showed gaps on the tablet.
+#
+# What it gives Resources: nothing. Resources 1.10.2 reads hwmon only
+# - for the CPU's temperature from hwmons named zenpower, coretemp or
+#   k10temp (x86 only); its fallback, the thermal zone of type
+#   "cpu-thermal", already works on the tablet (src/utils/cpu.rs);
+# - for a GPU's temperature, power and clocks from
+#   /sys/class/drm/cardN/device/hwmon/hwmon?/ (temp1_input, freq1_input,
+#   power1_*): a hwmon whose parent is the GPU's own device, which
+#   Panfrost never registers. A thermal zone's hwmon hangs under the zone
+#   (/sys/class/thermal/thermal_zoneN/hwmonM), not under 11500000.gpu, so
+#   THERMAL_HWMON cannot fill it either.
+# Resources has no Panfrost or devfreq support at all (its GPU tab reads
+# gpu_busy_percent, amdgpu's, and its per-process GPU columns parse the
+# fdinfo of amdgpu, i915, v3d, xe and nvidia only): no kernel option fills
+# its GPU tab or GPU columns. The top bar's panel reads thermal zones,
+# devfreq and fdinfo directly and needs no hwmon either.
+#
+# What it gives otherwise (lm-sensors' "sensors", GNOME Shell extensions
+# that read hwmon): the expected sysfs with the lines below:
+#   /sys/class/hwmon/hwmonN/name = battery_thermal, ap_thermal,
+#     pa_thermal, board_thermal (temp1_input, m°C): the four
+#     generic-adc-thermal zones, whose driver adds a hwmon itself
+#     (thermal-generic-adc.c devm_thermal_add_hwmon_sysfs);
+#   name = s2mu005_fuel_gauge: with POWER_SUPPLY_HWMON the power supply's
+#     own (temp1_input, in0_input, curr1_input ...); its thermal zone then
+#     adds none (power_supply_core.c: no_hwmon = POWER_SUPPLY_HWMON);
+#   no hwmon for cpu-thermal and gpu-thermal: DT zones are registered
+#     with no_hwmon = true (thermal_of.c thermal_of_parameters_init) and
+#     exynos7885_tmu.c does not call devm_thermal_add_hwmon_sysfs; a
+#     two-line patch there would add cpu_thermal and gpu_thermal (still
+#     not under the GPU's device: Resources would not use them).
+# Cost: a few tens of KB of kernel, nothing at run time until read.
+# Recommendation: optional, low value; not needed for Resources or the
+# panel. The phone's kernel the same.
+CONFIG_HWMON=y
+CONFIG_THERMAL_HWMON=y
+CONFIG_POWER_SUPPLY_HWMON=y
