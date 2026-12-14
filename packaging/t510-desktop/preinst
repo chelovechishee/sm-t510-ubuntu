@@ -1,0 +1,14 @@
+#!/bin/sh
+# t510-desktop: before its files are unpacked
+set -e
+
+# Chrome's start (/opt/google/chrome/google-chrome) is the package's; the
+# wrapper of Google is moved aside to google-chrome.real, now if Chrome is
+# installed, else when it is installed later (dpkg follows the diversion)
+case $1 in
+install|upgrade)
+	dpkg-divert --package t510-desktop --add --rename \
+		--divert /opt/google/chrome/google-chrome.real /opt/google/chrome/google-chrome >/dev/null
+	;;
+esac
+exit 0

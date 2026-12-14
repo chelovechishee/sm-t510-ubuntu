@@ -1,0 +1,12 @@
+#!/bin/sh
+# t510-desktop: after its files are gone
+set -e
+
+# Google's wrapper of Chrome back in its place (preinst)
+case $1 in
+remove|abort-install|disappear)
+	dpkg-divert --package t510-desktop --remove --rename \
+		--divert /opt/google/chrome/google-chrome.real /opt/google/chrome/google-chrome >/dev/null
+	;;
+esac
+exit 0

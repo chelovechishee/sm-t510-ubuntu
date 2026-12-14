@@ -36,15 +36,27 @@ screen-keyboard-enabled=true
 [org.gnome.mutter]
 experimental-features=['scale-monitor-framebuffer', 'xwayland-native-scaling']
 # ordinary windows (COUNCIL-T1 3): big ones maximized by mutter, small ones
-# float in the middle, edge tiling to halves in landscape, ONE workspace so
-# that no window gets lost on another
+# float in the middle, edge tiling to halves in landscape. Several screens
+# (workspaces) as on the phone (the owner, 12-14): GNOME's dynamic ones, an
+# empty one always at the end; the swipe along the bottom edge slides
+# between them, a new window opens on the screen shown, the overview drags
+# windows from one to another
 auto-maximize=true
 center-new-windows=true
 edge-tiling=true
-dynamic-workspaces=false
+dynamic-workspaces=true
+
+# A maximized or tiled window comes loose when its header is dragged
+# 6 x drag-threshold (mutter): GNOME's 8 is 48 pt = 9 mm here, a long pull
+# for a finger (the owner, 12-14); 5 is 30 pt = 5.7 mm. The same value is
+# where GTK and the Shell start a drag and drop (5 pt = 0.9 mm, the
+# overview's window drags among them) and the width of the edge-tiling zone
+# at the screen's sides (30 pt). The key is the mouse's, but it is the one
+# drag threshold of GNOME, touch included
+[org.gnome.desktop.peripherals.mouse]
+drag-threshold=5
 
 [org.gnome.desktop.wm.preferences]
-num-workspaces=1
 # maximize and close on the right; a double tap on a header maximizes
 button-layout='appmenu:maximize,close'
 action-double-click-titlebar='toggle-maximize'

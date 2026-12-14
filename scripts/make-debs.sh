@@ -155,10 +155,11 @@ glib-compile-schemas --dry-run "$S/usr/share/glib-2.0/schemas" ||
 	die "desktop: the schemas or overrides do not compile"
 find "$S" -type d -exec chmod 755 {} +
 find "$S" -type f -exec chmod 644 {} +
-chmod 755 "$S/usr/sbin/t510-desktop"
+chmod 755 "$S/usr/sbin/t510-desktop" "$S/opt/google/chrome/google-chrome"
 mkdir -p "$S/DEBIAN"
 (cd "$S" && find etc -type f | sort | sed 's|^|/|') > "$S/DEBIAN/conffiles"
-install -m 755 "$P/t510-desktop/postinst" "$P/t510-desktop/prerm" "$S/DEBIAN/"
+install -m 755 "$P/t510-desktop/preinst" "$P/t510-desktop/postinst" "$P/t510-desktop/prerm" \
+	"$P/t510-desktop/postrm" "$S/DEBIAN/"
 build "$S" "$P/t510-desktop/control" -e "s/@VERSION@/$VERSION/g" -e "s/@MUTTER@/$MVER/g"
 
 # --- t510-kernel: the boot image of the kernel tree as it is built now
