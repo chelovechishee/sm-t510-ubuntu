@@ -11,7 +11,12 @@ OLD=$(realpath "$1") NEW=$(realpath "$2")
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 export T510_BOOT_DEV=$W/boot T510_BOOT_STATE=$W/state \
-	T510_PROC_VERSION=$W/version T510_BOOT_ATTEMPT=$W/boot-attempt
+	T510_PROC_VERSION=$W/version T510_BOOT_ATTEMPT=$W/boot-attempt \
+	T510_POWER_SUPPLY=$W/power_supply
+# the battery and the charger, as the kernels bring them up
+mkdir -p "$W/power_supply/s2mu005-fuel-gauge" "$W/power_supply/s2mu005-charger"
+echo Battery > "$W/power_supply/s2mu005-fuel-gauge/type"
+echo USB > "$W/power_supply/s2mu005-charger/type"
 
 banner() { LC_ALL=C grep -a -o 'Linux version [ -~]*#[0-9][0-9]* SMP PREEMPT [ -~]*' "$1" | head -n1; }
 holds() { cmp -s -n "$(stat -c %s "$1")" "$1" "$T510_BOOT_DEV"; }
@@ -47,6 +52,26 @@ out=$(run mark-ok)
 [[ $out == *"has not come up"* ]] && cmp -s "$W/state/boot-good.img" "$OLD" || no "mark-ok, not up: $out"
 ok "mark-ok during a boot that has not come up confirms nothing"
 rm "$W/boot-attempt"
+mv "$W/power_supply" "$W/power_supply.up"
+mkdir "$W/power_supply"
+out=$(run mark-ok)
+[[ $out == *"no battery, no charger"*"not confirmed"* ]] && cmp -s "$W/state/boot-good.img" "$OLD" ||
+	no "mark-ok, no power supplies: $out"
+ok "mark-ok of a boot without battery and charger confirms nothing"
+mkdir "$W/power_supply/s2mm005" && echo USB > "$W/power_supply/s2mm005/type"
+cp -r "$W/power_supply.up/s2mu005-fuel-gauge" "$W/power_supply/"
+out=$(run mark-ok)
+[[ $out == *"no charger"*"not confirmed"* && $out != *"no battery"* ]] &&
+	cmp -s "$W/state/boot-good.img" "$OLD" || no "mark-ok, no charger: $out"
+ok "mark-ok of a boot without the charger (the USB-C supply is none) confirms nothing"
+rm -r "$W/power_supply/s2mu005-fuel-gauge"
+cp -r "$W/power_supply.up/s2mu005-charger" "$W/power_supply/"
+out=$(run mark-ok)
+[[ $out == *"no battery"*"not confirmed"* ]] && cmp -s "$W/state/boot-good.img" "$OLD" ||
+	no "mark-ok, no battery: $out"
+ok "mark-ok of a boot without the battery confirms nothing"
+rm -r "$W/power_supply"
+mv "$W/power_supply.up" "$W/power_supply"
 out=$(run mark-ok)
 [[ $out == *"came up: kept as"* ]] && cmp -s "$W/state/boot-good.img" "$NEW" || no "mark-ok, up: $out"
 ok "mark-ok after the boot came up keeps BOOT as good"

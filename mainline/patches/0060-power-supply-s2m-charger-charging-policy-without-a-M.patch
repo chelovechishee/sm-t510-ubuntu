@@ -1,17 +1,24 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 60/65] power: supply: s2m-charger: charging policy without a
+Subject: [PATCH 60/64] power: supply: s2m-charger: charging policy without a
  MUIC node
 
 Without a MUIC node the driver set the currents from BC1.2 and nothing
 else. A charging policy now runs on the cable events, on changes of the
-battery and every 30 s while VBUS is there, after the vendor kernel of
-the Galaxy Tab A 10.1 2019:
+battery and of the CC controller and every 30 s while VBUS is there,
+after the vendor kernel of the Galaxy Tab A 10.1 2019:
 
-- Rp: the CC controller listed in power-supplies reports the source's
-  Rp current (current_max); the larger of it and BC1.2 wins: 3.0 A
-  gives 2000 mA input and 2300 mA charge, 1.5 A 1500/1500.
-- Temperature of the battery we supply (its temp, else temp_ambient)
+- Rp: the CC controller reports the source's Rp current (current_max);
+  the larger of it and BC1.2 wins: 3.0 A gives 2000 mA input and
+  2300 mA charge, 1.5 A 1500/1500. The CC controller takes its VBUS
+  from our otg-vbus regulator, so a power-supplies link from us to it
+  would make each wait for the other (fw_devlink holds both): without
+  power-supplies in the DT it is read by its name, "s2mm005", each time
+  and never waited for; without it BC1.2 alone sets the current.
+- The battery we supply: power-supplies in the DT, else the gauge of
+  this PMIC by name (supplied_to "s2mu005-fuel-gauge"), so that the
+  gauge does not wait for the charger either.
+- Temperature of that battery (its temp, else temp_ambient)
   against monitored-battery's operating-range-celsius and alert-celsius:
   off outside the range (back 5 degC inside); above the high alert
   0.3 C and 4.15 V (back 2 degC below); below the low alert 0.2 C (back
@@ -37,11 +44,11 @@ the Galaxy Tab A 10.1 2019:
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- drivers/power/supply/s2m-charger.c | 604 +++++++++++++++++++++++++++--
- 1 file changed, 580 insertions(+), 24 deletions(-)
+ drivers/power/supply/s2m-charger.c | 650 +++++++++++++++++++++++++++--
+ 1 file changed, 626 insertions(+), 24 deletions(-)
 
 diff --git a/drivers/power/supply/s2m-charger.c b/drivers/power/supply/s2m-charger.c
-index dd30e9b1a..0624e9ac9 100644
+index dd30e9b1a..730e12440 100644
 --- a/drivers/power/supply/s2m-charger.c
 +++ b/drivers/power/supply/s2m-charger.c
 @@ -10,9 +10,12 @@
@@ -74,7 +81,7 @@ index dd30e9b1a..0624e9ac9 100644
  struct s2m_chgr {
  	struct device *dev;
  	struct regmap *regmap;
-@@ -32,12 +45,66 @@ struct s2m_chgr {
+@@ -32,12 +45,69 @@ struct s2m_chgr {
  	/* without a MUIC node: BC1.2 result read by this driver */
  	struct delayed_work detect_work;
  	int usb_type;
@@ -117,6 +124,9 @@ index dd30e9b1a..0624e9ac9 100644
  #define S2MU005_REG_CHGR_OTG_OCP_DEB	0x88
  #define S2MU005_CHGR_OTG_OCP_DEB	GENMASK(3, 2)
  
++/* the USB-C CC controller's power supply, without a MUIC node */
++#define S2MU005_CC_PSY			"s2mm005"
++
 +/* CTRL1: input voltage regulation (MIVR) 4.2 V + 0.1 V steps */
 +#define S2MU005_CHGR_VIN_DROP_4P4V	2
 +/* CTRL12: input voltage regulation on */
@@ -141,7 +151,7 @@ index dd30e9b1a..0624e9ac9 100644
  static int s2mu005_chgr_get_online(struct s2m_chgr *priv, int *value)
  {
  	u32 val;
-@@ -49,7 +116,9 @@ static int s2mu005_chgr_get_online(struct s2m_chgr *priv, int *value)
+@@ -49,7 +119,9 @@ static int s2mu005_chgr_get_online(struct s2m_chgr *priv, int *value)
  		return ret;
  	}
  
@@ -152,7 +162,7 @@ index dd30e9b1a..0624e9ac9 100644
  
  	return 0;
  }
-@@ -107,6 +176,12 @@ static int s2mu005_chgr_get_property(struct power_supply *psy,
+@@ -107,6 +179,12 @@ static int s2mu005_chgr_get_property(struct power_supply *psy,
  			return ret;
  		val->intval = (3900 + 10 * FIELD_GET(S2MU005_CHGR_VF_VBAT, reg)) * 1000;
  		break;
@@ -165,7 +175,7 @@ index dd30e9b1a..0624e9ac9 100644
  	default:
  		return -EINVAL;
  	}
-@@ -248,53 +323,394 @@ static void s2mu005_chgr_extcon_work(struct work_struct *work)
+@@ -248,53 +326,421 @@ static void s2mu005_chgr_extcon_work(struct work_struct *work)
   * 10.1 2019) have no MUIC node: the MUIC still runs BC1.2 detection on its
   * own, so read its result on VBUS/attach/detach and set the input and charge
   * currents the vendor kernel uses for that cable. The bootloader leaves the
@@ -241,26 +251,30 @@ index dd30e9b1a..0624e9ac9 100644
 +}
 +
 +struct s2mu005_battery_search {
-+	const char *charger;
++	struct power_supply *charger;
 +	const char *battery;
 +};
 +
 +static int s2mu005_find_battery(struct power_supply *psy, void *data)
 +{
 +	struct s2mu005_battery_search *search = data;
++	struct power_supply *chgr = search->charger;
++	bool found = false;
 +	int i;
 +
 +	if (psy->desc->type != POWER_SUPPLY_TYPE_BATTERY)
 +		return 0;
 +
-+	for (i = 0; i < psy->num_supplies; i++) {
-+		if (!strcmp(psy->supplied_from[i], search->charger)) {
-+			search->battery = psy->desc->name;
-+			return 1;
-+		}
-+	}
++	/* it names us as its supplier, or we name it as ours to supply */
++	for (i = 0; i < psy->num_supplies && !found; i++)
++		found = !strcmp(psy->supplied_from[i], chgr->desc->name);
++	for (i = 0; i < chgr->num_supplicants && !found; i++)
++		found = !strcmp(chgr->supplied_to[i], psy->desc->name);
++	if (!found)
++		return 0;
 +
-+	return 0;
++	search->battery = psy->desc->name;
++	return 1;
 +}
 +
 +static void s2mu005_put_battery(void *data)
@@ -271,10 +285,10 @@ index dd30e9b1a..0624e9ac9 100644
 +		power_supply_put(priv->battery);
 +}
 +
-+/* the battery that lists us in its power-supplies, once it is registered */
++/* the battery we supply, once it is registered */
 +static struct power_supply *s2mu005_chgr_battery(struct s2m_chgr *priv)
 +{
-+	struct s2mu005_battery_search search = { .charger = priv->psy->desc->name };
++	struct s2mu005_battery_search search = { .charger = priv->psy };
 +
 +	if (priv->battery)
 +		return priv->battery;
@@ -345,6 +359,31 @@ index dd30e9b1a..0624e9ac9 100644
 +};
 +
 +/* with VBUS on and priv->lock held: decide and apply */
++/*
++ * The current the Type-C source offers: from a supplier in the DT, else from
++ * the S2MM005 CC controller by name. Looked up each time and never waited
++ * for: without it the BC1.2 result alone sets the current.
++ */
++static int s2mu005_chgr_typec_current(struct s2m_chgr *priv,
++				      union power_supply_propval *val)
++{
++	struct power_supply *cc;
++	int ret;
++
++	if (priv->psy->num_supplies)
++		return power_supply_get_property_from_supplier(priv->psy,
++							       POWER_SUPPLY_PROP_CURRENT_MAX,
++							       val);
++
++	cc = power_supply_get_by_name(S2MU005_CC_PSY);
++	if (!cc)
++		return -ENODEV;
++	ret = power_supply_get_property(cc, POWER_SUPPLY_PROP_CURRENT_MAX, val);
++	power_supply_put(cc);
++
++	return ret;
++}
++
 +static void s2mu005_chgr_policy(struct s2m_chgr *priv, unsigned int status0,
 +				int input_ma, int charge_ma)
 +{
@@ -517,9 +556,7 @@ index dd30e9b1a..0624e9ac9 100644
 +		input_ma = charge_ma = 500;
 +	}
 +
-+	if ((status & S2MU005_CHGR_VBUS) &&
-+	    !power_supply_get_property_from_supplier(priv->psy, POWER_SUPPLY_PROP_CURRENT_MAX,
-+						     &rp)) {
++	if ((status & S2MU005_CHGR_VBUS) && !s2mu005_chgr_typec_current(priv, &rp)) {
 +		if (rp.intval >= 3000000) {
 +			input_ma = max(input_ma, 2000);
 +			charge_ma = max(charge_ma, 2300);
@@ -572,7 +609,7 @@ index dd30e9b1a..0624e9ac9 100644
  }
  
  static irqreturn_t s2mu005_chgr_cable_irq(int irq, void *data)
-@@ -319,6 +735,9 @@ static int s2mu005_otg_vbus_enable(struct regulator_dev *rdev)
+@@ -319,6 +765,9 @@ static int s2mu005_otg_vbus_enable(struct regulator_dev *rdev)
  	struct regmap *map = priv->regmap;
  	int ret;
  
@@ -582,7 +619,7 @@ index dd30e9b1a..0624e9ac9 100644
  	ret = regmap_clear_bits(map, S2MU005_REG_CHGR_CTRL15, S2MU005_CHGR_OTG_EN) ?:
  	      regmap_set_bits(map, S2MU005_REG_CHGR_CTRL4, S2MU005_CHGR_OTG_OCP_ON) ?:
  	      regmap_update_bits(map, S2MU005_REG_CHGR_CTRL0, S2MU005_CHGR_OP_MODE,
-@@ -352,6 +771,7 @@ static int s2mu005_otg_vbus_enable(struct regulator_dev *rdev)
+@@ -352,6 +801,7 @@ static int s2mu005_otg_vbus_enable(struct regulator_dev *rdev)
  	return 0;
  
  err:
@@ -590,7 +627,7 @@ index dd30e9b1a..0624e9ac9 100644
  	dev_err(priv->dev, "failed to turn on OTG VBUS (%d)\n", ret);
  	return ret;
  }
-@@ -361,16 +781,27 @@ static int s2mu005_otg_vbus_disable(struct regulator_dev *rdev)
+@@ -361,16 +811,27 @@ static int s2mu005_otg_vbus_disable(struct regulator_dev *rdev)
  	struct s2m_chgr *priv = rdev_get_drvdata(rdev);
  	int ret;
  
@@ -618,7 +655,7 @@ index dd30e9b1a..0624e9ac9 100644
  	dev_info(priv->dev, "OTG VBUS off\n");
  	return 0;
  }
-@@ -424,11 +855,126 @@ static int s2mu005_otg_vbus_register(struct s2m_chgr *priv)
+@@ -424,11 +885,132 @@ static int s2mu005_otg_vbus_register(struct s2m_chgr *priv)
  	return PTR_ERR_OR_ZERO(rdev);
  }
  
@@ -708,7 +745,7 @@ index dd30e9b1a..0624e9ac9 100644
 +	power_supply_unreg_notifier(&priv->psy_nb);
 +}
 +
-+/* the battery changed (capacity, thresholds): look again, at most each second */
++/* the battery or the source changed: look again, at most each second */
 +static int s2mu005_chgr_psy_notifier(struct notifier_block *nb, unsigned long event,
 +				     void *data)
 +{
@@ -716,7 +753,11 @@ index dd30e9b1a..0624e9ac9 100644
 +	struct power_supply *psy = data;
 +
 +	if (event != PSY_EVENT_PROP_CHANGED || psy == priv->psy || !READ_ONCE(priv->ready) ||
-+	    psy->desc->type != POWER_SUPPLY_TYPE_BATTERY || !READ_ONCE(priv->vbus))
++	    !READ_ONCE(priv->vbus))
++		return NOTIFY_DONE;
++	/* the battery, or the CC controller we read by name (no supplier link) */
++	if (psy->desc->type != POWER_SUPPLY_TYPE_BATTERY &&
++	    (priv->psy->num_supplies || strcmp(psy->desc->name, S2MU005_CC_PSY)))
 +		return NOTIFY_DONE;
 +
 +	/* one queued look at a time, so that a stream of changes cannot delay it */
@@ -738,6 +779,8 @@ index dd30e9b1a..0624e9ac9 100644
 +		mod_delayed_work(system_wq, &priv->detect_work, msecs_to_jiffies(100));
 +}
 +
++static const char * const s2mu005_chgr_supplicants[] = { "s2mu005-fuel-gauge" };
++
  static int s2mu005_chgr_probe_standalone(struct s2m_chgr *priv,
  					 struct platform_device *pdev)
  {
@@ -746,7 +789,7 @@ index dd30e9b1a..0624e9ac9 100644
  	int i, irq, ret;
  
  	ret = s2mu005_otg_vbus_register(priv);
-@@ -440,17 +986,20 @@ static int s2mu005_chgr_probe_standalone(struct s2m_chgr *priv,
+@@ -440,17 +1022,20 @@ static int s2mu005_chgr_probe_standalone(struct s2m_chgr *priv,
  	if (ret)
  		return ret;
  
@@ -777,7 +820,7 @@ index dd30e9b1a..0624e9ac9 100644
  
  	for (i = 0; i < ARRAY_SIZE(irqs); i++) {
  		irq = platform_get_irq_byname(pdev, irqs[i]);
-@@ -471,6 +1020,7 @@ static int s2mu005_chgr_probe_standalone(struct s2m_chgr *priv,
+@@ -471,6 +1056,7 @@ static int s2mu005_chgr_probe_standalone(struct s2m_chgr *priv,
  	 */
  	regmap_clear_bits(priv->regmap, S2MU005_REG_MUIC_CTRL1, S2MU005_MUIC_IRQ);
  
@@ -785,7 +828,7 @@ index dd30e9b1a..0624e9ac9 100644
  	schedule_delayed_work(&priv->detect_work, 0);
  
  	return 0;
-@@ -482,6 +1032,8 @@ static const enum power_supply_property s2mu005_chgr_properties[] = {
+@@ -482,6 +1068,8 @@ static const enum power_supply_property s2mu005_chgr_properties[] = {
  	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
  	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
  	POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE,
@@ -794,7 +837,7 @@ index dd30e9b1a..0624e9ac9 100644
  };
  
  static const struct power_supply_desc s2mu005_chgr_psy_desc = {
-@@ -490,6 +1042,7 @@ static const struct power_supply_desc s2mu005_chgr_psy_desc = {
+@@ -490,6 +1078,7 @@ static const struct power_supply_desc s2mu005_chgr_psy_desc = {
  	.properties = s2mu005_chgr_properties,
  	.num_properties = ARRAY_SIZE(s2mu005_chgr_properties),
  	.get_property = s2mu005_chgr_get_property,
@@ -802,7 +845,7 @@ index dd30e9b1a..0624e9ac9 100644
  	.usb_types = BIT(POWER_SUPPLY_USB_TYPE_CDP) |
  		     BIT(POWER_SUPPLY_USB_TYPE_SDP) |
  		     BIT(POWER_SUPPLY_USB_TYPE_DCP) |
-@@ -524,6 +1077,9 @@ static int s2m_chgr_probe(struct platform_device *pdev)
+@@ -524,6 +1113,9 @@ static int s2m_chgr_probe(struct platform_device *pdev)
  	platform_set_drvdata(pdev, priv);
  	priv->dev = dev;
  	priv->regmap = pmic_drvdata->regmap_pmic;
@@ -812,6 +855,23 @@ index dd30e9b1a..0624e9ac9 100644
  
  	switch (platform_get_device_id(pdev)->driver_data) {
  	case S2MU005:
+@@ -542,6 +1134,16 @@ static int s2m_chgr_probe(struct platform_device *pdev)
+ 		priv->extcon = extcon_find_edev_by_node(extcon_node);
+ 		if (IS_ERR(priv->extcon))
+ 			return -EPROBE_DEFER;
++	} else if (!device_property_present(dev->parent, "power-supplies")) {
++		/*
++		 * Without a MUIC the port is behind a CC controller, which
++		 * takes its VBUS from our OTG regulator: power-supplies links
++		 * would make each wait for the other. The supplies go by name
++		 * instead, which waits for nothing: we charge the gauge of this
++		 * PMIC, and read the CC controller's current when it is there.
++		 */
++		psy_cfg.supplied_to = (char **)s2mu005_chgr_supplicants;
++		psy_cfg.num_supplicants = ARRAY_SIZE(s2mu005_chgr_supplicants);
+ 	}
+ 
+ 	priv->usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
 -- 
 2.53.0
 

@@ -20,7 +20,10 @@ Kept in /var/lib/t510 (root's only):
 An image is recognised by the kernel's banner ("Linux version ... #N SMP
 PREEMPT date"), which the boot image carries verbatim: the running kernel
 is in BOOT when /proc/version's banner is found there. A boot counts as up
-when boot-ok.service has removed the initramfs's /.boot-attempt mark.
+when boot-ok.service has removed the initramfs's /.boot-attempt mark, and
+it is confirmed only when the kernel also brought up the battery and the
+charger (a power supply of type Battery, and s2mu005-charger): a kernel
+that boots without them must not become the way back.
 
 install keeps the way back first: when the running kernel is BOOT's and the
 boot is up, BOOT becomes boot-good.img before anything is written. Every
@@ -32,6 +35,7 @@ Environment, for tests on a PC (never needed on the tablet):
   T510_BOOT_STATE     the state directory (default /var/lib/t510)
   T510_PROC_VERSION   a file read instead of /proc/version
   T510_BOOT_ATTEMPT   the boot mark (default /.boot-attempt)
+  T510_POWER_SUPPLY   the power supply class (default /sys/class/power_supply)
   T510_BOOT_FAULT     readback: the first read-back of BOOT is wrong (tests
                       the restore)
 """
@@ -47,6 +51,8 @@ DEV = os.environ.get("T510_BOOT_DEV", "/dev/mmcblk0p15")
 STATE = os.environ.get("T510_BOOT_STATE", "/var/lib/t510")
 PROC_VERSION = os.environ.get("T510_PROC_VERSION", "/proc/version")
 ATTEMPT = os.environ.get("T510_BOOT_ATTEMPT", "/.boot-attempt")
+POWER_SUPPLY = os.environ.get("T510_POWER_SUPPLY", "/sys/class/power_supply")
+CHARGER = "s2mu005-charger"
 FAULT = os.environ.get("T510_BOOT_FAULT", "")
 GOOD = os.path.join(STATE, "boot-good.img")
 PREVIOUS = os.path.join(STATE, "boot-previous.img")
@@ -186,10 +192,32 @@ def boot_is_up():
     return not os.path.exists(ATTEMPT)
 
 
+def power_missing():
+    """What of the battery and the charger this kernel did not bring up,
+    or None when both are there."""
+    types = {}
+    try:
+        for name in os.listdir(POWER_SUPPLY):
+            try:
+                with open(os.path.join(POWER_SUPPLY, name, "type")) as f:
+                    types[name] = f.read().strip()
+            except OSError:
+                pass
+    except OSError:
+        pass
+    missing = []
+    if "Battery" not in types.values():
+        missing.append("no battery")
+    # by name: the USB-C controller's supply (s2mm005) is no charger
+    if CHARGER not in types:
+        missing.append("no charger")
+    return ", ".join(missing) or None
+
+
 def confirm():
-    """BOOT holds the running kernel and the boot is up: keep it as the
-    confirmed image. Returns a message, or None when there is nothing to
-    confirm."""
+    """BOOT holds the running kernel, the boot is up and has its battery and
+    charger: keep it as the confirmed image. Returns a message, or None when
+    there is nothing to confirm."""
     if not boot_is_up():
         return None
     cur = read_boot()
@@ -197,6 +225,10 @@ def confirm():
         return None
     if running_banner() not in (banner(cur) or "\0"):
         return None
+    missing = power_missing()
+    if missing:
+        return "BOOT's kernel %s came up with %s in %s: not confirmed" % (
+            build(banner(cur)), missing, POWER_SUPPLY)
     if read_file(GOOD) == cur:
         return "BOOT's kernel %s is already the confirmed one" % build(banner(cur))
     keep(GOOD, cur)
@@ -267,6 +299,7 @@ def cmd_status():
     run = running_banner()
     print("running:  %s" % run)
     print("boot:     %s" % ("up" if boot_is_up() else "not up yet (%s)" % ATTEMPT))
+    print("power:    %s" % (power_missing() or "battery and charger"))
     try:
         cur = read_boot()
         b = banner(cur)

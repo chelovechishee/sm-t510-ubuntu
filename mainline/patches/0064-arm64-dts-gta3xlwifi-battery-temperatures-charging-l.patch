@@ -1,25 +1,28 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 65/65] arm64: dts: gta3xlwifi: battery temperatures, charging
+Subject: [PATCH 64/64] arm64: dts: gta3xlwifi: battery temperatures, charging
  limits, the gauge IRQ
 
 - The four thermistors of the vendor kernel on ADC channels 0, 1, 4 and
   6 (SoC, battery, "PA", board) as generic-adc-thermal sensors with
   their tables, each in a thermal zone read on demand. The battery
-  sensor is also the fuel gauge's temperature channel.
+  zone is also the fuel gauge's temperature (samsung,battery-thermal-
+  zone, which no device waits for).
 - The battery: the charge stops at 4.30 V and ends at 300 mA; it stops
   outside 0..50 C and slows outside 15..41 C, after the vendor policy.
 - The fuel gauge's alert line, gpa2-4, both edges.
-- The power supply chain: the CC controller supplies the charger (the
-  Type-C current of the source), the charger supplies the gauge.
+- No power-supplies between the CC controller, the charger and the
+  gauge: the CC controller takes VBUS from the charger's otg-vbus, and
+  a link back made both wait for each other (no battery, no charger).
+  The drivers find each other by name.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- .../boot/dts/exynos/exynos7904-gta3xlwifi.dts | 206 +++++++++++++++++-
- 1 file changed, 202 insertions(+), 4 deletions(-)
+ .../boot/dts/exynos/exynos7904-gta3xlwifi.dts | 203 +++++++++++++++++-
+ 1 file changed, 201 insertions(+), 2 deletions(-)
 
 diff --git a/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts b/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
-index 2bc721a8c..4e67eead8 100644
+index 2bc721a8c..3be1e71e9 100644
 --- a/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
 +++ b/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
 @@ -212,14 +212,191 @@ wlbt@120c0000 {
@@ -47,14 +50,14 @@ index 2bc721a8c..4e67eead8 100644
 +	};
 +
 +	/*
-+	 * Battery NTC, also the fuel gauge's temperature. The code falls as
-+	 * the cell warms: an open sensor reads -20 C, a short 90 C, both stop
-+	 * charging.
++	 * Battery NTC, also the fuel gauge's temperature (through its zone,
++	 * looked up by name: the gauge does not wait for it). The code falls
++	 * as the cell warms: an open sensor reads -20 C, a short 90 C, both
++	 * stop charging.
 +	 */
 +	battery_ntc: thermal-sensor-battery {
 +		compatible = "generic-adc-thermal";
 +		#thermal-sensor-cells = <0>;
-+		#io-channel-cells = <0>;
 +		io-channels = <&adc 1>;
 +		io-channel-names = "sensor-channel";
 +		temperature-lookup-table = <(-20000) 3717
@@ -198,7 +201,7 @@ index 2bc721a8c..4e67eead8 100644
 +	 * the CPU zones do the throttling.
 +	 */
 +	thermal-zones {
-+		battery-thermal {
++		battery_zone: battery-thermal {
 +			thermal-sensors = <&battery_ntc>;
 +		};
 +
@@ -216,7 +219,7 @@ index 2bc721a8c..4e67eead8 100644
  	};
  
  	/*
-@@ -416,13 +593,24 @@ power-key {
+@@ -416,13 +593,22 @@ power-key {
  	};
  };
  
@@ -235,40 +238,23 @@ index 2bc721a8c..4e67eead8 100644
 +		pinctrl-names = "default";
 +		pinctrl-0 = <&fuel_irq>;
  		monitored-battery = <&battery>;
-+		power-supplies = <&s2mu005>;
-+		io-channels = <&battery_ntc>;
-+		io-channel-names = "temp";
++		samsung,battery-thermal-zone = <&battery_zone>;
  	};
  };
  
-@@ -434,7 +622,7 @@ &i2c_1 {
- 	 * the S2MM005 CC controller; the charger driver reads the MUIC's BC1.2
- 	 * result itself.
- 	 */
--	pmic@3d {
-+	s2mu005: pmic@3d {
- 		compatible = "samsung,s2mu005-pmic";
- 		reg = <0x3d>;
- 		interrupt-parent = <&gpa2>;
-@@ -442,6 +630,8 @@ pmic@3d {
+@@ -442,6 +628,11 @@ pmic@3d {
  		pinctrl-names = "default";
  		pinctrl-0 = <&if_pmic_irq>;
  		monitored-battery = <&battery>;
-+		/* the CC controller tells the source's Type-C current */
-+		power-supplies = <&s2mm005>;
++		/*
++		 * No power-supplies to the S2MM005: it takes VBUS from our
++		 * otg-vbus, so each would wait for the other. The charger reads
++		 * its Type-C current by name.
++		 */
  		/*
  		 * A cable plugged in or out during sleep wakes the tablet, so the
  		 * charger sets the input current for it; asleep it stays at 500 mA.
-@@ -632,7 +822,7 @@ &i2c_6 {
- 	status = "okay";
- 
- 	/* USB-C CC controller with its own firmware; the role follows it */
--	typec@33 {
-+	s2mm005: typec@33 {
- 		compatible = "samsung,s2mm005";
- 		reg = <0x33>;
- 		interrupt-parent = <&gpa0>;
-@@ -852,6 +1042,14 @@ ccic_irq: ccic-irq-pins {
+@@ -852,6 +1043,14 @@ ccic_irq: ccic-irq-pins {
  	};
  
  	/* open drain, pulled up on the board: the bootloader's pull-down holds it low */

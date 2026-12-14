@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 59/65] usb: typec: s2mm005: the source's Rp current, as a
+Subject: [PATCH 59/64] usb: typec: s2mm005: the source's Rp current, as a
  power supply
 
 As a sink the controller reports the source's Rp in FUNC_STATE bits
@@ -8,9 +8,8 @@ As a sink the controller reports the source's Rp in FUNC_STATE bits
 same bits). It now sets the port's power operation mode from it (PD
 while a contract is in place) and registers a USB power supply
 "s2mm005" with online, usb_type (C or PD) and current_max, so that the
-charger, which lists it in power-supplies, can draw what the source
-allows: a USB-C charger on a C-to-C cable runs no BC1.2 and was held
-at 500 mA.
+charger can draw what the source allows: a USB-C charger on a C-to-C
+cable runs no BC1.2 and was held at 500 mA.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---

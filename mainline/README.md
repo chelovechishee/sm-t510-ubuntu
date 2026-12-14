@@ -75,8 +75,9 @@ only follows it:
   sink states off; DFP makes dwc3 the host (USB role switch).
 - The source's Type-C current is FUNC_STATE bits 28:27 (1 default USB,
   2 1.5 A, 3 3.0 A; also under a PD contract, whose 5 V current is not read): a power supply
-  `s2mm005` (`online`, `usb_type`, `current_max`) that supplies the charger
-  (patch 0059). A C-to-C charger reports 3.0 A, the MUIC sees it as SDP.
+  `s2mm005` (`online`, `usb_type`, `current_max`, patch 0059) that the
+  charger reads by name. A C-to-C charger reports 3.0 A, the MUIC sees it
+  as SDP.
 - `0x10` commands: `01` clears the interrupt (after reading the status
   words at `0x30`), `0f 06` turns on the automatic low-power mode (the vendor
   kernel sends it at probe and after a controller reset, bit 31 of
@@ -125,10 +126,11 @@ its `CMU_CORE` gate in 0056): channel 1 battery, 0 next to the SoC, 4 "PA"
 `adc-in-bat`, 3 the headset jack, 7 its ground detection. Each is a
 `generic-adc-thermal` sensor with the vendor table, in a thermal zone read
 on demand (`battery-thermal`, `ap-thermal`, `pa-thermal`, `board-thermal`,
-no trips). The battery sensor is also an IIO channel of the gauge (`temp`).
-An open thermistor reads −20 °C, a shorted one 90 °C: both stop charging.
-Without the channel the gauge's `temp_ambient` (its own die, `MONOUTSEL`
-`0x10`) stands in.
+no trips). The gauge reads `temp` from the `battery-thermal` zone by name
+(`samsung,battery-thermal-zone`), at each read, so it never waits for the
+ADC. An open thermistor reads −20 °C, a shorted one 90 °C: both stop
+charging. Without the zone the gauge's `temp_ambient` (its own die,
+`MONOUTSEL` `0x10`) stands in.
 
 The gauge also has `charge_control_start_threshold` /
 `charge_control_end_threshold` (per cent, default 0/100: off): charging stops
@@ -143,11 +145,20 @@ input at 500 mA (`CTRL2 = 0x08`), the charge current at 450 mA (`CTRL7`) and
 no currents; patches 0032 and 0060: without a `muic` node (the USB-C port is
 behind the S2MM005 CCIC) the driver reads VBUS (`STATUS0` bit 7) and the
 BC1.2 result of the MUIC (`DEV1`: `0x40` DCP, `0x20` CDP, `0x04` SDP) and the
-source's Type-C current from the S2MM005 (`power-supplies`, below), and sets
+source's Type-C current from the S2MM005 (looked up by name, below), and sets
 Samsung's currents (input/charge): adapter (DCP) 1500/2300 mA, Type-C 3.0 A
 2000/2300, Type-C 1.5 A and CDP 1500/1500, PC and unknown 500/500, no VBUS
 500. 5 V only: the SM-T510 has `max_input_voltage = 5000`, no 9 V AFC, no PD
 power contract as a sink.
+
+No `power-supplies` between these three in the DT: the S2MM005 takes VBUS
+from the charger's `otg-vbus` regulator, so with the charger also waiting
+for the S2MM005 (kernel #99) neither probed, nor the gauge after them, and
+there was no `/sys/class/power_supply`. The charger finds `s2mm005` with
+`power_supply_get_by_name()` and its power supply notifier, and names
+`s2mu005-fuel-gauge` as its supplicant (`supplied_to`): the gauge's status
+and `external_power_changed` work as before, and a missing S2MM005 or ADC
+blocks neither the charger nor the gauge.
 
 Charger settings after the vendor kernel: input voltage regulation (MIVR)
 4.4 V (`CTRL12` bit 7 on, `CTRL1` drop field 2), top-off from `charge-term-current`, the

@@ -1,17 +1,19 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 58/65] power: supply: s2mu005-battery: temperatures, charge
+Subject: [PATCH 58/64] power: supply: s2mu005-battery: temperatures, charge
  thresholds
 
-- temp: the battery thermistor through an IIO channel "temp" (on the
-  Galaxy Tab A 10.1 2019 a generic-adc-thermal node over the SoC ADC),
-  optional;
+- temp: the battery thermistor's thermal zone, named by the optional
+  samsung,battery-thermal-zone phandle (on the Galaxy Tab A 10.1 2019 a
+  generic-adc-thermal sensor over the SoC ADC). The zone is looked up on
+  each read by its name, so the gauge never waits for the sensor: no
+  io-channels link that fw_devlink would hold the gauge on;
 - temp_ambient: the gauge's own sensor in the PMIC, the monitor output
   with selector 0x10 (1/256 degC, two's complement);
 - charge_control_start_threshold / charge_control_end_threshold, where
   UPower looks for them: kept here, used by the charger that supplies
-  the battery (power-supplies), which stops charging at the end and
-  starts again below the start. 0 and 100 (off) by default;
+  the battery, which stops charging at the end and starts again below
+  the start. 0 and 100 (off) by default;
 - status follows the charger when it holds charging off or is done,
   otherwise the current says discharging;
 - a change of the supplier is passed on (external_power_changed);
@@ -20,22 +22,44 @@ Subject: [PATCH 58/65] power: supply: s2mu005-battery: temperatures, charge
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- drivers/power/supply/s2mu005-battery.c | 139 +++++++++++++++++++++++++
- 1 file changed, 139 insertions(+)
+ .../supply/samsung,s2mu005-fuel-gauge.yaml    |   6 +
+ drivers/power/supply/s2mu005-battery.c        | 150 ++++++++++++++++++
+ 2 files changed, 156 insertions(+)
 
+diff --git a/Documentation/devicetree/bindings/power/supply/samsung,s2mu005-fuel-gauge.yaml b/Documentation/devicetree/bindings/power/supply/samsung,s2mu005-fuel-gauge.yaml
+index 05e420316..954b96db5 100644
+--- a/Documentation/devicetree/bindings/power/supply/samsung,s2mu005-fuel-gauge.yaml
++++ b/Documentation/devicetree/bindings/power/supply/samsung,s2mu005-fuel-gauge.yaml
+@@ -23,6 +23,12 @@ properties:
+   interrupts:
+     maxItems: 1
+ 
++  samsung,battery-thermal-zone:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description:
++      Thermal zone of the battery's thermistor, reported as the battery
++      temperature. The gauge reads it when asked and does not wait for it.
++
+ required:
+   - compatible
+   - reg
 diff --git a/drivers/power/supply/s2mu005-battery.c b/drivers/power/supply/s2mu005-battery.c
-index 53de6605b..d616c2d59 100644
+index 53de6605b..591a71987 100644
 --- a/drivers/power/supply/s2mu005-battery.c
 +++ b/drivers/power/supply/s2mu005-battery.c
-@@ -9,6 +9,7 @@
- 
- #include <linux/delay.h>
+@@ -11,9 +11,11 @@
  #include <linux/i2c.h>
-+#include <linux/iio/consumer.h>
  #include <linux/interrupt.h>
  #include <linux/mutex.h>
++#include <linux/of.h>
  #include <linux/power_supply.h>
-@@ -30,6 +31,9 @@
+ #include <linux/property.h>
+ #include <linux/regmap.h>
++#include <linux/thermal.h>
+ #include <linux/units.h>
+ 
+ #define S2MU005_FG_REG_STATUS		0x00
+@@ -30,6 +32,9 @@
  #define S2MU005_FG_REG_IRQLVL		0x1a
  #define S2MU005_FG_REG_START		0x1e
  
@@ -45,19 +69,19 @@ index 53de6605b..d616c2d59 100644
  #define S2MU005_FG_MONOUTSEL_AVGCURRENT		0x26
  #define S2MU005_FG_MONOUTSEL_AVGVOLTAGE		0x27
  
-@@ -38,6 +42,11 @@ struct s2mu005_fg {
+@@ -38,6 +43,11 @@ struct s2mu005_fg {
  	struct regmap *regmap;
  	struct power_supply *psy;
  	struct mutex monout_mutex;
-+	/* battery thermistor; NULL when the board has none */
-+	struct iio_channel *temp_chan;
++	/* thermal zone of the battery thermistor; NULL when the board has none */
++	const char *temp_zone;
 +	/* charge_control_{start,end}_threshold, in per cent */
 +	int start_threshold;
 +	int end_threshold;
  };
  
  static const struct regmap_config s2mu005_fg_regmap_config = {
-@@ -50,6 +59,9 @@ static irqreturn_t s2mu005_handle_irq(int irq, void *data)
+@@ -50,6 +60,9 @@ static irqreturn_t s2mu005_handle_irq(int irq, void *data)
  {
  	struct s2mu005_fg *priv = data;
  
@@ -67,7 +91,7 @@ index 53de6605b..d616c2d59 100644
  	msleep(100);
  	power_supply_changed(priv->psy);
  
-@@ -166,11 +178,67 @@ static int s2mu005_fg_get_capacity(struct s2mu005_fg *priv, int *value)
+@@ -166,11 +179,76 @@ static int s2mu005_fg_get_capacity(struct s2mu005_fg *priv, int *value)
  	return 0;
  }
  
@@ -99,12 +123,21 @@ index 53de6605b..d616c2d59 100644
 +
 +static int s2mu005_fg_get_temp(struct s2mu005_fg *priv, int *value)
 +{
++	struct thermal_zone_device *tz;
 +	int ret, mdeg;
 +
-+	if (!priv->temp_chan)
++	if (!priv->temp_zone)
 +		return -ENODATA;
 +
-+	ret = iio_read_channel_processed(priv->temp_chan, &mdeg);
++	/*
++	 * Looked up on each read, not at probe: the gauge must not wait for
++	 * the sensor, and the zone may come later or not at all.
++	 */
++	tz = thermal_zone_get_zone_by_name(priv->temp_zone);
++	if (IS_ERR(tz))
++		return -ENODATA;
++
++	ret = thermal_zone_get_temp(tz, &mdeg);
 +	if (ret < 0)
 +		return ret;
 +
@@ -135,7 +168,7 @@ index 53de6605b..d616c2d59 100644
  	ret = s2mu005_fg_get_current_now(priv, &current_now);
  	if (ret < 0)
  		return ret;
-@@ -206,6 +274,10 @@ static const enum power_supply_property s2mu005_fg_properties[] = {
+@@ -206,6 +284,10 @@ static const enum power_supply_property s2mu005_fg_properties[] = {
  	POWER_SUPPLY_PROP_CURRENT_AVG,
  	POWER_SUPPLY_PROP_CAPACITY,
  	POWER_SUPPLY_PROP_STATUS,
@@ -146,7 +179,7 @@ index 53de6605b..d616c2d59 100644
  };
  
  static int s2mu005_fg_get_property(struct power_supply *psy,
-@@ -227,17 +299,72 @@ static int s2mu005_fg_get_property(struct power_supply *psy,
+@@ -227,17 +309,72 @@ static int s2mu005_fg_get_property(struct power_supply *psy,
  		return s2mu005_fg_get_capacity(priv, &val->intval);
  	case POWER_SUPPLY_PROP_STATUS:
  		return s2mu005_fg_get_status(priv, &val->intval);
@@ -219,17 +252,25 @@ index 53de6605b..d616c2d59 100644
  };
  
  static int s2mu005_fg_i2c_probe(struct i2c_client *client)
-@@ -264,6 +391,18 @@ static int s2mu005_fg_i2c_probe(struct i2c_client *client)
+@@ -246,6 +383,7 @@ static int s2mu005_fg_i2c_probe(struct i2c_client *client)
+ 	struct s2mu005_fg *priv;
+ 	struct power_supply_config psy_cfg = {};
+ 	const struct power_supply_desc *psy_desc;
++	struct device_node *zone;
+ 	int ret;
+ 
+ 	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
+@@ -264,6 +402,18 @@ static int s2mu005_fg_i2c_probe(struct i2c_client *client)
  	if (ret)
  		dev_err_probe(dev, ret, "failed to initialize MONOUT mutex\n");
  
-+	/* the battery thermistor, through an IIO channel (an NTC divider) */
-+	priv->temp_chan = devm_iio_channel_get(dev, "temp");
-+	if (IS_ERR(priv->temp_chan)) {
-+		ret = PTR_ERR(priv->temp_chan);
-+		if (ret != -ENODEV)
-+			return dev_err_probe(dev, ret, "failed to get temperature channel\n");
-+		priv->temp_chan = NULL;
++	/* the battery thermistor's thermal zone, by its name (the node name) */
++	zone = of_parse_phandle(dev->of_node, "samsung,battery-thermal-zone", 0);
++	if (zone) {
++		priv->temp_zone = devm_kstrdup(dev, zone->name, GFP_KERNEL);
++		of_node_put(zone);
++		if (!priv->temp_zone)
++			return -ENOMEM;
 +	}
 +
 +	priv->start_threshold = 0;

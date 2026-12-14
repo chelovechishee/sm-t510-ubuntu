@@ -129,8 +129,10 @@ routine one.
 
 - `boot-good.img`: the last kernel that booted and reached multi-user.
   `t510-boot-confirm.timer` keeps it two minutes into a boot, once
-  `boot-ok.service` has removed the initramfs's `/.boot-attempt`; an install
-  also keeps the running kernel first when that boot came up.
+  `boot-ok.service` has removed the initramfs's `/.boot-attempt` and the
+  kernel has brought up the battery (a power supply of type `Battery`) and
+  `s2mu005-charger`; an install also keeps the running kernel first when
+  that boot came up.
 - `boot-previous.img`: what BOOT held before the last write.
 
 `t510-boot-image status` shows the running kernel, BOOT and both images.
