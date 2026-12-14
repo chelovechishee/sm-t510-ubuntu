@@ -132,3 +132,14 @@ sort-order='descending'
 [org.freedesktop.Tracker3.Miner.Files]
 index-on-battery=false
 index-on-battery-first-time=false
+
+# Resources (GNOME's system monitor): a reading every 2 s, not every 1 s.
+# Each reading walks every process in /proc (its helper
+# resources-processes) and refreshes the lists and every graph, so its
+# cost goes with the rate: on the PC, headless, Normal -> Slow took the
+# app from 1.9 to 1.2 % of a core and its helper from 3.6 to 1.9 %; on the
+# tablet Resources used ~26 % of a core at Normal (its first 3 minutes,
+# 12-14), most of it drawing. The owner can set it back in its
+# preferences
+[net.nokyan.Resources]
+refresh-speed='Slow'
