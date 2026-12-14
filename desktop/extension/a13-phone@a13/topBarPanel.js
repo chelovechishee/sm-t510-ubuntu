@@ -4,8 +4,9 @@
 // - the chip's temperature, the battery's, the RAM in use of all;
 // - the CPU's load, a bar per core: the six little ones, then the two big
 //   ones, each group's frequency;
-// - the GPU's load and frequency, the apps with the most GPU time (then the
-//   most GPU memory);
+// - the GPU's load and frequency (and its temperature where it has a
+//   sensor of its own: the tablet's gpu-thermal), the apps with the most
+//   GPU time (then the most GPU memory);
 // - a minute's graph each of the chip's temperature, the CPU's load and
 //   the GPU's load. While the panel is closed only the chip's
 //   temperature and the CPU's load are read, every 5 s: right after
@@ -20,7 +21,7 @@ import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import {_, RUSSIAN} from './i18n.js';
-import {heatBand, WARM_C, HOT_C} from './topBarStats.js';
+import {gpuCaption, heatBand, WARM_C, HOT_C} from './topBarStats.js';
 
 const T = {
     chip: _('Chip'),
@@ -306,8 +307,8 @@ export class StatsPanel {
     }
 
     // s: {chip, battery, memory, cpu, cores: [[share...], [share...]],
-    // clusters: [{big, khz}], gpu, gpuHz, gpuAvailable, apps: [...]}, now
-    // in ms
+    // clusters: [{big, khz}], gpu, gpuHz, gpuTemp (null: no zone of its
+    // own), gpuAvailable, apps: [...]}, now in ms
     update(s, now) {
         this._chip.text = formatTemp(s.chip);
         for (const band of ['warm', 'hot'])
@@ -330,7 +331,7 @@ export class StatsPanel {
         // (gpuAvailable: true, false, or null while the first answer is
         // on its way: then no word on it yet)
         this._gpu.text = s.gpuAvailable ? formatPercent(s.gpu) : '—';
-        this._gpuFreq.text = s.gpuHz ? `${Math.round(s.gpuHz / 1e6)} ${T.mhz}` : '';
+        this._gpuFreq.text = gpuCaption(s.gpuTemp, s.gpuHz, T.mhz);
         this._setApps(s.gpuAvailable, s.apps ?? []);
         this._tempGraph.update(now);
         this._cpuGraph.update(now);

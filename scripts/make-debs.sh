@@ -6,7 +6,8 @@
 #                         kernel's and its build, 7.3.0+66
 #   t510-archive-keyring  the repository's apt source and public key
 #   t510-desktop          GNOME in place of Xfce: desktop/overlay/ and the
-#                         extension of desktop/extension/ (sync-extension.sh),
+#                         extension of desktop/extension/ (sync-extension.sh)
+#                         with its root helper a13-gpu-top (desktop/extension/system/),
 #                         the lock screen's own loops (desktop/a13-wallpaper-loops,
 #                         made here: needs python3-numpy); the version is
 #                         t510-support's
@@ -182,6 +183,11 @@ python3 "$T/desktop/a13-wallpaper-loops" "$S/usr/share/a13-wallpaper" >/dev/null
 install -d "$S/usr/share/gnome-shell/extensions"
 cp -a "$E/a13-phone@a13" "$S/usr/share/gnome-shell/extensions/"
 install -m 644 "$E/SOURCE" "$S/usr/share/gnome-shell/extensions/a13-phone@a13/SOURCE"
+# the stats panel's root helper: the GPU's load and its apps (D-Bus activated
+# by the panel, its systemd unit, D-Bus policy and polkit action)
+[ -f "$E/system/usr/libexec/a13-gpu-top" ] ||
+	die "no a13-gpu-top in desktop/extension/system: run desktop/sync-extension.sh"
+cp -a "$E/system/." "$S/"
 install -m 644 "$E"/schemas/*.gschema.xml "$S/usr/share/glib-2.0/schemas/"
 for po in "$E"/po/*.po; do
 	[ -f "$po" ] || continue
@@ -196,7 +202,7 @@ glib-compile-schemas --dry-run "$S/usr/share/glib-2.0/schemas" ||
 find "$S" -type d -exec chmod 755 {} +
 find "$S" -type f -exec chmod 644 {} +
 chmod 755 "$S/usr/sbin/t510-desktop" "$S/opt/google/chrome/google-chrome" "$S/usr/libexec/t510/gnome-from-xfce" \
-	"$S/usr/bin/a13-battery-report" "$S/usr/bin/a13-wallpaper-import"
+	"$S/usr/bin/a13-battery-report" "$S/usr/bin/a13-wallpaper-import" "$S/usr/libexec/a13-gpu-top"
 mkdir -p "$S/DEBIAN"
 (cd "$S" && find etc -type f | sort | sed 's|^|/|') > "$S/DEBIAN/conffiles"
 install -m 755 "$P/t510-desktop/preinst" "$P/t510-desktop/postinst" "$P/t510-desktop/prerm" \

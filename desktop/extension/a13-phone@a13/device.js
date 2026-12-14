@@ -66,22 +66,28 @@ export function has(part) {
 }
 
 // the kernel's names (sysfs) for what the modules read. The tablet's are from
-// out/tablet/baseline-greeter-1213.txt (the GNOME trial, 12-13).
-// TODO(tablet, agent B's FACTS.md): confirm the thermal zones' types, the
-// fuel gauge's name and attributes, the GPU's devfreq name and the
-// accelerometer's IIO name on the installed kernel.
-export const HW = pick({
+// out/tablet/baseline-greeter-1213.txt (the GNOME trial, 12-13), confirmed
+// on its kernel 7.3.0 #100 (12-14): thermal zones cpu-thermal and
+// gpu-thermal (m°C), the fuel gauge s2mu005-fuel-gauge (type Battery,
+// "temp" in 0.1 °C), devfreq 11500000.gpu, IIO lis2ds12.
+export const PHONE_HW = {
     socZone: 'soc-thermal',          // the chip's temperature (CPU and GPU: one sensor)
     gpuZone: null,                   // a GPU zone of its own, if any
     batteryZone: 'battery-thermal',
     gpuDevfreq: '13040000.gpu',      // Mali-G52 (panfrost)
     accel: 'lis2ds12',               // IIO name
     cameraApp: 'org.gnome.Snapshot.desktop',
-}, {
+};
+
+export const TABLET_HW = {
     socZone: 'cpu-thermal',
     gpuZone: 'gpu-thermal',
-    batteryZone: null,               // the fuel gauge's own "temp", if it has one
+    batteryZone: null,               // the fuel gauge's own "temp" serves
     gpuDevfreq: '11500000.gpu',      // Mali-G71 MP2 (panfrost)
     accel: 'lis2ds12',
     cameraApp: 'org.gnome.Snapshot.desktop',
-});
+};
+
+// (both are exported for the PC's tests, tools/test-topbar-stats.js; the
+// root helper a13-gpu-top finds the GPU by its driver, panfrost, itself)
+export const HW = pick(PHONE_HW, TABLET_HW);

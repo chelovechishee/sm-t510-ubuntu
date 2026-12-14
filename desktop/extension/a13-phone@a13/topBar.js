@@ -266,6 +266,7 @@ export class TopBar {
             clusters: this._sources.clusterFreqs(),
             gpu: this._gpu.load,
             gpuHz: this._sources.gpuHz(),
+            gpuTemp: this._sources.gpuTempC(),
             gpuAvailable: this._gpu.available,
             apps: this._gpu.apps,
         };

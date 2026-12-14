@@ -25,6 +25,10 @@ Test builds for the owner's tablet, still as 0.14.x.
   pointer.js).
 - Resources (GNOME's system monitor, as on the phone) comes with the
   desktop.
+- The top bar's stats panel: the GPU's load and the apps on it (the
+  phone port's root helper a13-gpu-top, which now finds the GPU by its
+  driver, comes with the desktop), and the GPU's own temperature
+  (gpu-thermal) next to its frequency.
 
 - Settings carries the phone port's pages (gnome-control-center
   1:50.3-0ubuntu0.3+t510.1, our build of Ubuntu's, pinned like mutter):

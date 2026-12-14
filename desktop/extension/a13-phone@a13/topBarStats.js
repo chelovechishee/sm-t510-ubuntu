@@ -8,6 +8,8 @@
 // - the battery's temperature: the power supply of type "Battery" (the
 //   fuel gauge, sm5714-battery), its "temp" in 0.1 °C; else the zone
 //   "battery-thermal" (the same thermistor, m°C);
+// - the GPU's own temperature, where the device has a zone for it (the
+//   tablet's "gpu-thermal"; the phone has none: soc-thermal is both);
 // - the CPU's load: /proc/stat, the "cpu" line and one per core, between
 //   two readings (busy = all but idle and iowait; guest time is already in
 //   user);
@@ -16,7 +18,8 @@
 //   this SoC policy0 = cpus 0-5, policy6 = cpus 6-7), their current
 //   frequency (scaling_cur_freq, kHz);
 // - the RAM: /proc/meminfo, MemTotal - MemAvailable;
-// - the GPU's frequency: devfreq of 13040000.gpu, cur_freq in Hz;
+// - the GPU's frequency: devfreq of the GPU (13040000.gpu on the phone,
+//   11500000.gpu on the tablet), cur_freq in Hz;
 // - a DRM client's fdinfo (the root helper a13-gpu-top reads them; the
 //   parser is the same there, in Python): drm-driver, drm-client-id,
 //   drm-engine-<engine> (ns busy, only with panfrost's profiling on),
@@ -32,9 +35,10 @@ import {HW} from './device.js';
 const decoder = new TextDecoder();
 
 // the device's names (device.js HW: the phone's soc-thermal,
-// battery-thermal and 13040000.gpu; the tablet's cpu-thermal, no battery
-// zone, 11500000.gpu)
+// battery-thermal and 13040000.gpu, no GPU zone; the tablet's cpu-thermal,
+// gpu-thermal, no battery zone, 11500000.gpu)
 export const SOC_ZONE = HW.socZone;
+export const GPU_ZONE = HW.gpuZone;
 export const BATTERY_ZONE = HW.batteryZone;
 export const GPU_DEVFREQ = HW.gpuDevfreq;
 
@@ -182,11 +186,14 @@ export function parseFdinfo(text) {
     return out;
 }
 
-// ---- the sources on this phone
+// ---- the sources on this device
 
 export class Sources {
-    constructor(root = '') {
+    // hw: the names to look for (device.js HW; the tests give either
+    // device's)
+    constructor(root = '', hw = HW) {
         this.root = root;
+        this.hw = hw;
         this._find();
     }
 
@@ -197,14 +204,17 @@ export class Sources {
     _find() {
         const zones = this._p('sys/class/thermal');
         this.socTemp = null;
+        this.gpuZoneTemp = null;
         this.batteryZoneTemp = null;
         for (const name of listDir(zones)) {
             if (!name.startsWith('thermal_zone'))
                 continue;
             const type = readText(`${zones}/${name}/type`)?.trim();
-            if (type && type === SOC_ZONE)
+            if (type && type === this.hw.socZone)
                 this.socTemp = `${zones}/${name}/temp`;
-            else if (type && type === BATTERY_ZONE)
+            else if (type && type === this.hw.gpuZone)
+                this.gpuZoneTemp = `${zones}/${name}/temp`;
+            else if (type && type === this.hw.batteryZone)
                 this.batteryZoneTemp = `${zones}/${name}/temp`;
         }
         this.batteryTemp = null;
@@ -218,7 +228,7 @@ export class Sources {
         }
         const devfreq = this._p('sys/class/devfreq');
         this.gpuFreq = null;
-        const gpu = listDir(devfreq).find(n => n === GPU_DEVFREQ) ??
+        const gpu = listDir(devfreq).find(n => n === this.hw.gpuDevfreq) ??
             listDir(devfreq).find(n => n.includes('gpu'));
         if (gpu)
             this.gpuFreq = `${devfreq}/${gpu}/cur_freq`;
@@ -250,6 +260,12 @@ export class Sources {
     // °C, or null
     chipTemp() {
         const v = this.socTemp ? readNumber(this.socTemp) : null;
+        return v === null ? null : v / 1000;
+    }
+
+    // the GPU's own zone, °C, or null (none on the phone)
+    gpuTempC() {
+        const v = this.gpuZoneTemp ? readNumber(this.gpuZoneTemp) : null;
         return v === null ? null : v / 1000;
     }
 
@@ -330,6 +346,17 @@ export function chipText(celsius, share) {
         return share === null ? '' : `${Math.round(share * 100)}%`;
     const t = `${Math.round(celsius)}°`;
     return share === null ? t : `${t} · ${Math.round(share * 100)}%`;
+}
+
+// the panel's GPU head, its right side: "35° · 343 MHz" where the GPU has
+// a zone of its own (the tablet), else the frequency alone (the phone);
+// mhz: the unit's word
+export function gpuCaption(celsius, hz, mhz) {
+    const freq = hz ? `${Math.round(hz / 1e6)} ${mhz}` : '';
+    if (celsius === null || celsius === undefined)
+        return freq;
+    const t = `${Math.round(celsius)}°`;
+    return freq ? `${t} · ${freq}` : t;
 }
 
 // the cores' loads in two groups, little then big, from cpufreq's clusters
