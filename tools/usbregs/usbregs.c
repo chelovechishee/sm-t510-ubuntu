@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Dump the USB PHY, DWC3, PMU and USB clock registers of the SM-T510 to the
  * kernel log, to compare the working downstream setup with mainline.

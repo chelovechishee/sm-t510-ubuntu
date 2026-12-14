@@ -149,6 +149,33 @@ build() {
 	local d=$1 tmpl=$2
 	shift 2
 	mkdir -p "$d/DEBIAN"
+	# the licence of our files (README.md, "License"), unless the package
+	# has a copyright file of its own (packaging/PACKAGE/copyright)
+	local doc
+	doc=$d/usr/share/doc/$(basename "$d")
+	if [ ! -f "$doc/copyright" ]; then
+		install -d "$doc"
+		if [ -f "$P/$(basename "$d")/copyright" ]; then
+			install -m 644 "$P/$(basename "$d")/copyright" "$doc/copyright"
+		else
+			cat > "$doc/copyright" <<-EOF
+			Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+			Upstream-Name: sm-t510-ubuntu
+			Source: https://github.com/chelovechishee/sm-t510-ubuntu
+
+			Files: *
+			Copyright: 2026 chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+			License: GPL-2.0+
+			 This program is free software; you can redistribute it and/or modify
+			 it under the terms of the GNU General Public License as published by
+			 the Free Software Foundation; either version 2 of the License, or (at
+			 your option) any later version.
+			 .
+			 On Debian and Ubuntu systems the full text of the GNU General Public
+			 License version 2 is in /usr/share/common-licenses/GPL-2.
+			EOF
+		fi
+	fi
 	(cd "$d" && find . -path ./DEBIAN -prune -o -type f -printf '%P\0' |
 		sort -z | xargs -0r md5sum) > "$d/DEBIAN/md5sums"
 	[ -s "$d/DEBIAN/md5sums" ] || rm "$d/DEBIAN/md5sums"

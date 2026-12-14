@@ -1030,10 +1030,12 @@ new file mode 100644
 index 000000000..ab725e202
 --- /dev/null
 +++ b/include/linux/mfd/samsung/s2mpu08.h
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,108 @@
 +/* SPDX-License-Identifier: GPL-2.0+ */
 +/*
 + * Samsung S2MPU08 PMIC (Exynos 7885/7904, behind the SPEEDY bus)
++ *
++ * Copyright (C) 2016 Samsung Electrnoics
 + *
 + * Register map of the PMIC block (SPEEDY device 1), from the Samsung
 + * downstream kernel.

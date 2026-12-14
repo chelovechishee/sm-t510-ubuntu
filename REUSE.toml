@@ -1,0 +1,74 @@
+# Licences of the files in this repository (https://reuse.software, spec 3.2).
+# A file's own SPDX-License-Identifier line wins over these annotations,
+# except where precedence is "override" (patches: the SPDX lines inside them
+# belong to the files they create, not to the patch). Later annotations win
+# over earlier ones that match the same file.
+version = 1
+
+# Everything of ours: GPL-2.0-or-later (LICENSE)
+[[annotations]]
+path = "**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 chelovechishee <261262090+chelovechishee@users.noreply.github.com>"
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+# The kernel patches: the kernel's licence. The files they add keep the
+# licence and the copyright notices each one states; the drivers ported
+# from Samsung's GPL kernel (SCSC Wi-Fi and Bluetooth, ABOX, COD3035X) are
+# Samsung's, GPL-2.0-only (NOTICE)
+[[annotations]]
+path = "mainline/patches/0*.patch"
+precedence = "override"
+SPDX-FileCopyrightText = ["2026 chelovechishee <261262090+chelovechishee@users.noreply.github.com>", "Samsung Electronics Co., Ltd. (the ported drivers, as each file says)"]
+SPDX-License-Identifier = "GPL-2.0-only"
+
+# Our changes to minimal_sboot_wrapper (VDavid003), whose repository states
+# no licence (NOTICE, part 4)
+[[annotations]]
+path = "mainline/patches/sboot-wrapper.patch"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 chelovechishee <261262090+chelovechishee@users.noreply.github.com>"
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+# Patches to other projects: that project's licence
+[[annotations]]
+path = ["packaging/mutter/*.patch", "packaging/gnome-control-center/*.patch"]
+precedence = "override"
+SPDX-FileCopyrightText = ["2026 chelovechishee <261262090+chelovechishee@users.noreply.github.com>", "the upstream project's authors"]
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+[[annotations]]
+path = ["packaging/gnome-snapshot/*.patch", "packaging/gnome-snapshot/ru.po", "packaging/resources/*.patch"]
+precedence = "override"
+SPDX-FileCopyrightText = ["2026 chelovechishee <261262090+chelovechishee@users.noreply.github.com>", "the upstream project's authors"]
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# libcamera: its code is LGPL-2.1-or-later; the patches also touch its
+# build files and tuning files (CC0-1.0, as they say inside) and the
+# Bayer shader (BSD-2-Clause, Morgan McGuire)
+[[annotations]]
+path = ["camera/libcamera-0.7.0-t510.patch", "camera/libcamera-0.7.0-t510-still.patch"]
+precedence = "override"
+SPDX-FileCopyrightText = ["2026 chelovechishee <261262090+chelovechishee@users.noreply.github.com>", "the upstream project's authors"]
+SPDX-License-Identifier = "LGPL-2.1-or-later AND CC0-1.0 AND BSD-2-Clause"
+
+[[annotations]]
+path = "camera/libcamera-0.7.0-t510-unwind.patch"
+precedence = "override"
+SPDX-FileCopyrightText = ["2026 chelovechishee <261262090+chelovechishee@users.noreply.github.com>", "the upstream project's authors"]
+SPDX-License-Identifier = "LGPL-2.1-or-later"
+
+[[annotations]]
+path = "packaging/mesa/*.patch"
+precedence = "override"
+SPDX-FileCopyrightText = ["2026 chelovechishee <261262090+chelovechishee@users.noreply.github.com>", "the upstream project's authors"]
+SPDX-License-Identifier = "MIT"
+
+# Generated files and facts: the VBMETA image avbtool made (verification
+# off, no key), the tablet's partition table as heimdall prints it, the
+# repository's public key
+[[annotations]]
+path = ["vbmeta.img", "configs/sm-t510.pit.txt", "packaging/t510-archive-keyring/t510-archive-keyring.gpg"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 chelovechishee <261262090+chelovechishee@users.noreply.github.com>"
+SPDX-License-Identifier = "CC0-1.0"

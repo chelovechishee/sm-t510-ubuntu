@@ -1,0 +1,41 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: sm-t510-ubuntu
+Source: https://github.com/chelovechishee/sm-t510-ubuntu
+Comment: The boot image holds Linux 7.3 with the patches of
+ mainline/patches, minimal_sboot_wrapper and an initramfs with BusyBox and
+ our charging screen. The repository's NOTICE says where each part comes
+ from; the sources are the repository at the version's tag, kernel.org's
+ linux-7.3 and Ubuntu's busybox source package.
+
+Files: *
+Copyright: 2026 chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+License: GPL-2.0+
+ This program is free software; you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation; either version 2 of the License, or (at
+ your option) any later version.
+ .
+ On Debian and Ubuntu systems the full text of the GNU General Public
+ License version 2 is in /usr/share/common-licenses/GPL-2.
+
+Files: usr/lib/t510/boot-mainline.img
+Copyright: Linus Torvalds and the Linux kernel's authors
+ 2012-2021 Samsung Electronics Co., Ltd. (the SCSC Wi-Fi and Bluetooth,
+ ABOX and COD3035X drivers, ported from Samsung's GPL kernel of the
+ SM-T510; their files keep Samsung's notices)
+ 2009 Cambridge Silicon Radio Ltd.
+ 2026 chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+ BusyBox: Erik Andersen, Rob Landley, Denys Vlasenko and others
+License: GPL-2.0
+ The kernel and BusyBox are under the GNU General Public License version
+ 2 only. The program t510-charger in the initramfs is ours
+ (GPL-2.0-or-later), linked statically with the GNU C Library
+ (LGPL-2.1-or-later; /usr/share/common-licenses/LGPL-2.1).
+ .
+ The S-Boot wrapper in front of the kernel is minimal_sboot_wrapper by
+ Virág Dávid (github.com/VDavid003/minimal_sboot_wrapper, commit
+ f0fbe9c8c812f15507988153a7ae63fe316c6a66) with our changes; its
+ repository states no licence.
+ .
+ On Debian and Ubuntu systems the full text of the GNU General Public
+ License version 2 is in /usr/share/common-licenses/GPL-2.

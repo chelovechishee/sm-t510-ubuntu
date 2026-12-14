@@ -1,0 +1,163 @@
+Ubuntu for the Samsung Galaxy Tab A 10.1 (2019, SM-T510): notices
+=================================================================
+
+Our own work is under the GNU General Public License, version 2 or (at
+your option) any later version (LICENSE). REUSE.toml and the licence line
+of each file say which licence a file has; the kernel patches keep the
+licence and the copyright notices each file they add states (README.md,
+"License"). The licence texts are in LICENSES/.
+
+
+1. Code ported from Samsung's kernel
+------------------------------------
+
+These drivers in our kernel patches (mainline/patches) are Samsung's code
+from the kernel source Samsung publishes for this tablet under the GNU GPL
+version 2 (the Android 11 kernel of the SM-T510, as kept at
+github.com/gta3xlwifi-dev/android_kernel_gta3xlwifi, commit
+00e4b9481434f9b0b644925a9bb2feaf3940219d), ported to Linux 7.3. They
+stay under GPL-2.0-only and keep their original copyright and authorship
+notices in every file; what we added around them (the compat headers and
+glue files, Kconfig and Makefiles, scsc_bluez) is marked as ours by its
+own SPDX line.
+
+Samsung SCSC "Maxwell" Wi-Fi and Bluetooth core
+  Patches: 0013, 0042 (drivers/misc/samsung/scsc, include/scsc)
+  Copyright (c) 2014-2019 Samsung Electronics Co., Ltd.;
+  include/scsc/trace.h also Copyright (C) 2009 Cambridge Silicon Radio Ltd.
+
+Samsung SCSC Wi-Fi driver (slsi)
+  Patches: 0014, 0062 (drivers/net/wireless/scsc, and its PCIe headers in
+  drivers/misc/samsung/scsc)
+  Copyright (c) 2012-2021 Samsung Electronics Co., Ltd. (some files: "and
+  its Licensors")
+
+Samsung SCSC Bluetooth service
+  Patch: 0043 (drivers/misc/samsung/scsc_bt; scsc_bluez.c and .h are ours)
+  Copyright (c) 2014-2016 Samsung Electronics Co., Ltd.
+
+Samsung ABOX audio DSP driver
+  Patches: 0018, 0019, 0021, 0023, 0034 (sound/soc/samsung/abox,
+  include/sound/samsung)
+  Copyright (c) 2016 Samsung Electronics Co. Ltd.; author Gyeongtaek Lee
+
+Samsung COD3035X audio codec
+  Patches: 0044, 0073 (sound/soc/codecs/cod3035x.c, cod3035x.h)
+  Copyright (c) 2014 Samsung Electronics Co. Ltd.
+
+The S2MPU08 PMIC's register map (include/linux/mfd/samsung/s2mpu08.h,
+patch 0009) is Samsung's, GPL-2.0-or-later, Copyright (C) 2016 Samsung
+Electronics.
+
+
+2. Where the kernel's other hardware data come from
+---------------------------------------------------
+
+The SM-T510 has no public documentation. The rest of our kernel code
+(the device tree, touch, SPEEDY, USB-C, display, camera, charger, clock
+and power drivers) is our own, written for mainline Linux; some of its
+values were taken, as values, from the same GPL source: the device
+tree's clocks, pins, regulators and operating points, the backlight's
+brightness table, the thermal sensor's trimming, the S2MM005 controller's
+register layout and states, the camera sensors' register settings (the
+fimc-is set files), the touch controller's command and event format, and
+the TFA9896 amplifier's initialisation sequence (NXP's GPL tfa98xx
+driver). The patches' messages and the files' comments say what was taken
+from where.
+
+
+3. What this repository and our images do not contain
+-----------------------------------------------------
+
+No firmware, library or data file of Samsung's. The tablet's own firmware
+(Wi-Fi and Bluetooth, the audio DSP) stays in its Android VENDOR
+partition and is used in place: /lib/firmware holds only links to it. The
+ACPM DVFS plugin (exynos7885_acpm_fvp.fw), a file of Samsung's GPL kernel
+tree above, is not distributed by this project either: the installer
+(scripts/seed-image.sh) downloads it on the installing PC into that
+person's own copy of the image, and t510-firmware --fetch downloads it on
+the tablet; the published image is checked to be without it.
+
+Samsung and Galaxy are trademarks of Samsung Electronics Co., Ltd.;
+Ubuntu is a registered trademark of Canonical Ltd. This project is not
+affiliated with them.
+
+
+4. Third-party parts the build fetches
+--------------------------------------
+
+None of these is in the repository (the patches to them are). The build
+fetches them at fixed versions, commits or checksums; they end up in our
+boot images (the GitHub release and the package t510-kernel), in the
+system image or in packages of our apt repository, as listed.
+
+Linux 7.3
+  From: cdn.kernel.org, linux-7.3.tar.xz (mainline/build-kernel.sh), with
+        mainline/patches and mainline/configs/t510.fragment
+  In:   boot-mainline.img and boot-install.img (release); t510-kernel
+  Licence: GPL-2.0-only (the kernel's COPYING), the ported drivers of
+  part 1 included. No firmware is built in.
+
+minimal_sboot_wrapper
+  From: github.com/VDavid003/minimal_sboot_wrapper, commit
+        f0fbe9c8c812f15507988153a7ae63fe316c6a66, with
+        mainline/patches/sboot-wrapper.patch (mainline/make-boot.sh)
+  In:   both boot images; t510-kernel
+  Licence: its repository states none (no licence file or notice).
+  Author: Virág Dávid. Our changes in sboot-wrapper.patch are
+  GPL-2.0-or-later.
+
+BusyBox
+  From: Ubuntu's busybox-static 1:1.37.0-7ubuntu1 (its /bin/busybox,
+        taken from the system image build)
+  In:   the initramfs of both boot images
+  Licence: GPL-2.0-only; the source is Ubuntu's source package busybox
+  of that version (archive.ubuntu.com, or `apt source busybox`).
+
+The C library linked into t510-charger
+  From: the build machine's aarch64 cross toolchain (glibc, linked
+        statically by mainline/make-boot.sh from tools/charger.c)
+  In:   the initramfs of both boot images
+  Licence: LGPL-2.1-or-later (glibc), with libgcc under the GCC Runtime
+  Library Exception. Our source (tools/charger.c) is here, so the
+  program can be linked again.
+
+The keyboard's word list, words.a13w
+  From: word frequencies and n-gram counts made by
+        words/phone/data/build-data.sh from Tatoeba (tatoeba.org,
+        Russian and English sentences, CC BY 2.0 FR, by the Tatoeba
+        contributors), the Mozilla Common Voice Sentence Collector
+        (Russian, CC0 1.0) and the Russian Wikipedia (dump of
+        2026-11-02, CC BY-SA 4.0, by the Wikipedia contributors); text
+        tokenised, lower-cased, counted and pruned, no sentence stored
+        (words/phone/LICENSES.md)
+  In:   the system image; package t510-words-ru
+  Licence: CC-BY-SA-4.0, https://creativecommons.org/licenses/by-sa/4.0/
+  (the attribution is in /usr/share/doc/t510-words-ru)
+
+Ubuntu's packages that we rebuild
+  mutter 50.1-0ubuntu2.6 (GPL-2.0-or-later), gnome-control-center
+  50.3-0ubuntu0.3 (GPL-2.0-or-later), gnome-snapshot 50.0-0ubuntu1
+  (GPL-3.0-or-later), resources 1.10.2-0ubuntu3.1 (GPL-3.0-or-later),
+  libcamera 0.7.0-1ubuntu2 (LGPL-2.1-or-later, its tuning files CC0-1.0),
+  mesa 26.2.4-1ubuntu1~26.04.1 (MIT)
+  From: Ubuntu's source packages of those versions (the build scripts in
+        packaging/ and camera/), with the patches there
+  In:   the system image; packages of our apt repository (version
+        suffix +t510.N)
+  Licence: each project's own, in the package's copyright file
+  (/usr/share/doc/PACKAGE/copyright); our patches are under the same
+  licence (REUSE.toml). The corresponding source is Ubuntu's source
+  package of that version plus our patch.
+
+Ubuntu 26.04.1 and its packages
+  From: ubuntu-base 26.04.1 (cdimage.ubuntu.com) and the Ubuntu archive
+        as of 2026-12-14 (snapshot.ubuntu.com), scripts/build-image.sh
+  In:   the system image
+  Licence: each package's own (/usr/share/doc/PACKAGE/copyright on the
+  tablet); the sources are Ubuntu's, at the same snapshot.
+
+No AI model of any kind is shipped: face unlock uses the person's own
+model files, added in Settings. Google Chrome is in no image and no
+package of ours; whoever wants it installs Google's package, under
+Google's terms.
