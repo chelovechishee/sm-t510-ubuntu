@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 63/68] arm64: dts: exynos7885: the watchdog and the general
+Subject: [PATCH 63/69] arm64: dts: exynos7885: the watchdog and the general
  purpose ADC
 
 The watchdog counts the oscillator and its reset is masked in the PMU.

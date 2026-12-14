@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 62/68] net: wireless: scsc: the COUNTRY private command
+Subject: [PATCH 62/69] net: wireless: scsc: the COUNTRY private command
  through ndo_siocdevprivate
 
 Since Linux 5.15 SIOCDEVPRIVATE goes only to ndo_siocdevprivate, so

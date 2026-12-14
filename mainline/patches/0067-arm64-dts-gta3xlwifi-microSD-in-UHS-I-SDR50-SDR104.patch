@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 67/68] arm64: dts: gta3xlwifi: microSD in UHS-I (SDR50,
+Subject: [PATCH 67/69] arm64: dts: gta3xlwifi: microSD in UHS-I (SDR50,
  SDR104)
 
 LDO2, the card's I/O supply, gets the stock range 1.8-3.375 V (it was

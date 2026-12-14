@@ -121,12 +121,14 @@ charger.
 
 Temperatures come from the vendor's thermistors on the general purpose ADC
 (`adc@120a0000`, ADC v3 of the 7885, 12 channels, raw codes; patch 0057,
-its `CMU_CORE` gate in 0056): channel 1 battery, 0 next to the SoC, 4 "PA"
-(its code rises with temperature, unlike the others), 6 board; 2 is
+its `CMU_CORE` gate in 0056): channel 1 battery, 0 next to the SoC, 6 board; 2 is
 `adc-in-bat`, 3 the headset jack, 7 its ground detection. Each is a
 `generic-adc-thermal` sensor with the vendor table, in a thermal zone read
-on demand (`battery-thermal`, `ap-thermal`, `pa-thermal`, `board-thermal`,
-no trips). The gauge reads `temp` from the `battery-thermal` zone by name
+on demand (`battery-thermal`, `ap-thermal`, `board-thermal`, no trips).
+Channel 4, the vendor's "PA" NTC, is not fitted on this Wi-Fi board (#101
+dropped its zone, which read 5–6 °C below the others): it floats about mid
+scale like the unused channel 5, noisy, and follows the previously converted
+channel by ~100 codes where the fitted NTCs move by ~5. The gauge reads `temp` from the `battery-thermal` zone by name
 (`samsung,battery-thermal-zone`), at each read, so it never waits for the
 ADC. An open thermistor reads −20 °C, a shorted one 90 °C: both stop
 charging. Without the zone the gauge's `temp_ambient` (its own die,
