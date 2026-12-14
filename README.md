@@ -24,7 +24,7 @@ cd sm-t510-ubuntu
 ```
 
 `install.sh` downloads the system image and the boot images of the current
-release (about 1.1 GB, [Releases](https://github.com/chelovechishee/sm-t510-ubuntu/releases)),
+release (about 650 MB, [Releases](https://github.com/chelovechishee/sm-t510-ubuntu/releases)),
 checks them, asks for your account and Wi-Fi and walks you through the rest.
 What changed between versions: [CHANGELOG.md](CHANGELOG.md).
 
