@@ -11,3 +11,9 @@ Pin-Priority: -1
 Package: libmutter-18-0 gir1.2-mutter-18
 Pin: origin chelovechishee.github.io
 Pin-Priority: 1001
+
+# Our build of GNOME Snapshot (packaging/gnome-snapshot: the tablet's
+# cameras at 30 frames a second, VP8, the turns of the screen) likewise
+Package: gnome-snapshot
+Pin: origin chelovechishee.github.io
+Pin-Priority: 1001

@@ -31,7 +31,7 @@ monospace-font-name='Adwaita Mono 11'
 enabled-extensions=['a13-phone@a13']
 # the dash: a browser (Chrome, when its owner installed it), files, the
 # camera, settings; the Shell leaves out what is not installed
-favorite-apps=['google-chrome.desktop', 'org.gnome.Nautilus.desktop', 't510-camera.desktop', 'org.gnome.Settings.desktop']
+favorite-apps=['google-chrome.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Snapshot.desktop', 'org.gnome.Settings.desktop']
 
 # GNOME's on-screen keyboard (the extension's layouts): the tablet has no
 # keyboard. Onboard (Xfce) keeps to Xfce: its autostart is for Unity and

@@ -83,5 +83,5 @@ export const HW = pick({
     batteryZone: null,               // the fuel gauge's own "temp", if it has one
     gpuDevfreq: '11500000.gpu',      // Mali-G71 MP2 (panfrost)
     accel: 'lis2ds12',
-    cameraApp: 't510-camera.desktop',
+    cameraApp: 'org.gnome.Snapshot.desktop',
 });

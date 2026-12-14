@@ -11,3 +11,5 @@ Terminal=false
 StartupNotify=true
 Categories=AudioVideo;Video;Recorder;Graphics;Photography;
 Keywords=camera;photo;video;webcam;selfie;
+# Xfce's camera: GNOME's is Snapshot (t510-desktop)
+OnlyShowIn=XFCE;

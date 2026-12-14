@@ -10,6 +10,25 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
+## Unreleased (round 2)
+
+Test builds for the owner's tablet, still as 0.14.x.
+
+- The camera in GNOME is GNOME Snapshot, built for the tablet
+  (gnome-snapshot +t510.1, packaging/gnome-snapshot): the phone port's
+  patches (file names, Delete to the Trash, the modes as words) and the
+  tablet's own: the viewfinder at 1280x720 from the sensors' binned modes
+  (30 frames a second; larger ones ran at about 12), VP8 video in real
+  time (there is no H.264 encoder), and the picture and the files turned
+  with the screen in landscape. Its Russian is the phone's. The dock and
+  the bottom bar's camera mark open it; t510-camera stays Xfce's.
+- Face unlock: a new package t510-face, the phone port's a13-faced with the
+  tablet's front camera (the S5K5E9 at 640x480, 30 frames a second), its
+  engine built for the tablet's cores, and the accelerometer's hint for
+  the turn of the face. It adds its step to the login and lock screens'
+  PAM (gdm-password) and takes it out again when removed. The two models
+  are the person's own: a13-face-models adds them.
+
 ## 0.14.4 — the wallpapers and a tidier app grid (build #100)
 
 Not published yet: a test build for the owner's tablet, on top of 0.14.3.

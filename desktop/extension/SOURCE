@@ -2,3 +2,4 @@
 commit 35da1b370e355fe1bcaed51a59b971903f52fcb9
 branch claude/tablet-shell
 changed no
+local device.js: the tablet's cameraApp is org.gnome.Snapshot.desktop (round 2, t510's own Snapshot build); the same line still to go to claude/tablet-shell

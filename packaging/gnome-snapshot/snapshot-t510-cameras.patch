@@ -1,0 +1,305 @@
+Description: the SM-T510's cameras: 30 frames a second, VP8, the turns
+ The viewfinder is no larger than the sensors' 2x2 binned modes (1296x972,
+ so 1280x720): larger, libcamera's soft ISP develops the full 5 or 8 MP
+ frame for each one and the viewfinder runs at about 12 frames a second.
+ The tablet has no H.264 encoder: VP8 runs in real time (deadline 1,
+ cpu-used 16, 4 threads, 4 Mbit/s). The screen turns to landscape: the
+ viewfinder turns its picture with mutter's transform of the primary
+ monitor (DisplayConfig, read at the start and at each MonitorsChanged),
+ and the photo and video files get the same turn, as pixels (videoflip
+ by the stream's image-orientation tag, then by the screen's turn), so
+ they need no metadata of their own (WebM has none).
+Author: SM-T510 port
+Forwarded: not-needed
+Last-Update: 2026-12-14
+---
+diff --git a/aperture/src/utils.rs b/aperture/src/utils.rs
+index 72ab13b..2d9f098 100644
+--- a/aperture/src/utils.rs
++++ b/aperture/src/utils.rs
+@@ -32,7 +32,11 @@ pub(crate) mod caps {
+     pub(crate) fn best_mode(caps: &gst::Caps) -> Option<Size> {
+         const MIN_WIDTH: i32 = 640;
+         const MIN_HEIGHT: i32 = 480;
+-        const MAX_HEIGHT: i32 = 1080;
++        // SM-T510: no larger than the sensors' 2x2 binned modes (1296x972):
++        // a larger viewfinder makes libcamera's soft ISP develop the full
++        // 5 or 8 MP frame on the CPU for each one, about 12 frames a second
++        // instead of 30 (the 16:9 choice is then 1280x720)
++        const MAX_HEIGHT: i32 = 720;
+         const OPTIMAL_RATIO: f32 = 16.0 / 9.0;
+ 
+         let mut best_size_optimal_ratio: Option<Size> = None;
+diff --git a/aperture/src/viewfinder.rs b/aperture/src/viewfinder.rs
+index d5fb0aa..567d798 100644
+--- a/aperture/src/viewfinder.rs
++++ b/aperture/src/viewfinder.rs
+@@ -27,6 +27,97 @@ const A13_OPENH264_THREADS: u32 = 4;
+ /// scan (at most 48 frames, 2 s) and the write of the raw frame.
+ const A13_STILL_TIMEOUT: u64 = 6;
+ 
++/// SM-T510: VP8 (there is no H.264 encoder on the tablet) in real time on
++/// its CPUs, as the tablet's own camera recorded: the fastest setting, 4
++/// threads, 4 Mbit/s for 1280x720 (vp8enc counts bits, not kbit/s).
++const T510_VP8_BITRATE: i32 = 4_000_000;
++const T510_VP8_THREADS: i32 = 4;
++
++/// SM-T510: the screen's turn, in quarter turns counterclockwise (mutter's
++/// transform of the primary monitor, 0..3), from GNOME's DisplayConfig; 0
++/// when it cannot be read. The tablet's screen turns to landscape, and
++/// the camera's picture comes turned by the sensor's mounting only.
++fn t510_screen_turn() -> u32 {
++    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
++        return 0;
++    };
++    let Ok(state) = bus.call_sync(
++        Some("org.gnome.Mutter.DisplayConfig"),
++        "/org/gnome/Mutter/DisplayConfig",
++        "org.gnome.Mutter.DisplayConfig",
++        "GetCurrentState",
++        None,
++        None,
++        gio::DBusCallFlags::NONE,
++        1000,
++        gio::Cancellable::NONE,
++    ) else {
++        return 0;
++    };
++    // (serial, monitors, logical monitors (x, y, scale, transform,
++    // primary, monitors, properties), properties)
++    if state.n_children() < 3 {
++        return 0;
++    }
++    let logical = state.child_value(2);
++    let mut turn = None;
++    for i in 0..logical.n_children() {
++        let monitor = logical.child_value(i);
++        if monitor.n_children() < 5 {
++            continue;
++        }
++        let transform = monitor.child_value(3).get::<u32>().unwrap_or(0) & 3;
++        if monitor.child_value(4).get::<bool>().unwrap_or(false) {
++            return transform;
++        }
++        turn.get_or_insert(transform);
++    }
++    turn.unwrap_or(0)
++}
++
++/// SM-T510: the clockwise turn (degrees) the camera's upright picture
++/// needs on a screen turned `turn` quarter turns: a back camera's picture
++/// the screen's way round; a front camera's the other way, as its picture
++/// is unmirrored here (the viewfinder mirrors it afterwards, around the
++/// screen's own axis; the files are not mirrored).
++fn t510_picture_turn(turn: u32, front: bool) -> u32 {
++    let cw = (turn % 4) * 90;
++    if front { (360 - cw) % 360 } else { cw }
++}
++
++/// SM-T510: videoflip's method for a clockwise turn.
++fn t510_flip_method(degrees: u32) -> &'static str {
++    match degrees {
++        90 => "90r",
++        180 => "180",
++        270 => "90l",
++        _ => "identity",
++    }
++}
++
++/// SM-T510: the filter in front of the photo and the video encoders: the
++/// sensor's mounting (videoflip's automatic method, from the stream's
++/// image-orientation tag, which it sets to rotate-0 after it; so the files
++/// carry no turn of their own and every viewer shows them alike), then
++/// the screen's turn (`turn`, set at each capture), then videoconvert.
++fn t510_file_filter(turn: &gst::Element) -> gst::Element {
++    let bin = gst::Bin::default();
++    let mount = gst::ElementFactory::make("videoflip")
++        .build()
++        .expect("Missing GStreamer Good Plug-ins");
++    mount.set_property_from_str("video-direction", "auto");
++    let convert = gst::ElementFactory::make("videoconvert")
++        .build()
++        .expect("Missing GStreamer Base Plug-ins");
++    bin.add_many([&mount, turn, &convert]).unwrap();
++    gst::Element::link_many([&mount, turn, &convert]).unwrap();
++    bin.add_pad(&gst::GhostPad::with_target(&mount.static_pad("sink").unwrap()).unwrap())
++        .unwrap();
++    bin.add_pad(&gst::GhostPad::with_target(&convert.static_pad("src").unwrap()).unwrap())
++        .unwrap();
++    bin.upcast()
++}
++
+ /// A13 port: the still socket of libcamera's soft ISP, if it is there and
+ /// so is a13-still.
+ fn a13_still_socket() -> Option<PathBuf> {
+@@ -296,6 +387,13 @@ mod imp {
+ 
+         pub picture: gtk::Picture,
+         pub offload: gtk::GraphicsOffload,
++
++        // SM-T510: the screen's turn (t510_screen_turn), read at the
++        // start and at each MonitorsChanged of mutter; the turns of the
++        // photo and the video filters (t510_file_filter)
++        pub t510_turn: Cell<u32>,
++        pub t510_image_turn: OnceCell<gst::Element>,
++        pub t510_video_turn: OnceCell<gst::Element>,
+     }
+ 
+     impl Viewfinder {
+@@ -441,9 +539,8 @@ mod imp {
+         type Type = super::Viewfinder;
+         type ParentType = gtk::Widget;
+ 
+-        fn class_init(klass: &mut Self::Class) {
+-            klass.set_layout_manager_type::<gtk::BinLayout>();
+-        }
++        // SM-T510: no class_init with a BinLayout: size_allocate() lays
++        // the picture out, turned with the screen
+     }
+ 
+     #[glib::derived_properties]
+@@ -536,10 +633,12 @@ mod imp {
+             tee.add_branch(&sink);
+             camerabin.set_property("viewfinder-sink", &tee);
+ 
+-            let videoconvert_video = gst::ElementFactory::make("videoconvert")
++            // SM-T510: the files upright (t510_file_filter)
++            let video_turn = gst::ElementFactory::make("videoflip")
+                 .build()
+-                .expect("Missing GStreamer Base Plug-ins");
+-            camerabin.set_property("video-filter", &videoconvert_video);
++                .expect("Missing GStreamer Good Plug-ins");
++            camerabin.set_property("video-filter", t510_file_filter(&video_turn));
++            self.t510_video_turn.set(video_turn).unwrap();
+ 
+             let caps_video = gst_video::video_make_raw_caps(&[
+                 gst_video::VideoFormat::I420,
+@@ -548,13 +647,35 @@ mod imp {
+             .build();
+             camerabin.set_property("video-capture-caps", caps_video);
+ 
+-            let videoconvert_image = gst::ElementFactory::make("videoconvert")
++            let image_turn = gst::ElementFactory::make("videoflip")
+                 .build()
+-                .expect("Missing GStreamer Base Plug-ins");
+-            camerabin.set_property("image-filter", &videoconvert_image);
++                .expect("Missing GStreamer Good Plug-ins");
++            camerabin.set_property("image-filter", t510_file_filter(&image_turn));
++            self.t510_image_turn.set(image_turn).unwrap();
+ 
+             self.sink_paintable.set(paintablesink).unwrap();
+ 
++            // SM-T510: the screen's turn, now and whenever it changes
++            self.t510_turn.set(t510_screen_turn());
++            if let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
++                let weak = obj.downgrade();
++                #[allow(deprecated)]
++                bus.signal_subscribe(
++                    Some("org.gnome.Mutter.DisplayConfig"),
++                    Some("org.gnome.Mutter.DisplayConfig"),
++                    Some("MonitorsChanged"),
++                    Some("/org/gnome/Mutter/DisplayConfig"),
++                    None,
++                    gio::DBusSignalFlags::NONE,
++                    move |_, _, _, _, _, _| {
++                        if let Some(obj) = weak.upgrade() {
++                            obj.imp().t510_turn.set(t510_screen_turn());
++                            obj.queue_allocate();
++                        }
++                    },
++                );
++            }
++
+             self.picture
+                 .set_accessible_role(gtk::AccessibleRole::Presentation);
+             self.picture.set_hexpand(true);
+@@ -671,6 +792,40 @@ mod imp {
+             self.parent_unrealize();
+         }
+ 
++        // SM-T510: the picture turned with the screen. The offload (the
++        // picture's parent) gets the viewfinder's size, sides swapped for
++        // a quarter turn, and the turn around the middle
++        // (t510_picture_turn: the opposite way for a front camera, as
++        // snapshot() mirrors it around the screen's own axis afterwards).
++        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
++            let degrees = t510_picture_turn(self.t510_turn.get(), self.is_front_camera.get());
++            let orientation = match (degrees % 180, orientation) {
++                (0, orientation) => orientation,
++                (_, gtk::Orientation::Horizontal) => gtk::Orientation::Vertical,
++                _ => gtk::Orientation::Horizontal,
++            };
++            let (min, nat, _, _) = self.offload.measure(orientation, for_size);
++            (min, nat, -1, -1)
++        }
++
++        fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
++            let degrees = t510_picture_turn(self.t510_turn.get(), self.is_front_camera.get());
++            if degrees % 180 == 0 {
++                let transform = (degrees == 180).then(|| {
++                    gsk::Transform::new()
++                        .translate(&graphene::Point::new(width as f32, height as f32))
++                        .rotate(180.0)
++                });
++                self.offload.allocate(width, height, -1, transform);
++            } else {
++                let transform = gsk::Transform::new()
++                    .translate(&graphene::Point::new(width as f32 / 2.0, height as f32 / 2.0))
++                    .rotate(degrees as f32)
++                    .translate(&graphene::Point::new(-(height as f32) / 2.0, -(width as f32) / 2.0));
++                self.offload.allocate(height, width, -1, Some(transform));
++            }
++        }
++
+         fn snapshot(&self, snapshot: &gtk::Snapshot) {
+             if self.is_front_camera.get() {
+                 let w = self.obj().width() as f32;
+@@ -856,8 +1011,18 @@ impl Viewfinder {
+         Ok(())
+     }
+ 
++    /// SM-T510: a file's turn: the screen's, as the viewfinder shows it.
++    fn t510_set_file_turn(&self, turn: Option<&gst::Element>) {
++        let imp = self.imp();
++        if let Some(turn) = turn {
++            let degrees = t510_picture_turn(imp.t510_turn.get(), imp.is_front_camera.get());
++            turn.set_property_from_str("video-direction", t510_flip_method(degrees));
++        }
++    }
++
+     /// The viewfinder's own capture: one frame of the stream, by camerabin.
+     fn camerabin_capture(&self, location: &Path) {
++        self.t510_set_file_turn(self.imp().t510_image_turn.get());
+         let camerabin = self.imp().camerabin();
+         camerabin.set_property_from_str("mode", "mode-image");
+         camerabin.set_property("location", location.display().to_string());
+@@ -1210,6 +1375,7 @@ impl Viewfinder {
+             self.notify_is_recording();
+         };
+ 
++        self.t510_set_file_turn(imp.t510_video_turn.get());
+         let camerabin = imp.camerabin();
+         camerabin.set_property_from_str("mode", "mode-video");
+         camerabin.set_property("location", location.as_ref().display().to_string());
+@@ -1517,7 +1683,11 @@ impl Viewfinder {
+             )
+             .item(
+                 ElementPropertiesMapItem::builder("vp8enc")
+-                    .field("target-bitrate", DEFAULT_BITRATE)
++                    .field("target-bitrate", T510_VP8_BITRATE)
++                    // deadline 1: real time; cpu-used 16: the fastest
++                    .field("deadline", 1i64)
++                    .field("cpu-used", 16i32)
++                    .field("threads", T510_VP8_THREADS)
+                     .build(),
+             )
+             .item(
+@@ -1795,6 +1965,8 @@ impl Viewfinder {
+ 
+         let is_front_camera = !matches!(camera.location(), crate::CameraLocation::Back);
+         imp.is_front_camera.set(is_front_camera);
++        // SM-T510: the front camera's picture turns the other way
++        self.queue_allocate();
+ 
+         Ok(())
+     }
