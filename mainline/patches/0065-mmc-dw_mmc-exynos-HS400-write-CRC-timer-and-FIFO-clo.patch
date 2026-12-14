@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 65/66] mmc: dw_mmc-exynos: HS400 write CRC timer and FIFO
+Subject: [PATCH 65/67] mmc: dw_mmc-exynos: HS400 write CRC timer and FIFO
  clock delay from the DT
 
 The Exynos HS400 setup keeps the write CRC status timer (HS400_DQS_EN

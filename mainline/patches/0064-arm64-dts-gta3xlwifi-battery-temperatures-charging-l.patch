@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 64/66] arm64: dts: gta3xlwifi: battery temperatures, charging
+Subject: [PATCH 64/67] arm64: dts: gta3xlwifi: battery temperatures, charging
  limits, the gauge IRQ
 
 - The four thermistors of the vendor kernel on ADC channels 0, 1, 4 and

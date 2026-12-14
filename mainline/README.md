@@ -218,11 +218,15 @@ through the batcher.
   time and alarms one register further — there is a millisecond register).
   `rtc0`; the time at boot comes from the PMIC.
 - Regulators: S2MPU08 in `s2mps11.c` (LDO1–14, 33–37, BUCK1–8). The DT lists
-  only regulators with consumers (ldo2 `vqmmc_sd` 1.8–2.8 V, ldo35 `vmmc_sd`
-  3.0 V): the kernel leaves the rest alone. BUCK1–5 are the DVFS rails (MIF,
+  only regulators with consumers (ldo2 `vqmmc_sd` 1.8–3.375 V as stock, ldo35
+  `vmmc_sd` 3.0 V): the kernel leaves the rest alone. BUCK1–5 are the DVFS rails (MIF,
   CPU, INT, G3D) and belong to ACPM.
 - microSD: `mmc@13550000` (MMC_CARD clocks, sd2 pins, card detect `gpa0-7`
-  active low), high-speed 50 MHz; needs `CONFIG_MSDOS_PARTITION` (MBR on the card).
+  active low); needs `CONFIG_MSDOS_PARTITION` (MBR on the card). UHS-I up to
+  SDR104 (#101, as stock): 3.3 V signalling, then 1.8 V from ldo2 and tuning,
+  200 MHz from the 800 MHz CIU clock. Until #100 ldo2 was capped at 2.8 V,
+  the 3.3 V request failed (`vqmmc_sd: unsupportable voltage range`) and the
+  card stayed in high speed, 50 MHz.
 
 Sound: without ABOX (the DSP subsystem with firmware: DMA, UAIF/I2S, routing)
 mainline has no audio channel at all — the codec driver alone is useless (see
