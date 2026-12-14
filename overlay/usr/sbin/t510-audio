@@ -30,22 +30,29 @@ EVIOCGSW = 0x8000451B | (8 << 16)
 CAPTURE = [
     ("ABOX NSRC0", "UAIF0"),
     ("MIC1 Boost Volume", "3"),
+    ("MIC2 Boost Volume", "3"),
     ("MIC3 Boost Volume", "1"),
     ("ADC Left Gain", "150"),
     ("ADC Right Gain", "150"),
 ]
+# Android's dev-dual-mic: left MIC1 (bottom edge), right MIC2 (back)
 BUILTIN_MIC = [
     ("MIC3 MIC3 On", "0"),
     ("ADCL Mixer MIC3L Switch", "0"),
     ("ADCR Mixer MIC3R Switch", "0"),
+    ("ADCR Mixer MIC1R Switch", "0"),
+    ("ADCL Mixer MIC2L Switch", "0"),
     ("ADCL Mixer MIC1L Switch", "1"),
-    ("ADCR Mixer MIC1R Switch", "1"),
+    ("ADCR Mixer MIC2R Switch", "1"),
     ("MIC1 MIC1 On", "1"),
+    ("MIC2 MIC2 On", "1"),
 ]
 HEADSET_MIC = [
     ("MIC1 MIC1 On", "0"),
+    ("MIC2 MIC2 On", "0"),
     ("ADCL Mixer MIC1L Switch", "0"),
     ("ADCR Mixer MIC1R Switch", "0"),
+    ("ADCR Mixer MIC2R Switch", "0"),
     ("ADCL Mixer MIC3L Switch", "1"),
     ("ADCR Mixer MIC3R Switch", "1"),
     ("MIC3 MIC3 On", "1"),
