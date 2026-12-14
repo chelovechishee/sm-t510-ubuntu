@@ -1,0 +1,116 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 65/66] mmc: dw_mmc-exynos: HS400 write CRC timer and FIFO
+ clock delay from the DT
+
+The Exynos HS400 setup keeps the write CRC status timer (HS400_DQS_EN
+bits 23:8) and the FIFO clock delay (HS400_DLINE_CTRL bits 17:16) as the
+bootloader left them. Two optional properties set them instead:
+samsung,dw-mshc-txdt-crc-timer (fast limit, initial value) and
+samsung,dw-mshc-fifo-clk-delay. Without them nothing changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../bindings/mmc/samsung,exynos-dw-mshc.yaml  | 18 ++++++++++++++++
+ drivers/mmc/host/dw_mmc-exynos.c              | 21 +++++++++++++++++++
+ drivers/mmc/host/dw_mmc-exynos.h              |  5 +++++
+ 3 files changed, 44 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/mmc/samsung,exynos-dw-mshc.yaml b/Documentation/devicetree/bindings/mmc/samsung,exynos-dw-mshc.yaml
+index da93c9ac7..e7d0a8032 100644
+--- a/Documentation/devicetree/bindings/mmc/samsung,exynos-dw-mshc.yaml
++++ b/Documentation/devicetree/bindings/mmc/samsung,exynos-dw-mshc.yaml
+@@ -116,6 +116,24 @@ properties:
+       RCLK (Data strobe) delay to control HS400 mode (Latency value for delay
+       line in Read path). If missing, default from hardware is used.
+ 
++  samsung,dw-mshc-txdt-crc-timer:
++    $ref: /schemas/types.yaml#/definitions/uint32-array
++    items:
++      - description: fast limit of the write CRC status timer in HS400
++        maximum: 255
++      - description: initial value of the write CRC status timer in HS400
++        maximum: 255
++    description:
++      If missing, the value found in the controller at probe is used.
++
++  samsung,dw-mshc-fifo-clk-delay:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    minimum: 1
++    maximum: 3
++    description:
++      Delay of the asynchronous FIFO clock in HS400. If missing, the value
++      found in the controller at probe is used.
++
+ required:
+   - compatible
+   - reg
+diff --git a/drivers/mmc/host/dw_mmc-exynos.c b/drivers/mmc/host/dw_mmc-exynos.c
+index 4b76b997d..1e176a368 100644
+--- a/drivers/mmc/host/dw_mmc-exynos.c
++++ b/drivers/mmc/host/dw_mmc-exynos.c
+@@ -44,6 +44,8 @@ struct dw_mci_exynos_priv_data {
+ 	u32				dqs_delay;
+ 	u32				saved_dqs_en;
+ 	u32				saved_strobe_ctrl;
++	u32				txdt_crc_timer;
++	u32				fifo_clk_delay;
+ };
+ 
+ static struct dw_mci_exynos_compatible {
+@@ -287,6 +289,13 @@ static void dw_mci_exynos_config_hs400(struct dw_mci *host, u32 timing)
+ 	if (timing == MMC_TIMING_MMC_HS400) {
+ 		dqs |= DATA_STROBE_EN;
+ 		strobe = DQS_CTRL_RD_DELAY(strobe, priv->dqs_delay);
++		/* the board's values instead of whatever the bootloader left */
++		if (priv->txdt_crc_timer)
++			dqs = (dqs & ~DQS_EN_TXDT_CRC_TIMER_MASK) |
++			      priv->txdt_crc_timer;
++		if (priv->fifo_clk_delay)
++			strobe = (strobe & ~DLINE_FIFO_CLK_DELAY_MASK) |
++				 priv->fifo_clk_delay;
+ 	} else if (timing == MMC_TIMING_UHS_SDR104) {
+ 		dqs &= 0xffffff00;
+ 	} else {
+@@ -421,6 +430,18 @@ static int dw_mci_exynos_parse_dt(struct dw_mci *host)
+ 
+ 	priv->hs400_timing = SDMMC_CLKSEL_TIMING(timing[0], timing[1],
+ 						HS400_FIXED_CIU_CLK_DIV);
++
++	/*
++	 * Optional: the write CRC status timer (fast limit, initial value) and
++	 * the FIFO clock delay for HS400. Without them the values found in
++	 * the registers at probe stay.
++	 */
++	if (!of_property_read_u32_array(np, "samsung,dw-mshc-txdt-crc-timer",
++					timing, 2))
++		priv->txdt_crc_timer = DQS_EN_TXDT_CRC_TIMER(timing[0],
++							     timing[1]);
++	if (!of_property_read_u32(np, "samsung,dw-mshc-fifo-clk-delay", &div))
++		priv->fifo_clk_delay = DLINE_FIFO_CLK_DELAY(div);
+ 	host->priv = priv;
+ 	return 0;
+ }
+diff --git a/drivers/mmc/host/dw_mmc-exynos.h b/drivers/mmc/host/dw_mmc-exynos.h
+index 0280d394a..8e20932ae 100644
+--- a/drivers/mmc/host/dw_mmc-exynos.h
++++ b/drivers/mmc/host/dw_mmc-exynos.h
+@@ -33,10 +33,15 @@
+ /* RCLK_EN register defines */
+ #define DATA_STROBE_EN			BIT(0)
+ #define AXI_NON_BLOCKING_WR	BIT(7)
++#define DQS_EN_TXDT_CRC_TIMER(fast, init)	((((fast) & 0xFF) << 16) | \
++						 (((init) & 0xFF) << 8))
++#define DQS_EN_TXDT_CRC_TIMER_MASK	DQS_EN_TXDT_CRC_TIMER(0xFF, 0xFF)
+ 
+ /* DLINE_CTRL register defines */
+ #define DQS_CTRL_RD_DELAY(x, y)		(((x) & ~0x3FF) | ((y) & 0x3FF))
+ #define DQS_CTRL_GET_RD_DELAY(x)	((x) & 0x3FF)
++#define DLINE_FIFO_CLK_DELAY(x)		(((x) & 0x3) << 16)
++#define DLINE_FIFO_CLK_DELAY_MASK	DLINE_FIFO_CLK_DELAY(0x3)
+ 
+ /* Protector Register */
+ #define SDMMC_EMMCP_BASE	0x1000
+-- 
+2.53.0
+

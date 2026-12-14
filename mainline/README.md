@@ -754,7 +754,12 @@ LC_ALL=C comm -13 <(grep ^CONFIG /tmp/no.config | LC_ALL=C sort) <(grep ^CONFIG 
 - `systemctl reboot recovery` does not work, use `--reboot-argument=`.
 - A background command in an ssh session dies with it — use `systemd-run`.
 - The eMMC shows up ~0.3 s after init starts — wait for `/dev/mmcblk0p33`.
-- HS400 is off in the DT for now (HS200 works, 200 MHz).
+- eMMC: HS400 since #101 (tuned in HS200, then 200 MHz DDR on 8 bits), with
+  the downstream DT's values: HS400 timing `<0 2>`, read strobe delay `0x60`,
+  write CRC timer `0x13`/`0x15` and FIFO clock delay 2 (two optional
+  properties of our `dw_mmc-exynos` patch; without them the values the
+  bootloader left stay). Stock also used enhanced strobe and CMDQ: dw_mmc has
+  neither. Until #100: HS200.
 - In 7.3 `/dev/fb0` is a separate option, `CONFIG_FB_DEVICE` (Xorg fbdev does
   not start without it).
 - `CONFIG_DEVMEM` is on for debugging (devmem in the bring-up init,
