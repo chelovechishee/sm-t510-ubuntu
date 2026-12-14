@@ -11,6 +11,10 @@
 //   tapped; «Отмена», back, a tap beside the menu or a short press of the
 //   power key close it. No countdown (council 2: a phone in a pocket).
 // - The buttons are as wide as the dialog and 72 points tall (9 mm).
+// - The tablet has a third button, «Log Out» (the owner, 12-14: GNOME's own
+//   log out was gone with its menu, and a new shell needs a new session):
+//   gnome-session's Logout without its confirmation (this menu is it); an
+//   app that holds the session still gets GNOME's dialog naming it.
 // - The session ends as GNOME's own end-session does it, without its
 //   dialog: gnome-session's RequestShutdown / RequestReboot (apps are told,
 //   then logind powers off). An app that holds the session (Text Editor
@@ -37,13 +41,14 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 import {_, pgettext} from './i18n.js';
-import {pick} from './device.js';
+import {pick, TABLET} from './device.js';
 import {mm} from './unfold.js';
 
 const T = {
     title: _('Power'),
     off: pgettext('power menu button', 'Power Off'),
     reboot: _('Restart'),
+    logout: _('Log Out'),
     cancel: _('Cancel'),
 };
 
@@ -129,6 +134,23 @@ async function endSession(reboot) {
     }
 }
 
+// the tablet: the session only, without GNOME's confirmation (1: no
+// confirmation; gnome-session still names an app that holds the session)
+async function logOut() {
+    note('log out');
+    if (typeof globalThis.a13PowerMenuTest === 'function') {
+        globalThis.a13PowerMenuTest('logout');
+        return;
+    }
+    try {
+        await Gio.DBus.session.call('org.gnome.SessionManager', '/org/gnome/SessionManager',
+            'org.gnome.SessionManager', 'Logout', new GLib.Variant('(u)', [1]), null,
+            Gio.DBusCallFlags.NONE, GLib.MAXINT32, null);
+    } catch (e) {
+        console.warn(`a13-phone: power menu: log out: ${e.message}`);
+    }
+}
+
 const PowerMenuDialog = GObject.registerClass(
 class PowerMenuDialog extends ModalDialog.ModalDialog {
     _init() {
@@ -147,6 +169,11 @@ class PowerMenuDialog extends ModalDialog.ModalDialog {
             () => this._act(true));
         box.add_child(this._off);
         box.add_child(this._reboot);
+        if (TABLET) {
+            this._logout = this._bigButton(T.logout, 'system-log-out-symbolic', BUTTON_STYLE,
+                null, () => this._act(null));
+            box.add_child(this._logout);
+        }
         this.contentLayout.add_child(box);
         const cancel = this.addButton({
             label: T.cancel,
@@ -187,7 +214,7 @@ class PowerMenuDialog extends ModalDialog.ModalDialog {
             return;
         this._acted = true;
         this.close();
-        endSession(reboot).catch(logError);
+        (reboot === null ? logOut() : endSession(reboot)).catch(logError);
     }
 });
 
