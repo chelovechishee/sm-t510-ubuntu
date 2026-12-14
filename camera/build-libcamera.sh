@@ -5,9 +5,14 @@
 # Only the simple and uvcvideo pipelines and the simple IPA are built; the
 # other packages (cam, gstreamer, pipewire) keep Ubuntu's builds, same ABI.
 # Sources: Ubuntu libcamera_0.7.0-1ubuntu2 unpacked with dpkg-source into
-# $B/src/libcamera plus camera/libcamera-0.7.0-t510.patch, and the arm64
-# libcamera0.7 and libcamera-ipa debs of that version in $B.
-# Needs: libyaml-dev:arm64 libssl-dev:arm64 libudev-dev:arm64 python3-ply.
+# $B/src/libcamera plus camera/libcamera-0.7.0-t510.patch and
+# camera/libcamera-0.7.0-t510-still.patch (+t510.7: full-size stills, tap
+# to focus, the full readout for the viewfinder), in that order (done here
+# when $B/src/libcamera is missing and the source package is in $B/dl),
+# and the arm64 libcamera0.7 and libcamera-ipa debs of that version in $B.
+# REV=7 for this state.
+# Needs: libyaml-dev:arm64 libssl-dev:arm64 libudev-dev:arm64 python3-ply,
+# libegl-dev:arm64 libgles-dev:arm64 libdrm-dev:arm64.
 set -euo pipefail
 T=$(cd "$(dirname "$0")/.." && pwd)
 B=${LIBCAMERA_BUILD:-$HOME/build/libcamera-t510}
@@ -15,6 +20,12 @@ S=$B/src/libcamera
 UV=0.7.0-1ubuntu2
 V=${UV}+t510.${REV:-1}
 MA=aarch64-linux-gnu
+
+if [ ! -d "$S" ]; then
+	dpkg-source --no-check -x "$B/dl/libcamera_$UV.dsc" "$S"
+	patch -d "$S" -p1 < "$T/camera/libcamera-0.7.0-t510.patch"
+	patch -d "$S" -p1 < "$T/camera/libcamera-0.7.0-t510-still.patch"
+fi
 
 cat > "$B/cross-arm64.ini" <<EOI
 [binaries]

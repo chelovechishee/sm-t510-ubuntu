@@ -1,7 +1,9 @@
 Description: the SM-T510's cameras: 30 frames a second, VP8, the turns
- The viewfinder is no larger than the sensors' 2x2 binned modes (1296x972,
- so 1280x720): larger, libcamera's soft ISP develops the full 5 or 8 MP
- frame for each one and the viewfinder runs at about 12 frames a second.
+ The viewfinder and the videos are 1280x720 at most: VP8 records that in
+ real time, and libcamera's soft ISP (+t510.7) scales the sensors' full
+ readout to it on the GPU at 30 frames a second (with +t510.6 and
+ before: the 2x2 binned modes; a larger stream from them ran at about 12
+ frames a second). Photos are the full readout (snapshot-t510-still.patch).
  The tablet has no H.264 encoder: VP8 runs in real time (deadline 1,
  cpu-used 16, 4 threads, 4 Mbit/s). The screen turns to landscape: the
  viewfinder turns its picture with mutter's transform of the primary
@@ -22,10 +24,10 @@ index 72ab13b..2d9f098 100644
          const MIN_WIDTH: i32 = 640;
          const MIN_HEIGHT: i32 = 480;
 -        const MAX_HEIGHT: i32 = 1080;
-+        // SM-T510: no larger than the sensors' 2x2 binned modes (1296x972):
-+        // a larger viewfinder makes libcamera's soft ISP develop the full
-+        // 5 or 8 MP frame on the CPU for each one, about 12 frames a second
-+        // instead of 30 (the 16:9 choice is then 1280x720)
++        // SM-T510: 1280x720 at most: VP8 records that in real time, and
++        // libcamera's soft ISP scales the sensors' full readout to it on
++        // the GPU at 30 frames a second (+t510.7; the binned modes before);
++        // photos are the full readout (snapshot-t510-still.patch)
 +        const MAX_HEIGHT: i32 = 720;
          const OPTIMAL_RATIO: f32 = 16.0 / 9.0;
  

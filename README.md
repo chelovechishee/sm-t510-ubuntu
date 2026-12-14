@@ -55,12 +55,11 @@ What changed between versions: [CHANGELOG.md](CHANGELOG.md).
 | Battery | charge level (S2MU005), charging at stock currents by the kernel driver, set again for every cable (asleep too); a charging screen with the charge in per cent while the tablet is off |
 | USB | USB-C host and device by the S2MM005 controller: flash drives, keyboards, mice, network adapters, sound cards, webcams, phones; the USB network and console to a PC, or a USB disk for it (`t510-usb-disk`) |
 | Bluetooth | Samsung SCSC (ported Samsung service, own BlueZ driver), BlueZ + blueman: pairing, BLE, music from a phone to the speakers (A2DP; tried with an iPhone) |
-| Cameras | rear 8 MP (S5K4HA) and front 5 MP (S5K5E9): own drivers for the receivers (CSIS) and sensors, libcamera's software ISP; GNOME Snapshot (Camera) for photos and videos at 1280x720, other programs through PipeWire |
+| Cameras | rear 8 MP (S5K4HA) and front 5 MP (S5K5E9): own drivers for the receivers (CSIS) and sensors, libcamera's software ISP; GNOME Snapshot (Camera): photos at full size (8 and 5 MP), tap to focus on the rear camera, videos at 1280x720; other programs through PipeWire |
 | Other | microSD (UHS-I), clock (RTC in the PMIC over the SPEEDY bus, wakes the tablet), network printing |
 
 **Not working yet:** Bluetooth calls (the headset profile: the firmware sends call audio to the
-audio DSP), the cameras' full-size photos and the rear camera's autofocus
-in Snapshot (its photos are frames of the 1280x720 viewfinder). Shader derivatives are broken on the G71, so
+audio DSP). Shader derivatives are broken on the G71, so
 GTK4 draws with cairo (`GSK_RENDERER=cairo`).
 
 ## Using the tablet
@@ -90,6 +89,12 @@ folders.
 The camera is GNOME Snapshot (Camera, in the dash and the bottom bar):
 Photo or Video above the button at the bottom, the switch between the
 cameras beside it; photos go to Pictures/Camera, videos to Videos/Camera.
+Tap the picture to focus the rear camera there (the square turns yellow
+when it is sharp, red when nothing could be focused); the exposure follows
+the same point. A photo takes the full sensor (3264x2448 at the back,
+2592x1944 at the front) and is ready a second or two after the shutter
+(a spinner on the thumbnail meanwhile); the viewfinder shows its middle
+in 16:9.
 
 The power key:
 
