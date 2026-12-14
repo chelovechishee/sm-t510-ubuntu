@@ -13,7 +13,8 @@
 //   and «Перезагрузить» (powerMenu.js; GNOME's menu under it showed only
 //   «Ждущий режим» on the phone);
 // - the three sliders' tracks start and end at the same x: the brightness
-//   row keeps the column of the volume's menu arrow free, the text size's
+//   row keeps the column of the volume's menu arrow free (the volume
+//   keeps it too when it has no other device to offer), the text size's
 //   letters sit in the icon and arrow columns (textSize.js);
 // - turned, the sliders are one column (with the battery and the buttons
 //   above them) and the tiles the other, two to a row; the panel is in the
@@ -531,6 +532,26 @@ export class QsPhone {
             keep();
             undo = () => {
                 button.disconnectObject(this);
+                button.set({opacity: 255, reactive: true, visible: child.menuEnabled});
+            };
+        } else if ((name === 'OutputStreamSlider' || name === 'InputStreamSlider') &&
+                   child._menuButton) {
+            // the arrow's column kept also when there is no other device
+            // to choose (the tablet without headphones: its volume track
+            // ran into the column and was longer than the others, 12-14)
+            const button = child._menuButton;
+            const keep = () => {
+                const on = !!child.menuEnabled;
+                button.set({opacity: on ? 255 : 0, reactive: on});
+                if (!button.visible)
+                    button.show();
+            };
+            button.connectObject('notify::visible', keep, this);
+            child.connectObject('notify::menu-enabled', keep, this);
+            keep();
+            undo = () => {
+                button.disconnectObject(this);
+                child.disconnectObject(this);
                 button.set({opacity: 255, reactive: true, visible: child.menuEnabled});
             };
         } else {
