@@ -9,7 +9,7 @@
 //   opened from a list) is a window that goes and another that comes a
 //   moment later. Within SWITCH_MS of an Android window going, the next
 //   Android window is its successor: launch.js keeps the old picture until
-//   it comes (no shrink into the icon), apps.js shows no other app meanwhile
+//   it comes, apps.js shows no other app meanwhile
 //   (it was Happ, the VPN's window, always open: it took the focus, and the
 //   screen turned for it) and puts the new window on the old one's screen,
 //   rotate.js holds portrait through the gap. If the focus went to another

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// An app opens from its icon at once, and closes back into it (the
+// An app opens from its icon at once, and closes at once (the
 // person's choice of 2026-12-06: no opening animation, the app is there as
 // soon as it is ready; before, 2026-11-30, a card grew out of the icon):
 // - a tap on an app's icon (the grid, a folder, the dash, a search
@@ -26,19 +26,19 @@
 //   STUCK_S). A launcher that hands its window to an instance already
 //   running (Chrome's web apps, single-instance apps) stops at once: the
 //   splash waits STOPPED_MS for that window.
-// - An app's window that closes while it is shown (the app quits) shrinks
-//   back into the icon it was opened from, the icon showing up there as
-//   the window goes; with no such icon (opened another way, or the screen
-//   turned since), into the home handle.
+// - An app's window that closes goes at once, with no effect: neither
+//   GNOME's fade and zoom nor a shrink back into its icon (the person's
+//   choice of 2026-12-14, phone and tablet; before, it shrank into the
+//   icon it was opened from). The same for dialogs.
 // - Android apps (android.js): Waydroid's launcher command ends at once and
 //   the app's first window (its splash) often goes a moment later, the next
 //   activity's window coming in its place. The splash waits for the next
 //   one (up to STUCK_S); and an Android
 //   window that goes while shown, leaving its screen empty, stays as it is
-//   (no shrink) until the next Android window is shown; after HOLD_MS it
-//   fades out slowly (FADE_MS), and a successor that comes meanwhile just
-//   takes its place. No shrink into the icon for Android windows at all: a
-//   real close cannot be told from a slow switch in time. One that goes
+//   until the next Android window is shown; after HOLD_MS it goes at once,
+//   and a successor that comes meanwhile just
+//   takes its place (a real close cannot be told from a slow switch in
+//   time). One that goes
 //   from over another window (a picker, a chat back to its list) just goes,
 //   as on Android. Android's keyboard window is not the app's (no splash,
 //   no effect, no fade). In Waydroid's full UI mode (one window for all of
@@ -58,11 +58,7 @@ import {InjectionManager} from 'resource:///org/gnome/shell/extensions/extension
 
 import * as Android from './android.js';
 import {isAppWindow} from './apps.js';
-import {BAR_HEIGHT, barZones} from './gestures.js';
-import {Spring, animationsOn} from './unfold.js';
 
-// the closing window into its icon: a soft spring
-const SHRINK = {omega: 22, zeta: 0.92};
 const SPLASH_ICON = 72;        // points: the icon in the middle of the splash
 const DOT = 6;                 // points: the quiet sign's dots, and their gap
 const SIGN_MS = 700;           // no window yet after this: the dots come
@@ -73,15 +69,10 @@ const WAIT_S = 6;              // no window by then: the splash goes
 const STUCK_S = 15;            // a window that never comes on screen: shown anyway
 const SCREEN_MS = 400;         // a lost screen brought back at most this often
 const STOPPED_MS = 4000;       // the launcher stopped this long ago and no window came
-const GHOST_MS = 220;          // the icon a closed window went into, fading
-const HANDLE_ICON = 48;        // points: the handle's stand-in for an icon
 const HOLD_MS = 700;           // an Android window gone: kept this long for its successor,
-const FADE_MS = 800;           // then fading out for this long (the switch: up to SWITCH_MS)
 const ARRIVED_MS = 50;         // the successor shown: its first picture this long after
 
 const now = () => GLib.get_monotonic_time() / 1000;
-const lerp = (a, b, t) => a + (b - a) * t;
-const clamp01 = t => Math.min(1, Math.max(0, t));
 
 function inSession() {
     return !Main.sessionMode.isLocked && !Main.sessionMode.isGreeter &&
@@ -92,26 +83,9 @@ function dark() {
     return St.Settings.get().color_scheme === St.SystemColorScheme.PREFER_DARK;
 }
 
-// an actor's box on the stage: {x, y, w, h}
-function stageRect(actor) {
-    const extents = actor.get_transformed_extents();
-    if (!extents)
-        return null;
-    const {x, y} = extents.get_top_left();
-    const w = extents.get_width();
-    const h = extents.get_height();
-    return w > 0 && h > 0 ? {x, y, w, h} : null;
-}
-
 function workArea() {
     const area = Main.layoutManager.getWorkAreaForMonitor(Main.layoutManager.primaryIndex);
     return {x: area.x, y: area.y, w: area.width, h: area.height};
-}
-
-// the monitor's size, to tell a remembered icon from a turned screen's
-function monitorKey() {
-    const m = Main.layoutManager.primaryMonitor;
-    return m ? `${m.width}x${m.height}` : '';
 }
 
 // GNOME's overview, going (Main.overview.hide() has begun its 250 ms
@@ -366,8 +340,6 @@ export class LaunchMotion {
     constructor() {
         this._card = null;
         this._marks = new Map();         // splash -> its times, for the journal
-        this._closing = new Map();       // window actor -> {spring, ghost}
-        this._icons = new Map();         // app id -> {rect, key}
         this._quiet = new Set();         // window actors with no GNOME effects
         this._held = new Map();          // Android window actor gone -> its hold's timer
         this._android = Android.acquire();
@@ -428,7 +400,7 @@ export class LaunchMotion {
         Main.layoutManager.connectObject('monitors-changed', () => this._card?.destroy(), this);
         global.window_manager.connectObject(
             'destroy', (wm, actor) => this._closed(actor),
-            'kill-window-effects', (wm, actor) => this._closingDone(actor), this);
+            'kill-window-effects', (wm, actor) => this._unhold(actor), this);
     }
 
     destroy() {
@@ -447,9 +419,6 @@ export class LaunchMotion {
         this._arrivedId = 0;
         this._android.disconnectObject(this);
         Android.release();
-        for (const actor of [...this._closing.keys()])
-            this._closingDone(actor);
-        this._icons.clear();
         this._quiet.clear();
     }
 
@@ -514,11 +483,6 @@ export class LaunchMotion {
         }
         if (!app || !inSession())
             return;
-        // where its window goes back to when it closes
-        const image = appIcon.icon?.icon;
-        const from = image && image.mapped ? stageRect(image) : null;
-        if (from)
-            this._icons.set(app.get_id(), {rect: from, key: monitorKey()});
         // launchers without a window of their own (B2's «Уведомления»: a
         // D-Bus call that shows the history page), an app already running
         // (its window is there), Waydroid's one window: no splash
@@ -534,50 +498,32 @@ export class LaunchMotion {
         }
     }
 
-    // where a closing app's window goes: the icon it was opened from, else
-    // the home handle
-    _target(window) {
-        const app = Shell.WindowTracker.get_default().get_window_app(window);
-        const known = app && this._icons.get(app.get_id());
-        if (known && known.key === monitorKey())
-            return {rect: known.rect, app};
-        const m = Main.layoutManager.primaryMonitor;
-        const size = HANDLE_ICON;
-        // (the handle's middle: the work area's, in landscape too)
-        const [, [from, to]] = barZones(m);
-        return {
-            rect: {x: (from + to - size) / 2, y: m.y + m.height - BAR_HEIGHT - size, w: size, h: size},
-            app: null,
-        };
-    }
-
-    // an app's window going away while shown: GNOME has begun its effect
-    // (it animates only then: not in the overview, not during a gesture);
-    // the window shrinks back into the icon instead
+    // a window going away: GNOME has begun its effect (it animates only
+    // then: not in the overview, not during a gesture, not with the
+    // animations off); the window goes at once instead
     _closed(actor) {
         const wm = Main.wm;
-        const window = actor.meta_window;
-        if (!wm?._destroying?.has(actor) || !window || !inSession() || !animationsOn() ||
-            window.get_window_type() !== Meta.WindowType.NORMAL || !isAppWindow(window))
+        if (!wm?._destroying?.has(actor))
             return;
         // GNOME's ease stops without finishing the effect (it is no longer
-        // GNOME's): it is finished here, at the end of the shrink (or the
-        // hold)
+        // GNOME's): it is finished here, at once (or after the hold)
         wm._destroying.delete(actor);
         actor.remove_all_transitions();
         actor.set_pivot_point(0, 0);
         actor.set_scale(1, 1);
         actor.opacity = 255;
-        if (Android.isAndroid(window)) {
+        const window = actor.meta_window;
+        if (window && inSession() && window.get_window_type() === Meta.WindowType.NORMAL &&
+            isAppWindow(window) && Android.isAndroid(window)) {
             this._hold(actor, window);
             return;
         }
-        this._shrink(actor, window);
+        global.window_manager.completed_destroy(actor);
     }
 
     // An Android window gone (android.js): over another window of its
     // screen it just goes; else its picture stays until the next Android
-    // window is shown (an activity switch), and fades out after HOLD_MS
+    // window is shown (an activity switch), and goes after HOLD_MS
     _hold(actor, window) {
         const workspace = window.get_workspace();
         const under = workspace && !window.is_on_all_workspaces() && workspace.list_windows().some(w =>
@@ -589,13 +535,8 @@ export class LaunchMotion {
         const name = window.get_wm_class();
         const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, HOLD_MS, () => {
             this._held.set(actor, 0);
-            this.log(`${name} went, no other came: it fades`);
-            actor.ease({
-                opacity: 0,
-                duration: FADE_MS,
-                mode: Clutter.AnimationMode.EASE_IN_QUAD,
-                onStopped: () => this._unhold(actor),
-            });
+            this.log(`${name} went, no other came`);
+            this._unhold(actor);
             return GLib.SOURCE_REMOVE;
         });
         this._held.set(actor, id);
@@ -622,64 +563,6 @@ export class LaunchMotion {
             GLib.source_remove(id);
         actor.remove_transition('opacity');
         actor.opacity = 255;
-        global.window_manager.completed_destroy(actor);
-    }
-
-    _shrink(actor, window) {
-        const {rect: to, app} = this._target(window);
-        const from = {x: actor.x, y: actor.y, w: Math.max(1, actor.width), h: Math.max(1, actor.height)};
-
-        let ghost = null;
-        if (app) {
-            ghost = app.create_icon_texture(Math.round(to.w));
-            ghost.set({x: to.x, y: to.y, width: to.w, height: to.h, opacity: 0});
-            Main.layoutManager.uiGroup.insert_child_above(ghost, global.window_group);
-        }
-        const spring = new Spring(p => {
-            // the box it shows: from the window's to the icon's; the
-            // window scaled to that width, cut to that height round its
-            // middle
-            const x = lerp(from.x, to.x, p);
-            const y = lerp(from.y, to.y, p);
-            const w = Math.max(1, lerp(from.w, to.w, p));
-            const h = Math.max(1, lerp(from.h, to.h, p));
-            const scale = w / from.w;
-            const shown = Math.min(from.h, h / scale);
-            const top = (from.h - shown) / 2;
-            actor.set_clip(0, top, from.w, shown);
-            actor.set_scale(scale, scale);
-            actor.translation_x = x - from.x;
-            actor.translation_y = y - from.y - top * scale;
-            actor.opacity = Math.round(255 * (1 - clamp01((p - 0.55) / 0.45)));
-            if (ghost)
-                ghost.opacity = Math.round(255 * clamp01((p - 0.5) / 0.4));
-        });
-        this._closing.set(actor, {spring, ghost});
-        spring.settle(1, SHRINK, () => this._closingDone(actor), 0, p => p >= 0.995);
-    }
-
-    _closingDone(actor) {
-        if (this._held.has(actor)) {
-            this._unhold(actor);
-            return;
-        }
-        const closing = this._closing.get(actor);
-        if (!closing)
-            return;
-        this._closing.delete(actor);
-        closing.spring.stop();
-        const ghost = closing.ghost;
-        if (ghost) {
-            ghost.ease({
-                opacity: 0,
-                duration: GHOST_MS,
-                mode: Clutter.AnimationMode.EASE_IN_QUAD,
-                onStopped: () => ghost.destroy(),
-            });
-        }
-        actor.remove_clip();
-        actor.set_scale(1, 1);
-        actor.translation_x = actor.translation_y = 0;
         global.window_manager.completed_destroy(actor);
     }
 }

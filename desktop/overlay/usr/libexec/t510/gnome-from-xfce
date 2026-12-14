@@ -9,9 +9,12 @@
 # as red "missing" marks), 'Sans 10', a 48-point cursor. A key is reset
 # only while it still holds the value Xfce left: one the person changed
 # since stays. Run by t510-gnome-from-xfce.desktop (GNOME only).
+# Step 2 (0.14.5): the windows' title bars as Xfce had them (the app's
+# icon and a menu on the left, a minimise button), the middle click
+# lowering a window, Onboard as the lock screen's keyboard, light-locker's
+# keys, and GTK's print preview by Atril (gone with Xfce).
 set -u
-MARK=${XDG_STATE_HOME:-$HOME/.local/state}/t510/gnome-from-xfce-1
-[ -e "$MARK" ] && exit 0
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/t510
 
 reset_if() {
 	schema=$1 key=$2 xfce=$3
@@ -19,19 +22,41 @@ reset_if() {
 	gsettings reset "$schema" "$key" && echo "t510: $schema $key: $xfce -> default"
 }
 
-M=org.gnome.desktop.peripherals.mouse
-I=org.gnome.desktop.interface
-reset_if $M drag-threshold 32
-reset_if $M double-click 600
-reset_if $I icon-theme "'elementary-xfce'"
-reset_if $I gtk-theme "'Adwaita'"
-reset_if $I font-name "'Sans 10'"
-reset_if $I monospace-font-name "'Monospace 10'"
-reset_if $I cursor-size 48
-reset_if $I cursor-blink-time 1200
-reset_if $I cursor-theme "''"
-reset_if $I gtk-key-theme "''"
-reset_if $I toolkit-accessibility true
-reset_if org.gnome.desktop.wm.preferences theme "'Adwaita'"
+step1() {
+	M=org.gnome.desktop.peripherals.mouse
+	I=org.gnome.desktop.interface
+	reset_if $M drag-threshold 32
+	reset_if $M double-click 600
+	reset_if $I icon-theme "'elementary-xfce'"
+	reset_if $I gtk-theme "'Adwaita'"
+	reset_if $I font-name "'Sans 10'"
+	reset_if $I monospace-font-name "'Monospace 10'"
+	reset_if $I cursor-size 48
+	reset_if $I cursor-blink-time 1200
+	reset_if $I cursor-theme "''"
+	reset_if $I gtk-key-theme "''"
+	reset_if $I toolkit-accessibility true
+	reset_if org.gnome.desktop.wm.preferences theme "'Adwaita'"
+}
 
-mkdir -p "${MARK%/*}" && : > "$MARK"
+step2() {
+	W=org.gnome.desktop.wm.preferences
+	S=org.gnome.desktop.screensaver
+	reset_if $W button-layout "'icon,menu:minimize,maximize,close'"
+	reset_if $W action-middle-click-titlebar "'lower'"
+	reset_if $S embedded-keyboard-command "'onboard --xid'"
+	reset_if $S embedded-keyboard-enabled true
+	dconf reset -f /apps/light-locker/ 2>/dev/null
+	for ini in "$HOME/.config/gtk-3.0/settings.ini" "$HOME/.config/gtk-4.0/settings.ini"; do
+		[ -f "$ini" ] && ! command -v atril >/dev/null || continue
+		grep -q '^gtk-print-preview-command=atril' "$ini" || continue
+		sed -i '/^gtk-print-preview-command=atril/d' "$ini" &&
+			echo "t510: $ini: Atril's print preview -> GTK's"
+	done
+}
+
+for n in 1 2; do
+	[ -e "$STATE/gnome-from-xfce-$n" ] && continue
+	step$n
+	mkdir -p "$STATE" && : > "$STATE/gnome-from-xfce-$n"
+done

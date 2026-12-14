@@ -10,9 +10,19 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
-## Unreleased (round 2)
+## 0.14.5 — the phone's Settings pages, camera and face unlock (build #100)
 
 Test builds for the owner's tablet, still as 0.14.x.
+
+- An app's window closes at once, with no effect (GNOME's fade and zoom
+  are gone, the phone port's as well); dialogs too.
+- The windows' title bars as GNOME's: the settings Xfce left (the app's
+  icon and a menu on the left, a minimise button, the middle click
+  lowering a window), Onboard as the lock screen's keyboard,
+  light-locker's keys and Atril's print preview go back to the defaults
+  once (gnome-from-xfce, step 2).
+- The pointer is hidden while the screen is touched (the extension's
+  pointer.js).
 
 - Settings carries the phone port's pages (gnome-control-center
   1:50.3-0ubuntu0.3+t510.1, our build of Ubuntu's, pinned like mutter):

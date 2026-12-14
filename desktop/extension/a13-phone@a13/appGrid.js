@@ -54,7 +54,7 @@
 // The apps' names (the grid, the folders, the search results), see
 // GridNames below.
 //
-// Opening an app from its icon and closing it back into it: launch.js,
+// Opening an app from its icon and its closing: launch.js,
 // made here.
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
