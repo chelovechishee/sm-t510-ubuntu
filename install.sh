@@ -177,7 +177,7 @@ Build it again (README.md, \"Building\")."
 }
 
 missing=
-for c in heimdall zstd curl openssl debugfs e2fsck python3 md5sum sha256sum ip; do
+for c in $([ "$MODE" = dry ] || echo heimdall) zstd curl openssl debugfs e2fsck python3 md5sum sha256sum ip; do
 	command -v "$c" >/dev/null || missing="$missing $c"
 done
 [ -z "$missing" ] || die "Missing on this PC:$missing

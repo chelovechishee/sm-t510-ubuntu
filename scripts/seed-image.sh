@@ -9,7 +9,7 @@
 # DVFS plugin into /usr/lib/firmware, so the GPU is there before the login screen.
 # Works on the image file with debugfs: no mounting, no root.
 #
-# Usage: scripts/seed-image.sh [out/sm-t510-ubuntu.img]
+# Usage: [T510_FVP=FILE] scripts/seed-image.sh [out/sm-t510-ubuntu.img]
 set -euo pipefail
 
 T=$(cd "$(dirname "$0")/.." && pwd)
@@ -125,8 +125,13 @@ q() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; printf '"%s"' "$s"; }
 } > "$W/user-data"
 printf 'instance-id: t510-%s\nlocal-hostname: %s\n' "$(od -An -N8 -tx8 /dev/urandom | tr -d ' ')" "$HOSTNAME" > "$W/meta-data"
 
-echo "fetching $FVP from Samsung's kernel tree"
-curl -fsSL "$FVP_URL" -o "$W/$FVP"
+# T510_FVP=FILE: a copy already on this PC (firmware/, get-firmware.sh)
+if [ -n "${T510_FVP:-}" ]; then
+	cp "$T510_FVP" "$W/$FVP"
+else
+	echo "fetching $FVP from Samsung's kernel tree"
+	curl -fsSL "$FVP_URL" -o "$W/$FVP"
+fi
 echo "$FVP_SHA256  $W/$FVP" | sha256sum -c --quiet
 
 S=/var/lib/cloud/seed/nocloud
