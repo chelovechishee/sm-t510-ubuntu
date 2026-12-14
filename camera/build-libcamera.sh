@@ -5,12 +5,14 @@
 # Only the simple and uvcvideo pipelines and the simple IPA are built; the
 # other packages (cam, gstreamer, pipewire) keep Ubuntu's builds, same ABI.
 # Sources: Ubuntu libcamera_0.7.0-1ubuntu2 unpacked with dpkg-source into
-# $B/src/libcamera plus camera/libcamera-0.7.0-t510.patch and
+# $B/src/libcamera plus camera/libcamera-0.7.0-t510.patch,
 # camera/libcamera-0.7.0-t510-still.patch (+t510.7: full-size stills, tap
-# to focus, the full readout for the viewfinder), in that order (done here
+# to focus, the full readout for the viewfinder) and
+# camera/libcamera-0.7.0-t510-unwind.patch (+t510.8: a start that fails for
+# want of memory fails cleanly, no abort), in that order (done here
 # when $B/src/libcamera is missing and the source package is in $B/dl),
 # and the arm64 libcamera0.7 and libcamera-ipa debs of that version in $B.
-# REV=7 for this state.
+# REV=8 for this state.
 # Needs: libyaml-dev:arm64 libssl-dev:arm64 libudev-dev:arm64 python3-ply,
 # libegl-dev:arm64 libgles-dev:arm64 libdrm-dev:arm64.
 set -euo pipefail
@@ -25,7 +27,11 @@ if [ ! -d "$S" ]; then
 	dpkg-source --no-check -x "$B/dl/libcamera_$UV.dsc" "$S"
 	patch -d "$S" -p1 < "$T/camera/libcamera-0.7.0-t510.patch"
 	patch -d "$S" -p1 < "$T/camera/libcamera-0.7.0-t510-still.patch"
+	patch -d "$S" -p1 < "$T/camera/libcamera-0.7.0-t510-unwind.patch"
 fi
+# The version libcamera logs ("libcamera v0.7.0+t510.N"), not one that git
+# finds for the tree it happens to sit in
+echo "0.7.0+t510.${REV:-1}" > "$S/.tarball-version"
 
 cat > "$B/cross-arm64.ini" <<EOI
 [binaries]

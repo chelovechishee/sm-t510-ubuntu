@@ -1,0 +1,225 @@
+SM-T510 port: a camera start that fails for want of memory fails cleanly
+(libcamera 0.7.0-1ubuntu2+t510.8). On top of libcamera-0.7.0-t510.patch and
+libcamera-0.7.0-t510-still.patch.
+
+The rear camera's receiver takes a frame's worth of CMA (15 MB) when the
+first buffer is queued after STREAMON; with CMA short that VIDIOC_QBUF
+failed with -ENOMEM. The simple pipeline ignored the failure, the camera
+"ran" without buffers, and on stop V4L2VideoDevice::streamOff() failed its
+assertion cache_->isEmpty() and aborted the process (PipeWire's daemon,
+when the camera was used through PipeWire). Now:
+ - V4L2VideoDevice::queueToDevice() gives the buffer's cache entry back
+   when the buffer is not queued (VIDIOC_QBUF or a plane check failed);
+ - streamOff() logs an entry left in use and frees it instead of the
+   assertion (V4L2BufferCache::putAll());
+ - simple pipeline: a failure to queue the internal buffers at start
+   stops the camera and is returned to the application; on -ENOMEM the
+   start is tried again with one internal buffer fewer, down to two;
+ - SoftwareIsp::stop() does not call into its worker thread when that
+   never started (the pipeline stops the ISP after a start that failed
+   before the ISP's; the blocking call never returned).
+
+diff --git a/include/libcamera/internal/v4l2_videodevice.h b/include/libcamera/internal/v4l2_videodevice.h
+index 35f892d..5a727d9 100644
+--- a/include/libcamera/internal/v4l2_videodevice.h
++++ b/include/libcamera/internal/v4l2_videodevice.h
+@@ -132,6 +132,7 @@ public:
+ 	bool isEmpty() const;
+ 	int get(const FrameBuffer &buffer);
+ 	void put(unsigned int index);
++	void putAll();
+ 
+ private:
+ 	class Entry
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index 410aa10..f5876ea 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -439,6 +439,8 @@ protected:
+ private:
+ 	static constexpr unsigned int kMaxQueuedRequestsDevice = 4;
+ 	static constexpr unsigned int kNumInternalBuffers = 4;
++	/* SM-T510 port: the fewest internal buffers tried when CMA is short */
++	static constexpr unsigned int kMinInternalBuffers = 2;
+ 
+ 	struct EntityData {
+ 		std::unique_ptr<V4L2VideoDevice> video;
+@@ -451,6 +453,8 @@ private:
+ 		return static_cast<SimpleCameraData *>(camera->_d());
+ 	}
+ 
++	int startDevice(Camera *camera, unsigned int numInternalBuffers);
++
+ 	bool matchDevice(std::shared_ptr<MediaDevice> media,
+ 			 const SimplePipelineInfo &info,
+ 			 DeviceEnumerator *enumerator);
+@@ -1702,6 +1706,31 @@ int SimplePipelineHandler::exportFrameBuffers(Camera *camera, Stream *stream,
+ }
+ 
+ int SimplePipelineHandler::start(Camera *camera, [[maybe_unused]] const ControlList *controls)
++{
++	SimpleCameraData *data = cameraData(camera);
++	unsigned int count = kNumInternalBuffers;
++	int ret;
++
++	/*
++	 * SM-T510 port: the internal buffers come from CMA, 15 MB each for
++	 * the rear camera's full readout, and the receiver takes one more
++	 * frame's worth when the stream starts. When that fails for want of
++	 * memory (-ENOMEM, CMA short or fragmented), start again with one
++	 * buffer fewer, down to kMinInternalBuffers, before giving up.
++	 */
++	while ((ret = startDevice(camera, count)) == -ENOMEM &&
++	       data->useConversion_ && !data->rawStream_ &&
++	       count > kMinInternalBuffers) {
++		count--;
++		LOG(SimplePipeline, Warning)
++			<< "Out of memory for the capture, retrying with "
++			<< count << " internal buffers";
++	}
++
++	return ret;
++}
++
++int SimplePipelineHandler::startDevice(Camera *camera, unsigned int numInternalBuffers)
+ {
+ 	SimpleCameraData *data = cameraData(camera);
+ 	V4L2VideoDevice *video = data->video_;
+@@ -1721,7 +1750,7 @@ int SimplePipelineHandler::start(Camera *camera, [[maybe_unused]] const ControlL
+ 		 * When using the converter allocate a fixed number of internal
+ 		 * buffers.
+ 		 */
+-		ret = video->allocateBuffers(kNumInternalBuffers,
++		ret = video->allocateBuffers(numInternalBuffers,
+ 					     &data->conversionBuffers_);
+ 	} else {
+ 		/*
+@@ -1768,10 +1797,21 @@ int SimplePipelineHandler::start(Camera *camera, [[maybe_unused]] const ControlL
+ 			return ret;
+ 		}
+ 
+-		/* Queue all internal buffers for capture. */
+-		if (!data->rawStream_)
+-			for (std::unique_ptr<FrameBuffer> &buffer : data->conversionBuffers_)
+-				video->queueBuffer(buffer.get());
++		/*
++		 * Queue all internal buffers for capture. SM-T510 port: a
++		 * failure stops the camera and is returned; it was ignored,
++		 * and the camera ran without a buffer (the first QBUF starts
++		 * the receiver, which can fail for want of memory).
++		 */
++		if (!data->rawStream_) {
++			for (std::unique_ptr<FrameBuffer> &buffer : data->conversionBuffers_) {
++				ret = video->queueBuffer(buffer.get());
++				if (ret < 0) {
++					stop(camera);
++					return ret;
++				}
++			}
++		}
+ 	}
+ 
+ 	return 0;
+diff --git a/src/libcamera/software_isp/software_isp.cpp b/src/libcamera/software_isp/software_isp.cpp
+index 364868a..a629ad9 100644
+--- a/src/libcamera/software_isp/software_isp.cpp
++++ b/src/libcamera/software_isp/software_isp.cpp
+@@ -403,11 +403,18 @@ void SoftwareIsp::setOrientation(int orientation)
+ 
+ void SoftwareIsp::stop()
+ {
+-	debayer_->invokeMethod(&Debayer::stop,
+-			       ConnectionTypeBlocking);
++	/*
++	 * SM-T510 port: the pipeline stops the ISP also when its own start
++	 * failed before the ISP's, or when the IPA did not start: the worker
++	 * thread then never ran, and a blocking call into it never returned.
++	 */
++	if (ispWorkerThread_.isRunning()) {
++		debayer_->invokeMethod(&Debayer::stop,
++				       ConnectionTypeBlocking);
+ 
+-	ispWorkerThread_.exit();
+-	ispWorkerThread_.wait();
++		ispWorkerThread_.exit();
++		ispWorkerThread_.wait();
++	}
+ 
+ 	Thread::current()->dispatchMessages(Message::Type::InvokeMessage, this);
+ 
+diff --git a/src/libcamera/v4l2_videodevice.cpp b/src/libcamera/v4l2_videodevice.cpp
+index 474d240..cfb78f5 100644
+--- a/src/libcamera/v4l2_videodevice.cpp
++++ b/src/libcamera/v4l2_videodevice.cpp
+@@ -265,6 +265,18 @@ int V4L2BufferCache::get(const FrameBuffer &buffer)
+ 	return use;
+ }
+ 
++/**
++ * \brief Mark all buffers as free in the cache
++ *
++ * SM-T510 port: used by V4L2VideoDevice::streamOff(), after which no buffer
++ * is queued to the device.
++ */
++void V4L2BufferCache::putAll()
++{
++	for (Entry &entry : cache_)
++		entry.free_ = true;
++}
++
+ /**
+  * \brief Mark buffer \a index as free in the cache
+  * \param[in] index The V4L2 buffer index
+@@ -1936,11 +1948,13 @@ int V4L2VideoDevice::queueToDevice(FrameBuffer *buffer)
+ 	 */
+ 	if (planes.size() < numV4l2Planes) {
+ 		LOG(V4L2, Error) << "Frame buffer has too few planes";
++		cache_->put(buf.index);
+ 		return -EINVAL;
+ 	}
+ 
+ 	if (planes.size() != numV4l2Planes && !buffer->_d()->isContiguous()) {
+ 		LOG(V4L2, Error) << "Device format requires contiguous buffer";
++		cache_->put(buf.index);
+ 		return -EINVAL;
+ 	}
+ 
+@@ -1983,6 +1997,7 @@ int V4L2VideoDevice::queueToDevice(FrameBuffer *buffer)
+ 				if (i != planes.size() - 1 && bytesused != length) {
+ 					LOG(V4L2, Error)
+ 						<< "Holes in multi-planar buffer not supported";
++					cache_->put(buf.index);
+ 					return -EINVAL;
+ 				}
+ 			}
+@@ -2032,6 +2047,13 @@ int V4L2VideoDevice::queueToDevice(FrameBuffer *buffer)
+ 		LOG(V4L2, Error)
+ 			<< "Failed to queue buffer " << buf.index << ": "
+ 			<< strerror(-ret);
++		/*
++		 * SM-T510 port: the buffer is not queued, so its cache entry
++		 * is free again. It stayed taken, and streamOff() then failed
++		 * its assertion that the cache is empty (a QBUF that started
++		 * the stream and got -ENOMEM from the driver).
++		 */
++		cache_->put(buf.index);
+ 		return ret;
+ 	}
+ 
+@@ -2116,7 +2138,15 @@ int V4L2VideoDevice::streamOff()
+ 		bufferReady.emit(buffer);
+ 	}
+ 
+-	ASSERT(cache_->isEmpty());
++	/*
++	 * SM-T510 port: nothing is queued after VIDIOC_STREAMOFF. An entry
++	 * still taken is a bookkeeping slip: logged and freed, the process
++	 * (PipeWire's daemon, for one) not aborted for it.
++	 */
++	if (!cache_->isEmpty()) {
++		LOG(V4L2, Error) << "Buffer cache entries left in use after stream off";
++		cache_->putAll();
++	}
+ 
+ 	queuedBuffers_.clear();
+ 	fdBufferNotifier_->setEnabled(false);

@@ -112,6 +112,16 @@ Test builds for the owner's tablet.
   about 24 ms. Videos are turned by the same filter (videoflip took
   60 ms a frame). The tap to focus, the guidelines and the QR frame
   follow the turned picture.
+- A camera that cannot start for want of memory no longer takes the
+  sound down with it (libcamera `0.7.0-1ubuntu2+t510.8`). The rear
+  camera needs about 75 MB of contiguous memory (CMA) to run; when that
+  was short, libcamera ignored the failure, the camera gave no picture,
+  and on closing it libcamera aborted the program it ran in, through
+  PipeWire the sound server as well (it restarted by itself). Now the
+  camera tries again with fewer buffers (down to two, at a lower frame
+  rate) and, if that fails too, reports the error to the app; the camera
+  works again the next time it is opened. Also, a camera whose stream
+  did not start no longer leaves its program hanging.
 - Both built-in microphones record: the bottom one on the left channel,
   the back one on the right, so recordings are stereo. A headset's
   microphone replaces both.

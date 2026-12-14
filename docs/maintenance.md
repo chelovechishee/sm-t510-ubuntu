@@ -50,7 +50,7 @@ install by themselves on the charger (see "How updates arrive").
 | `t510-words-ru` | the on-screen keyboard's word suggestions: the phone port's engine `a13-words` (the tablet's copy in `words/phone/`, `words/sync-words.sh PHONE_TREE`, the source commit in `words/SOURCE`), built for the tablet's Cortex-A73/A53, its user unit and D-Bus activation file, and its word list (200 000 Russian and 30 000 English words, 25 MB, CC BY-SA 4.0; made by `words/phone/data/build-data.sh`, not in git: `out/words/words.a13w`, checked against `packaging/t510-words-ru/words.sha256`). `t510-shell` recommends it | its own number, `packaging/t510-words-ru/version`: raise it when the engine or the list changes |
 | `t510-kernel` | the boot image (`boot-mainline.img`: kernel, DTB, initramfs); its install script writes it to BOOT (`mmcblk0p15`), after a kernel that came up has gone to RECOVERY as the spare (see [When a kernel does not boot](#when-a-kernel-does-not-boot)) | kernel version + build, `7.3.0+66` |
 | `t510-archive-keyring` | the key the repository is signed with and its apt source | changes only with the key |
-| `libcamera0.7`, `libcamera-ipa` | Ubuntu's libcamera with `camera/libcamera-0.7.0-t510.patch` (the CSIS in the simple pipeline, the sensors, software ISP fixes), built by `camera/build-libcamera.sh` | Ubuntu's version + `+t510.N`, `0.7.0-1ubuntu2+t510.6` |
+| `libcamera0.7`, `libcamera-ipa` | Ubuntu's libcamera with `camera/libcamera-0.7.0-t510.patch` (the CSIS in the simple pipeline, the sensors, software ISP fixes), `camera/libcamera-0.7.0-t510-still.patch` (full-size stills, tap to focus) and `camera/libcamera-0.7.0-t510-unwind.patch` (a start that fails for want of memory fails cleanly), built by `camera/build-libcamera.sh` | Ubuntu's version + `+t510.N`, `0.7.0-1ubuntu2+t510.8` |
 | `libmutter-18-0`, `gir1.2-mutter-18` | Ubuntu's mutter with `packaging/mutter/*.patch` (a crash on a touch whose surface went away, menus that fit nowhere), built by `packaging/mutter/build-libmutter.sh` into `out/mutter/` | Ubuntu's version + `+t510.N`, `50.1-0ubuntu2.6+t510.1` |
 
 The desktop's modules came out of `t510-desktop` in 0.15.0 under the same
@@ -74,7 +74,7 @@ are pinned off: they cannot reach the BOOT partition.
 
 A package of Ubuntu's that we have to replace is Ubuntu's version with a
 suffix, pinned above Ubuntu's (`overlay/etc/apt/preferences.d/`). So far
-that is libcamera, `0.7.0-1ubuntu2+t510.6`, and mutter,
+that is libcamera, `0.7.0-1ubuntu2+t510.8`, and mutter,
 `50.1-0ubuntu2.6+t510.1` (`preferences.d/t510-gnome`). Each Ubuntu update of it then
 needs our rebuild on top (`camera/build-libcamera.sh`: its comments say what
 it needs), or the tablets keep the old one; `make-debs.sh` leaves those
