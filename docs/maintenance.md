@@ -274,6 +274,49 @@ heimdall flash --BOOT boot-mainline.img
 in Download mode, with the boot image of the last version that worked
 (every release page has one, or `boot-good.img` copied off the tablet).
 
+#### If the tablet loops on the Samsung logo
+
+On 15 Dec 2026 the owner's tablet showed the Samsung logo again and again:
+our kernel reset the tablet at once on every start, and forced resets did
+not end it. The cause is unknown. What ended it, in this order:
+
+1. **Stop force-resetting.** It did not help.
+2. **Have Samsung's recovery on the PC.** The tablet keeps it in
+   `/var/lib/t510/recovery-stock.img` since its first spare (above); copy it
+   off beforehand, while the tablet still works (the file is root's only):
+
+   ```bash
+   sudo install -m 644 /var/lib/t510/recovery-stock.img ~/   # on the tablet
+   scp tablet:recovery-stock.img .                           # on the PC
+   ```
+
+   It is also the `recovery.img` of the stock firmware T510XXU5CWA1
+   (`recovery.img.lz4` in its AP file, `lz4 -d` unpacks it).
+3. **Download mode**, the USB cable plugged into the PC: hold Volume Down +
+   Power until the screen goes dark, then at once hold Volume Up + Volume
+   Down; on the warning screen press Volume Up (as `install.sh` says).
+4. **Flash Samsung's recovery to RECOVERY:**
+
+   ```bash
+   heimdall flash --RECOVERY recovery-stock.img
+   ```
+
+   (on a working tablet `sudo t510-boot-image spare stock` does the same).
+5. **Start it.** It may come up by itself after the flash; if not, switch
+   the tablet off (Volume Down + Power until the screen goes dark) and hold
+   Volume Up + Power until the Samsung logo shows.
+6. **Choose "Power off" in its menu** (volume keys move, Power selects).
+   This real power-off is what cleared the state in which our kernel reset
+   at once.
+7. **Start the system:** power on, or start Samsung's recovery again
+   (Volume Up + Power) and choose "Reboot system now".
+8. **The spare back:** RECOVERY now holds Samsung's recovery, so there is
+   no spare. Two minutes into a start that came up, write it again:
+
+   ```bash
+   sudo t510-boot-image spare
+   ```
+
 ## Checklist
 
 On your own tablet, after the change and after a restart:
