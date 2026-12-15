@@ -8,8 +8,9 @@
 # contents is refused (raise the version), the same files are skipped. Each
 # package keeps its last few versions, so `apt install t510-kernel=VERSION`
 # can go back; versions older than a package's line in WITHDRAWN leave the
-# repository for good (t510-kernel before 7.3.0+103.1: their boot images
-# carry minimal_sboot_wrapper, which has no licence). The indexes are signed with the key of t510-archive-keyring;
+# repository for good (t510-kernel before 7.3.0+103.2: the published ones
+# carry minimal_sboot_wrapper, which has no licence; 7.3.0+103.1, the first
+# with our own S-Boot shim, was never published). The indexes are signed with the key of t510-archive-keyring;
 # gpg asks for its passphrase. The repository's branch holds one commit, the
 # current state: old packages do not pile up in its history.
 #
@@ -27,7 +28,7 @@ KEY=${T510_KEYRING:-$T/packaging/t510-archive-keyring/t510-archive-keyring.gpg}
 SUITE=resolute
 KEEP=3
 # PACKAGE VERSION: every published version of PACKAGE older than VERSION goes
-WITHDRAWN="t510-kernel 7.3.0+103.1"
+WITHDRAWN="t510-kernel 7.3.0+103.2"
 PUSH=1
 
 die() { echo "publish: $*" >&2; exit 1; }

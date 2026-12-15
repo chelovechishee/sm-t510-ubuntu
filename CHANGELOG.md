@@ -296,7 +296,7 @@ and were never published; everything they brought is below.
   2 and t510-wallpaper 2 change only by it).
 - Our own S-Boot shim (`mainline/sboot-shim`) replaces
   minimal_sboot_wrapper, which had no licence, in front of the kernel
-  (t510-kernel 7.3.0+103.1).
+  (t510-kernel 7.3.0+103.1 on; the first published is 7.3.0+103.2).
 
 Builds: #98 (energy-aware scheduling and utilization clamping, AppArmor,
 Landlock and Yama as in Ubuntu's kernels, the accelerometer's mount
