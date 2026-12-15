@@ -11,7 +11,9 @@ mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
 
 log() { echo "t510-initramfs: $*" > /dev/kmsg; }
-log "start"
+# PMU RST_STAT (0x11C80404): what kind of reset came before this boot, for
+# the journal (busybox devmem reads the register; nothing is written)
+log "start, RST_STAT $(devmem 0x11C80404 32 2>/dev/null || echo unread)"
 
 # USB gadget: RNDIS (usb0) + ACM (ttyGS0)
 gadget_up() {
@@ -39,11 +41,20 @@ gadget_up() {
 
 # S-Boot's charging mode: a charger turned the tablet on, or it was shut
 # down on a charger ("reboot charge"). The charging screen instead of the
-# system; the power key held goes on with the boot, unplugging powers off.
+# system; unplugging powers off (t510-charger itself). The power key held,
+# or a screen that cannot run, restarts the tablet: the system never starts
+# from S-Boot's charging mode (Samsung's own never does either; ours froze
+# ~1 s into systemd that way once, build #103). The shim set INFORM2 to
+# SEC_POWER_RESET in this boot too, so S-Boot takes the restart as a reboot
+# and starts the system, charger in or not.
 if [ ! -e /install ] && grep -q 't510.boot=charge' /proc/cmdline; then
 	log "charging mode"
-	/bin/t510-charger || log "charging screen failed ($?), booting"
-	log "power key: booting"
+	/bin/t510-charger
+	log "charging screen: exit $?, restarting into the system"
+	sync
+	reboot -f
+	sleep 10
+	log "restart failed, booting from the charging mode"
 fi
 
 ROOT=/dev/mmcblk0p33
