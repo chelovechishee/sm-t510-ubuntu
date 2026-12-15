@@ -32,8 +32,17 @@ mkdir -p "$I/bin" "$I/dev" "$I/proc" "$I/sys"
 cp "$T/out/busybox" "$I/bin/busybox"
 cp -a "$SRC/." "$I/"
 chmod 755 "$I/init"
-# the charging screen (initramfs/init runs it in S-Boot's charging mode)
-${CROSS_COMPILE:-aarch64-linux-gnu-}gcc -static -Os -s -o "$I/bin/t510-charger" "$T/tools/charger.c"
+# the charging screen (initramfs/init runs it in S-Boot's charging mode),
+# static, with its text in the system's own font: FONT, Adwaita Sans of
+# out/rootfs by default (never the PC's unless FONT names it), rasterised
+# on the PC by tools/charger-font.c (needs libfreetype-dev)
+FONT=${FONT:-$T/out/rootfs/usr/share/fonts/truetype/adwaita/AdwaitaSans-Regular.ttf}
+[ -f "$FONT" ] || { echo "no font for t510-charger: $FONT (FONT=... the image's Adwaita Sans)"; exit 1; }
+gcc -O2 -o "$O/charger-font" "$T/tools/charger-font.c" $(pkg-config --cflags --libs freetype2)
+"$O/charger-font" "$FONT" > "$O/charger-glyphs.h"
+${CROSS_COMPILE:-aarch64-linux-gnu-}gcc -static -O2 -s -Wno-format-truncation -I"$O" \
+	-o "$I/bin/t510-charger" "$T/tools/charger.c" -lm
+rm -f "$O/charger-font" "$O/charger-glyphs.h"
 OUT=$O/boot-mainline.img
 if [ "${INSTALL:-0}" = 1 ]; then
 	touch "$I/install"

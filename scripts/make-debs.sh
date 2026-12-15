@@ -396,7 +396,7 @@ build "$S" "$P/t510-face/control" -e "s/@VERSION@/$VERSION/g" -e "s/@OPENCV@/$(c
 if [ "$KERNEL" = 1 ]; then
 IMAGE=$K/arch/arm64/boot/Image
 [ -f "$BOOT" ] && [ -f "$IMAGE" ] || die "no kernel build (README.md, \"Building\")"
-n=$(find "$K/.config" "$IMAGE" "$T/initramfs" "$T/tools/charger.c" \
+n=$(find "$K/.config" "$IMAGE" "$T/initramfs" "$T/tools/charger.c" "$T/tools/charger-font.c" \
 	"$T/mainline/sboot-shim" -type f -newer "$BOOT" -print -quit)
 [ -z "$n" ] || die "$BOOT is older than $n: run mainline/make-boot.sh initramfs"
 # its initramfs starts Ubuntu: make-boot.sh without an argument packs the

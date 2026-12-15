@@ -205,6 +205,12 @@ and were never published; everything they brought is below.
   the CPU at its top clock each time they wake.
 - power-profiles-daemon: the Balanced and Power Saver modes of the quick
   settings, and the power saver at low battery, work.
+- The charging screen has the phone port's look: a glass orb that fills
+  with the charge and keeps level with the ground, the charge and its
+  state below it, fading out and back with a key or a lift. Holding the
+  power key there now restarts the tablet into the system (Samsung's
+  warning comes again) instead of starting it from S-Boot's charging
+  mode, which froze once (t510-kernel 7.3.0+103.2).
 - The weekly trim now trims the system's partition too.
 
 ### Kernel updates and the way back
@@ -305,7 +311,8 @@ the PMIC's interrupt, the RTC's wake alarm and SMPL, the headset jack and
 its buttons; patches 0065-0075), #103 (the rear focus motor powered only
 with its sensor, no spare frame in the camera receiver, the clock's update
 waited for; patches 0076-0078; built again with its time in UTC and
-packed with our S-Boot shim as t510-kernel 7.3.0+103.1). The jack's own
+packed with our S-Boot shim as t510-kernel 7.3.0+103.1, and with the new
+charging screen as 7.3.0+103.2). The jack's own
 test builds were compiled in a copy of the tree and are not listed.
 
 ## 0.13.0 — the tablet as a USB disk, a charging screen (build #97)

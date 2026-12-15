@@ -785,10 +785,31 @@ the tablet on by itself. The shim looks for `androidboot.mode=charger`
 in S-Boot's DTB and turns `t510.boot=normal` of our command line into
 `t510.boot=charge` (same length, the DTB needs no other change), and
 `initramfs/init` runs `t510-charger` (`tools/charger.c`, static, built by
-`make-boot.sh`) before it touches the eMMC: the battery with its charge in
-per cent and a flash while charging, the screen off after 15 s, on again with
-a press of the power key. The key held for 1.5 s goes on with the boot;
-unplugging the charger powers the tablet off after 3 s.
+`make-boot.sh` with its text in Adwaita Sans of `out/rootfs`, rasterised at
+build time by `tools/charger-font.c`) before it touches the eMMC. It has the
+look of the Galaxy A13 port's charging screen: a glass orb that fills with
+the charge and stays level with the ground (the accelerometer), the charge
+in per cent and the state below it; the screen fades out after 10 s and
+comes back with the power key, a volume key or a lift. The power key held
+for 1.5 s restarts the tablet into the system; unplugging the charger
+powers it off after 1.5 s and the message. `T510CH_SIM=script` runs it on
+the PC on a virtual clock and writes PNG frames (the comment at its top).
+
+The system never starts from the charging mode: the init restarts the
+tablet (`reboot -f`) when the screen returns, and the shim's INFORM2 (below)
+makes S-Boot take that as a reboot, so the system starts as after any
+restart, Samsung's warning and all (Samsung's own charging mode also only
+ever restarts). Until 103.2 the init went on with the boot from the
+charging mode; on 12-15 (build #103, after a shutdown on a charger, the
+first warm "reboot charge" into the system) that froze hard about 1 s into
+systemd, with no panic and no message, at the point where the ACPM DVFS
+plugin gets attached late (its firmware is on the root, and the bind that
+attaches it came after the switch). Two key resets later the tablet looped
+in S-Boot with all our images until a power-off from Samsung's recovery;
+what state survived those resets is not known (no log of the loop). Since
+103.2 the init logs the PMU's reset status at every start
+(`journalctl -k -g RST_STAT`), to tell later which kind of reset came
+before a boot.
 
 A shutdown with a charger in did the same: the PMIC powered the tablet back
 on and the system came up again. S-Boot decides between a reboot and its

@@ -141,10 +141,13 @@ the shutter; the viewfinder shows its middle in 16:9.
 Settings › Battery shows which apps used the battery.
 
 Plugging a charger into a tablet that is off no longer starts the system:
-after Samsung's battery icon comes a charging screen with the charge in per
-cent. A press of the power key turns that screen on again, holding the key
-for a moment and a half starts the system; unplugging the charger turns the
-tablet off. Shutting down while the tablet charges leads to the same screen.
+after Samsung's battery icon comes a charging screen: a glass orb that
+fills with the charge, with the charge in per cent below it. A press of the
+power key turns that screen on again; holding the key for a moment and a
+half restarts the tablet into the system (Samsung's warning comes again,
+the power key goes past it as at any start); unplugging the charger turns
+the tablet off. Shutting down while the tablet charges leads to the same
+screen.
 
 The USB-C port takes USB devices through an OTG adapter or a C-to-C cable;
 the tablet powers them. A phone on a C-to-C cable usually becomes the host
@@ -406,7 +409,7 @@ What the version numbers mean and how updates are made:
   firmware (`get-firmware.sh`), and helpers: `acm.py` (the USB console),
   `tn.py` (the installer's telnet), `test-boot-image.sh`.
 - `tools/` — our programs: `charger.c` (the charging screen of the
-  initramfs), `speaker-sides.c` (in `t510-support`), `t510-still.c` (full-size
+  initramfs, its glyphs by `charger-font.c`), `speaker-sides.c` (in `t510-support`), `t510-still.c` (full-size
   photos, built into our Snapshot); development tools for SPEEDY, ACPM, DSI
   and ASoC (`*.py`), `usbregs/` (a module that dumps the USB registers), and
   `gpu/` (GLES and GTK renderer tests).
