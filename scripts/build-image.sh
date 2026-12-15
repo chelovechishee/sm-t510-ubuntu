@@ -16,6 +16,11 @@
 # Usage: scripts/build-image.sh [--snapshot 20261214T000000Z] [--with-firmware]
 #   --with-firmware  put firmware/ (scripts/get-firmware.sh) into /lib/firmware:
 #                    for your own tablet only, never for an image you publish
+# T510_APT_CACHE=dir: .deb files apt may take from there instead of
+#                  downloading them (snapshot.ubuntu.com is slow at times):
+#                  apt-style names, each checked beforehand against the
+#                  SHA256 of the snapshot's signed index (the same files are
+#                  on ports.ubuntu.com); apt downloads what is missing
 # Result: out/sm-t510-ubuntu.img (ext4), .img.zst, .manifest, .sha256. The
 # tree it was made from, out/rootfs, belongs to the namespace's ids: remove
 # it with  unshare --map-auto --map-root-user rm -rf out/rootfs
@@ -141,6 +146,9 @@ echo 'Acquire::https::CaInfo "/tmp/build-ca.crt";' > "$R/etc/apt/apt.conf.d/99bu
 # the list with its recommends; a name ending in "-" keeps that one out
 PACKAGES=$(sed 's/#.*//' "$T/scripts/image-packages.txt" | xargs)
 in_root apt-get update --error-on=any
+if [ -n "${T510_APT_CACHE:-}" ]; then
+	find "$T510_APT_CACHE" -maxdepth 1 -name '*.deb' -exec cp -t "$R/var/cache/apt/archives/" {} +
+fi
 in_root apt-get -y upgrade
 # shellcheck disable=SC2086
 in_root apt-get -y install $PACKAGES
