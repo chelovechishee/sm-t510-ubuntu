@@ -21,6 +21,12 @@
 #                  apt-style names, each checked beforehand against the
 #                  SHA256 of the snapshot's signed index (the same files are
 #                  on ports.ubuntu.com); apt downloads what is missing
+# T510_BASE_CACHE=dir (default out/cache) or off: the tree after Ubuntu's
+#                  packages are installed, kept as base-KEY.tar.zst; the
+#                  next build with the same snapshot, package list, apt
+#                  preferences and base-stage code unpacks it instead
+#                  (one entry: a new key replaces it)
+# T510_ZSTD_THREADS=n: threads for the .img.zst (default 8; same output)
 # Result: out/sm-t510-ubuntu.img (ext4), .img.zst, .manifest, .sha256. The
 # tree it was made from, out/rootfs, belongs to the namespace's ids: remove
 # it with  unshare --map-auto --map-root-user rm -rf out/rootfs
@@ -48,6 +54,9 @@ BASE_SHA256=5a1906794ced63a71a8119c3f211ef5f0bbe0a243001b4bbd41fdf80c5b219fd
 MIRROR=https://snapshot.ubuntu.com/ubuntu/$SNAPSHOT
 R=$T/out/rootfs
 IMG=$T/out/sm-t510-ubuntu.img
+# the same bytes with any number of threads (zstd's multi-threaded format
+# does not depend on it); 8 leaves the PC usable
+ZSTD_THREADS=${T510_ZSTD_THREADS:-8}
 
 # The build runs in namespaces of its own, as this script again: STAGE=tree
 # (a mount, PID and UTS namespace: the chroot's mounts and daemons go with
@@ -106,21 +115,18 @@ if findmnt -rn -o TARGET | grep -q "^$R/"; then
 fi
 rm -rf --one-file-system "$R"
 mkdir -p "$R"
-tar -xpzf "$T/dl/$BASE" -C "$R" --numeric-owner
+# base stage: begin
 # recursive binds: a user namespace may not bind /dev or /sys without the
 # mounts under them
-mount --rbind /dev "$R/dev"
-mount -t proc proc "$R/proc"
-mount --rbind /sys "$R/sys"
-rm -f "$R/etc/resolv.conf"
-cp -L /etc/resolv.conf "$R/etc/resolv.conf"
-# no services start inside the build
-printf '#!/bin/sh\nexit 101\n' > "$R/usr/sbin/policy-rc.d"
-chmod 755 "$R/usr/sbin/policy-rc.d"
+bind_tree() {
+	mount --rbind /dev "$R/dev"
+	mount -t proc proc "$R/proc"
+	mount --rbind /sys "$R/sys"
+}
 
 # the archive as it was at $SNAPSHOT: the same packages on every build
 sources() {
-	cat > "$R/etc/apt/sources.list.d/ubuntu.sources" <<-EOF
+	cat > "$R/etc/apt/sources.list.d/ubuntu.sources" <<-EOT
 	Types: deb
 	URIs: $1
 	Suites: resolute resolute-updates resolute-backports
@@ -132,26 +138,86 @@ sources() {
 	Suites: resolute-security
 	Components: main restricted universe multiverse
 	Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-	EOF
+	EOT
 }
-rm -f "$R/etc/apt/sources.list"
-sources "$MIRROR" "$MIRROR"
-install -D -m 644 -t "$R/etc/apt/preferences.d" "$T"/overlay/etc/apt/preferences.d/*
-echo 'Dpkg::Use-Pty "0";' > "$R/etc/apt/apt.conf.d/99build-nopty"
-# snapshot.ubuntu.com is https-only and ubuntu-base has no CA certificates
-# yet: apt uses the build machine's bundle until the image has its own
-install -m 644 /etc/ssl/certs/ca-certificates.crt "$R/tmp/build-ca.crt"
-echo 'Acquire::https::CaInfo "/tmp/build-ca.crt";' > "$R/etc/apt/apt.conf.d/99build-ca"
-
 # the list with its recommends; a name ending in "-" keeps that one out
 PACKAGES=$(sed 's/#.*//' "$T/scripts/image-packages.txt" | xargs)
-in_root apt-get update --error-on=any
-if [ -n "${T510_APT_CACHE:-}" ]; then
-	find "$T510_APT_CACHE" -maxdepth 1 -name '*.deb' -exec cp -t "$R/var/cache/apt/archives/" {} +
+# T510_APT_CACHE: into the tree's apt cache (apt-get clean empties it)
+apt_cache() {
+	if [ -n "${T510_APT_CACHE:-}" ]; then
+		find "$T510_APT_CACHE" -maxdepth 1 -name '*.deb' -exec cp -t "$R/var/cache/apt/archives/" {} +
+	fi
+}
+# dpkg without an fsync for every file it unpacks: a power cut during the
+# build costs the build, nothing more (removed before the image is made)
+unsafe_io() { echo force-unsafe-io > "$R/etc/dpkg/dpkg.cfg.d/99build-unsafe-io"; }
+# the base cache: the tree after the base stage below, under a key of all
+# that decides it (the snapshot, the ubuntu-base tarball, the package list,
+# apt's preferences, the code from "base stage: begin" to "base stage: end"
+# and the machine, whose qemu runs the maintainer scripts). One entry, the
+# last one; the namespace's ids and modes, xattrs (file capabilities) and
+# ACLs go through tar as they are
+TAR_OPTS=(--format=posix --numeric-owner --xattrs --xattrs-include='*' --acls)
+BASE_KEY=$({
+	echo "$SNAPSHOT $BASE_SHA256 $(uname -m)"
+	echo "$PACKAGES"
+	cat "$T"/overlay/etc/apt/preferences.d/*
+	sed -n '/^# base stage: begin/,/^# base stage: end/p' "$0"
+} | sha256sum | cut -c1-16)
+BASE_TAR=
+if [ "${T510_BASE_CACHE:-}" != off ]; then
+	BASE_TAR=${T510_BASE_CACHE:-$T/out/cache}/base-$BASE_KEY.tar.zst
 fi
-in_root apt-get -y upgrade
-# shellcheck disable=SC2086
-in_root apt-get -y install $PACKAGES
+if [ -n "$BASE_TAR" ] && [ -f "$BASE_TAR" ]; then
+	echo "base tree from $BASE_TAR"
+	zstd -dcq -T"$ZSTD_THREADS" "$BASE_TAR" | tar -x -C "$R" "${TAR_OPTS[@]}"
+	bind_tree
+	# what the base stage takes from this machine: its resolv.conf (unless a
+	# package made it a link) and its CA bundle
+	if [ ! -L "$R/etc/resolv.conf" ]; then
+		rm -f "$R/etc/resolv.conf"
+		cp -L /etc/resolv.conf "$R/etc/resolv.conf"
+	fi
+	install -m 644 /etc/ssl/certs/ca-certificates.crt "$R/tmp/build-ca.crt"
+	unsafe_io
+	apt_cache
+else
+	tar -xpzf "$T/dl/$BASE" -C "$R" --numeric-owner
+	bind_tree
+	rm -f "$R/etc/resolv.conf"
+	cp -L /etc/resolv.conf "$R/etc/resolv.conf"
+	# no services start inside the build
+	printf '#!/bin/sh\nexit 101\n' > "$R/usr/sbin/policy-rc.d"
+	chmod 755 "$R/usr/sbin/policy-rc.d"
+	unsafe_io
+	rm -f "$R/etc/apt/sources.list"
+	sources "$MIRROR" "$MIRROR"
+	install -D -m 644 -t "$R/etc/apt/preferences.d" "$T"/overlay/etc/apt/preferences.d/*
+	echo 'Dpkg::Use-Pty "0";' > "$R/etc/apt/apt.conf.d/99build-nopty"
+	# snapshot.ubuntu.com is https-only and ubuntu-base has no CA certificates
+	# yet: apt uses the build machine's bundle until the image has its own
+	install -m 644 /etc/ssl/certs/ca-certificates.crt "$R/tmp/build-ca.crt"
+	echo 'Acquire::https::CaInfo "/tmp/build-ca.crt";' > "$R/etc/apt/apt.conf.d/99build-ca"
+	in_root apt-get update --error-on=any
+	apt_cache
+	in_root apt-get -y upgrade
+	# shellcheck disable=SC2086
+	in_root apt-get -y install $PACKAGES
+	if [ -n "$BASE_TAR" ]; then
+		# without the chroot's mounts and daemons, the downloaded packages
+		# (T510_APT_CACHE has them) or an older entry
+		cleanup
+		mkdir -p "$(dirname "$BASE_TAR")"
+		tar -c -C "$R" "${TAR_OPTS[@]}" --one-file-system \
+			--exclude='./var/cache/apt/archives/*.deb' . |
+			zstd -q -T"$ZSTD_THREADS" -3 -o "$BASE_TAR.part"
+		find "$(dirname "$BASE_TAR")" -maxdepth 1 -name 'base-*.tar.zst*' ! -name "$(basename "$BASE_TAR").part" -delete
+		mv "$BASE_TAR.part" "$BASE_TAR"
+		echo "base tree saved: $BASE_TAR"
+		bind_tree
+	fi
+fi
+# base stage: end
 
 # the files of the image only (the speakers' channel order, the
 # hardware name; the first start's steps), then our packages as the apt
@@ -251,7 +317,8 @@ sources http://archive.ubuntu.com/ubuntu http://security.ubuntu.com/ubuntu
 in_root dpkg-query -W -f '${Package} ${Version}\n' > "$IMG.manifest"
 cp "$R/bin/busybox" "$T/out/busybox"
 in_root apt-get clean
-rm -f "$R/etc/apt/apt.conf.d/99build-ca" "$R/etc/apt/apt.conf.d/99build-nopty"
+rm -f "$R/etc/apt/apt.conf.d/99build-ca" "$R/etc/apt/apt.conf.d/99build-nopty" \
+	"$R/etc/dpkg/dpkg.cfg.d/99build-unsafe-io"
 rm -rf "$R"/var/lib/apt/lists/* "$R"/var/cache/debconf/*-old "$R"/tmp/* "$R"/var/tmp/* \
 	"$R"/root/.bash_history "$R/usr/sbin/policy-rc.d"
 find "$R/var/log" -type f -exec truncate -s 0 {} +
@@ -268,7 +335,7 @@ rm -f "$IMG" "$IMG.zst"
 SIZE_MB=$(( $(du -sm "$R" | cut -f1) * 11 / 10 + 256 ))
 mkfs.ext4 -q -F -L ubuntu -d "$R" "$IMG" "${SIZE_MB}M"
 e2fsck -fy "$IMG" >/dev/null || true
-zstd -q -T0 -19 "$IMG" -o "$IMG.zst"
+zstd -q -T"$ZSTD_THREADS" -19 "$IMG" -o "$IMG.zst"
 (cd "$T/out" && sha256sum "$(basename "$IMG")" "$(basename "$IMG").zst" > "$(basename "$IMG").sha256")
 [ -n "${SUDO_UID:-}" ] && chown "$SUDO_UID:$SUDO_GID" "$IMG" "$IMG".* "$T/out/busybox"
 ls -la "$IMG" "$IMG".*

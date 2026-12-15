@@ -33,16 +33,32 @@ cp "$T/out/busybox" "$I/bin/busybox"
 cp -a "$SRC/." "$I/"
 chmod 755 "$I/init"
 # the charging screen (initramfs/init runs it in S-Boot's charging mode),
-# static, with its text in the system's own font: FONT, Adwaita Sans of
-# out/rootfs by default (never the PC's unless FONT names it), rasterised
-# on the PC by tools/charger-font.c (needs libfreetype-dev)
-FONT=${FONT:-$T/out/rootfs/usr/share/fonts/truetype/adwaita/AdwaitaSans-Regular.ttf}
-[ -f "$FONT" ] || { echo "no font for t510-charger: $FONT (FONT=... the image's Adwaita Sans)"; exit 1; }
+# static, with its text in the system's own font: FONT, else Adwaita Sans
+# of the image's build (never the PC's): out/rootfs, the base cache of
+# scripts/build-image.sh (T510_BASE_CACHE, out/cache) or the package in
+# T510_APT_CACHE (the version of out/sm-t510-ubuntu.img.manifest), so a boot
+# image needs no image build; rasterised on the PC by tools/charger-font.c
+# (needs libfreetype-dev)
+F=usr/share/fonts/truetype/adwaita/AdwaitaSans-Regular.ttf
+if [ -z "${FONT:-}" ]; then
+	FONT=$O/AdwaitaSans-Regular.ttf
+	rm -f "$FONT"
+	BC=$(ls -t "${T510_BASE_CACHE:-$T/out/cache}"/base-*.tar.zst 2>/dev/null | head -n1 || true)
+	V=$(sed -n 's/^fonts-adwaita-sans \(.*\)/\1/p' "$T/out/sm-t510-ubuntu.img.manifest" 2>/dev/null || true)
+	DEB=${T510_APT_CACHE:-/nonexistent}/fonts-adwaita-sans_${V/:/%3a}_all.deb
+	[ ! -f "$T/out/rootfs/$F" ] || cp "$T/out/rootfs/$F" "$FONT"
+	[ -s "$FONT" ] || [ -z "$BC" ] ||
+		{ zstd -dcq "$BC" | tar -xO --occurrence=1 "./$F" > "$FONT" || true; }
+	[ -s "$FONT" ] || [ ! -f "$DEB" ] ||
+		{ dpkg-deb --fsys-tarfile "$DEB" | tar -xO "./$F" > "$FONT" || true; }
+	[ -s "$FONT" ] || rm -f "$FONT"
+fi
+[ -f "$FONT" ] || { echo "no font for t510-charger: build the image (scripts/build-image.sh), set T510_APT_CACHE or FONT=... (the image's Adwaita Sans)"; exit 1; }
 gcc -O2 -o "$O/charger-font" "$T/tools/charger-font.c" $(pkg-config --cflags --libs freetype2)
 "$O/charger-font" "$FONT" > "$O/charger-glyphs.h"
 ${CROSS_COMPILE:-aarch64-linux-gnu-}gcc -static -O2 -s -Wno-format-truncation -I"$O" \
 	-o "$I/bin/t510-charger" "$T/tools/charger.c" -lm
-rm -f "$O/charger-font" "$O/charger-glyphs.h"
+rm -f "$O/charger-font" "$O/charger-glyphs.h" "$O/AdwaitaSans-Regular.ttf"
 OUT=$O/boot-mainline.img
 if [ "${INSTALL:-0}" = 1 ]; then
 	touch "$I/install"

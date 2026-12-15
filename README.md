@@ -249,6 +249,21 @@ of a user namespace (`unshare`), its files belong to subordinate ids
 afterwards; remove it with `unshare --map-auto --map-root-user rm -rf
 out/rootfs`. Language English, keyboard US, time zone UTC.
 
+Rebuilds go faster with three options of `build-image.sh`.
+`T510_BASE_CACHE` (default `out/cache`, `off` turns it off) keeps the tree
+after Ubuntu's packages are installed as `base-KEY.tar.zst` (about 750 MB),
+its key the snapshot, the package list, apt's preferences and the script's
+base-stage code: the next build with the same key unpacks it instead of
+installing them again under qemu, and a new key replaces it.
+`T510_APT_CACHE=dir` gives apt the snapshot's `.deb` files from there
+(fetched elsewhere, each checked against the SHA256 of the snapshot's
+signed index beforehand). `T510_ZSTD_THREADS` (default 8) sets zstd's
+threads for the `.zst`; its bytes are the same with any number. dpkg runs
+with `force-unsafe-io` during the build; the image does not keep it.
+`mainline/make-boot.sh` takes the charging screen's font from
+`out/rootfs`, the base cache or `T510_APT_CACHE`, so a boot image needs no
+image build after the tree is removed.
+
 `scripts/image-from-system.sh` makes it from a working tablet's system
 instead (as root): it takes a copy of its root file system (the command for
 it is at the top of the script) and removes every user account and home,

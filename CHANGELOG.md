@@ -285,6 +285,12 @@ and were never published; everything they brought is below.
 - `scripts/build-image.sh` no longer needs root. `install.sh --dry-run`
   goes through everything the PC does (the downloads, the image's
   checks, the account's seed) and stops before the tablet is touched.
+- `scripts/build-image.sh` builds faster again: a base cache of the tree
+  with Ubuntu's packages installed (`T510_BASE_CACHE`), `.deb` files
+  fetched elsewhere and checked (`T510_APT_CACHE`), dpkg without an fsync
+  per file and zstd on 8 threads; the image's contents stay the same.
+  `mainline/make-boot.sh` finds the charging screen's font without
+  `out/rootfs`.
 
 ### The licence
 

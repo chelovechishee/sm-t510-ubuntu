@@ -785,7 +785,7 @@ the tablet on by itself. The shim looks for `androidboot.mode=charger`
 in S-Boot's DTB and turns `t510.boot=normal` of our command line into
 `t510.boot=charge` (same length, the DTB needs no other change), and
 `initramfs/init` runs `t510-charger` (`tools/charger.c`, static, built by
-`make-boot.sh` with its text in Adwaita Sans of `out/rootfs`, rasterised at
+`make-boot.sh` with its text in the image's Adwaita Sans, rasterised at
 build time by `tools/charger-font.c`) before it touches the eMMC. It has the
 look of the Galaxy A13 port's charging screen: a glass orb that fills with
 the charge and stays level with the ground (the accelerometer), the charge
