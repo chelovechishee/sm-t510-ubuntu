@@ -11,6 +11,6 @@ unset GSK_RENDERER
 N=$1 P=$2
 timeout 60 gtk4-rendernode-tool render --renderer=cairo "$N" "$P-cairo.png"
 timeout 60 gtk4-rendernode-tool render --renderer=gl "$N" "$P-gl-stock.png"
-LD_LIBRARY_PATH=$PWD/lib BIFROST_DERIV_DEBUG=${BIFROST_DERIV_DEBUG:-0} \
+LD_LIBRARY_PATH=$PWD/lib \
 	timeout 60 gtk4-rendernode-tool render --renderer=gl "$N" "$P-gl-patched.png" 2>&1 | sort | uniq -c
 ls -la "$P"-*.png

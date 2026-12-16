@@ -153,6 +153,13 @@ Ubuntu's packages that we rebuild
   licence (REUSE.toml). The corresponding source is Ubuntu's source
   package of that version plus our patch.
 
+  Mesa also carries one patch that is not ours:
+  packaging/mesa/mesa-kusma-560899f1-g71-delta-davg.patch, Erik
+  Faye-Lund's commit 560899f1 ("pan/bi: prepare for G71 DELTA/DAVG
+  instructions", branch pan-g71-derivatives of
+  gitlab.freedesktop.org/kusma/mesa), unchanged, with his authorship;
+  Copyright 2026 Arm Ltd. (his work at Arm), MIT, as Mesa.
+
 Ubuntu 26.04.1 and its packages
   From: ubuntu-base 26.04.1 (cdimage.ubuntu.com) and the Ubuntu archive
         as of 2026-12-14 (snapshot.ubuntu.com), scripts/build-image.sh

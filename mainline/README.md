@@ -336,53 +336,55 @@ on the G72, and Panfrost does not officially support the G71. Derivatives of
 disappears (corners, `distance / fwidth`, turn into sharp edges and look
 right).
 
-`packaging/mesa/mesa-26.2-g71-derivatives.patch` (Ubuntu's Mesa 26.2.4)
-computes derivatives without a lane exchange on the G71 (quirk
-`BIFROST_NO_CLPER`, the NIR pass `bifrost_nir_lower_derivatives.c`): the
-operand of each `ddx`/`ddy` is evaluated a second time as the neighbouring
-pixel of the quad would, by cloning the instructions it is made of.
-Varyings are interpolated at two explicit positions inside the pixel (the
-hardware clamps an explicit position to the pixel, so it cannot interpolate
-at the neighbour) and extrapolated to the neighbour's centre;
-perspective-correct ones through `v/w` and `1/w`, which are linear on the
-screen, so the result is exact. `gl_FragCoord` moves by a pixel, the point
-coordinate is extrapolated, uniform values, flat varyings and per-primitive
-values stay, texture samples and loads from read-only memory run again
-with the neighbour's coordinates. The difference has the sign of a fine
-derivative in both pixels of a pair. What cannot be evaluated for another
-pixel (a phi of divergent values, i.e. a value built in a loop or a
-divergent branch; memory the shader writes) keeps the derivative 0, and the
-derivative of `gl_FragCoord.z` is 0. `BIFROST_DERIV_DEBUG=1` prints how many
-were lowered per shader.
+The G71 has derivative instructions of its own instead of the lane
+exchange: `DELTA_X`/`DELTA_Y` give the fine derivative along an axis,
+`DAVG_X`/`DAVG_Y` average a fine derivative over the 2x2 quad, which is the
+coarse one (f32 and v2f16). Their encoding is Erik Faye-Lund's
+(`packaging/mesa/mesa-kusma-560899f1-g71-delta-davg.patch`, his Mesa commit
+560899f1 on the branch `pan-g71-derivatives`, carried as he wrote it, MIT,
+in reply to mesa#17274). Ours,
+`packaging/mesa/mesa-26.2-g71-delta-derivatives.patch` (Ubuntu's Mesa
+26.2.4), uses them on the G71 only (quirk `BIFROST_NO_CLPER`): a fine
+`ddx`/`ddy` is `DELTA_axis(v)`, a coarse one `DAVG_axis(DELTA_axis(v))`.
+On the tablet (r0p0) both came out exact in a test build: the difference of the neighbouring
+pixels and the quad's average of it.
 
 `tools/gpu/gles-deriv-exact.c` compares `dFdx`/`dFdy`/`fwidth` against the
 difference of neighbouring pixels for 20 kinds of operand (varyings with
-every interpolation, `gl_FragCoord`, mediump, textures, branches, point
-sprites, nested derivatives): all agree to ~1e-5 relative (fp16 precision
-for mediump), but the loop (0, as said). GTK4 4.22's GL renderer
+every interpolation, `gl_FragCoord`, mediump, textures, branches, a value
+carried through a loop, point sprites, nested derivatives): all agree to
+float rounding (fp16 precision for mediump). GTK4 4.22's GL renderer
 (`tools/gpu/gsk-testnodes.py`, `tools/gpu/gsk-render-all.sh`: text,
 rounded clips, borders, shadows, gradients, blur, masks, paths, transforms)
-then draws what cairo draws, mean difference 0.2–0.3 of 255 (glyph
-rasterisation); Ubuntu's Mesa: 27–47, text gone. The pass costs ~1–2 ms on a
-full-screen GSK frame (28 ms vs 26–27). panvk refuses v6 ("not
+draws what cairo draws (with `+t510.3` installed: mean difference 0.16 and
+0.22 of 255 for the two scenes, `+t510.1` 0.2–0.3, glyph rasterisation);
+Ubuntu's Mesa: 27–47, text gone. panvk refuses v6 ("not
 well-tested"), so GTK's Vulkan renderer is not an option; GTK falls back to
 GL.
 
+Until `+t510.3` (in 1.0.0, `+t510.1`) the fix was a NIR pass that evaluated
+the operand of each derivative a second time as the neighbouring pixel
+would (varyings extrapolated from two interpolations inside the pixel); a
+value built in a loop or a divergent branch kept the derivative 0 there,
+and the pass cost ~1–2 ms on a full-screen GSK frame. `+t510.2`, DELTA for
+`dFdy` only, was never built.
+
 `packaging/mesa/build-mesa.sh` builds it on a PC without root: Ubuntu's
-source, the patch, native `mesa_clc`/`panfrost_compile`
+source, the two patches, native `mesa_clc`/`panfrost_compile`
 (llvm/clang/libclc/SPIRV-LLVM-Translator/spirv-tools-dev 21), a cross
 build of `libgallium` for arm64 (Panfrost, llvmpipe, softpipe; LLVM 22 for
 arm64 from Ubuntu's packages, its `llvm-config` through qemu) with arm64
 `-dev` packages (libdrm, expat, zlib, zstd, xcb/X11, wayland,
 wayland-egl-backend, glvnd), then Ubuntu's six arm64 packages around it as
-`26.2.4-1ubuntu1~26.04.1+t510.1`. They are in our apt repository and the
-image from 0.15.0, pinned above Ubuntu's (`preferences.d/t510-gnome`);
+`26.2.4-1ubuntu1~26.04.1+t510.N` (`+t510.3`). They are in our apt
+repository and the image from 0.15.0, pinned above Ubuntu's (`preferences.d/t510-gnome`);
 `t510-desktop` depends on them and sets `GSK_RENDERER=gl` in
 `/etc/environment` (explicit, so GTK does not try Vulkan first). With
 Ubuntu's Mesa GTK4 has to draw in software (`GSK_RENDERER=cairo`); Chrome
 (Skia) draws correctly either way. An Ubuntu update of Mesa needs our
 rebuild (docs/maintenance.md, "Mesa"). Test a build without installing:
-the library in a directory of its own and `LD_LIBRARY_PATH`.
+the library in a directory of its own and `LD_LIBRARY_PATH`
+(`packaging/mesa/test-mesa-g71.sh`).
 
 Panfrost buffers are pinned in memory: a game that loads more than ~1.3 GB into
 the GPU runs into the OOM killer with 2 GB.

@@ -10,6 +10,26 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
+## 1.0.1 — the GPU's own shader derivatives
+
+Comes as an update, by itself on the charger or with `sudo apt
+full-upgrade`; the kernel and the image stay those of 1.0.0. Apps look
+the same as on 1.0.0: what changed is how the GPU computes the edges of
+text, rounded corners and shadows.
+
+### Graphics
+
+- Mesa `26.2.4-1ubuntu1~26.04.1+t510.3`: shader derivatives come from the
+  Mali-G71's own instructions, DELTA (the fine derivative) and DAVG (the
+  coarse one, the average over the 2x2 quad), in place of the extra
+  shader code that evaluated each value again for the neighbouring pixel.
+  A value built in a loop or a divergent branch now has its derivative
+  too (it was 0), and shaders are shorter. The instructions' encoding is
+  Erik Faye-Lund's Mesa commit 560899f1, carried as his patch.
+  (`+t510.2` was never built.) Installed on the owner's tablet on 12-16:
+  GTK's GL renderer draws what cairo draws (mean difference 0.16–0.22 of
+  255) and no new GPU faults.
+
 ## 1.0.0 — GNOME in place of Xfce (build #103)
 
 For tablets coming from 0.13.0, in short:

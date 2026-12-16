@@ -353,7 +353,7 @@ sudo apt update && sudo apt full-upgrade
 A new kernel is written to the BOOT partition by the update and starts with
 the next restart.
 
-A tablet that still runs Xfce (0.13.0 or older) gets 1.0.0 and GNOME with
+A tablet that still runs Xfce (0.13.0 or older) gets the current version (1.0.0 or newer) and GNOME with
 the same `sudo apt update && sudo apt full-upgrade`, on the charger and
 online: once it is done, the tablet installs GNOME (`t510-desktop`) in the
 background, which takes a while, and GNOME starts at the next restart
@@ -442,6 +442,7 @@ What the version numbers mean and how updates are made:
 - [VDavid003/minimal_sboot_wrapper](https://github.com/VDavid003/minimal_sboot_wrapper) — the approach of starting mainline from S-Boot was first shown by minimal_sboot_wrapper (our boot images before 1.0.0 carried it; since then our own shim, which has no code from it).
 - Samsung and [gta3xlwifi-dev](https://github.com/gta3xlwifi-dev/android_kernel_gta3xlwifi) — the GPL kernel code the Wi-Fi (SCSC) and audio (ABOX) drivers were ported from, and where many registers were looked up.
 - Panfrost and Mesa — Mali graphics without closed drivers.
+- Erik Faye-Lund — the encoding of the G71's own derivative instructions (DELTA, DAVG), his Mesa commit, which our Mesa carries as he wrote it (`packaging/mesa`).
 
 ## Authors
 
@@ -459,7 +460,7 @@ What the version numbers mean and how updates are made:
 © chelovechishee. GPL-2.0-or-later ([LICENSE](LICENSE)); the kernel
 patches GPL-2.0-only, patches to other projects (mutter, Settings,
 Snapshot, Resources, libcamera, Mesa) under those projects' licences
-([REUSE.toml](REUSE.toml)); the licence texts are in `LICENSES/`. The
+([REUSE.toml](REUSE.toml)), one Mesa patch by Erik Faye-Lund (Arm Ltd., MIT); the licence texts are in `LICENSES/`. The
 drivers ported from Samsung's GPL kernel (SCSC Wi-Fi and Bluetooth, ABOX,
 COD3035X) stay GPL-2.0-only and keep Samsung's copyright and authorship
 notices. [NOTICE](NOTICE) says where they come from and lists what the

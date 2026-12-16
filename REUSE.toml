@@ -60,6 +60,13 @@ precedence = "override"
 SPDX-FileCopyrightText = ["2026 chelovechishee <261262090+chelovechishee@users.noreply.github.com>", "the upstream project's authors"]
 SPDX-License-Identifier = "MIT"
 
+# An upstream Mesa commit carried as its author wrote it: Erik Faye-Lund's work at Arm (Arm Ltd. holds the copyright, as in Mesa's own files), Mesa's MIT
+[[annotations]]
+path = "packaging/mesa/mesa-kusma-560899f1-g71-delta-davg.patch"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Arm Ltd."
+SPDX-License-Identifier = "MIT"
+
 # Generated files and facts: the VBMETA image avbtool made (verification
 # off, no key), the tablet's partition table as heimdall prints it, the
 # repository's public key

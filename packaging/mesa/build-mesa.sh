@@ -4,16 +4,24 @@
 # Ubuntu's version + "+t510.N" (overlay/etc/apt/preferences.d/t510-gnome keeps
 # them, as for mutter).
 #
-# The fix (packaging/mesa/mesa-26.2-g71-derivatives.patch): on the G71 r0p0
-# (Bifrost v6) the lane exchange the compiler uses for dFdx/dFdy/fwidth
-# (CLPER_OLD) reads 0, so every derivative was -value: GTK4's GL renderer
-# lost all text (its glyph coverage divides by fwidth) and drew blurred
-# squares for rounded corners; WebKitGTK and Firefox draw with the same kind
-# of shaders. The patch computes derivatives without a lane exchange
-# (src/panfrost/compiler/bifrost/bifrost_nir_lower_derivatives.c, quirk
-# BIFROST_NO_CLPER, G71 only): the operand is evaluated again for the
-# neighbouring pixel, varyings extrapolated from two interpolations inside
-# the pixel (perspective-exact through 1/w).
+# The fix: on the G71 r0p0 (Bifrost v6) the lane exchange the compiler uses
+# for dFdx/dFdy/fwidth (CLPER_OLD) reads 0, so every derivative was -value:
+# GTK4's GL renderer lost all text (its glyph coverage divides by fwidth) and
+# drew blurred squares for rounded corners; WebKitGTK and Firefox draw with
+# the same kind of shaders. The G71 has derivative instructions of its own,
+# DELTA (the fine derivative along an axis) and DAVG (its average over the
+# quad, the coarse one). Two patches, in this order:
+#   mesa-kusma-560899f1-g71-delta-davg.patch
+#                     Erik Faye-Lund's Mesa commit 560899f1 (branch
+#                     pan-g71-derivatives of gitlab.freedesktop.org/kusma/mesa)
+#                     as he wrote it: the encoding of DELTA_X/Y and DAVG_X/Y,
+#                     their scheduling and helper-invocation metadata
+#   mesa-26.2-g71-delta-derivatives.patch
+#                     ours: quirk BIFROST_NO_CLPER (G71 only), fine dFdx/dFdy
+#                     = DELTA_axis, coarse = DAVG_axis(DELTA_axis)
+# Before +t510.3 the fix was a NIR pass that evaluated the operand again for
+# the neighbouring pixel (+t510.1, 1.0.0), which left a value carried
+# through a loop with the derivative 0.
 #
 #   packaging/mesa/build-mesa.sh
 #
@@ -48,7 +56,7 @@
 #
 # A new Ubuntu version of Mesa: set UBUNTU_VER, the source sums (its .dsc)
 # and the binary package sums (resolute-updates' main/binary-arm64/Packages
-# of ports.ubuntu.com, signed by InRelease), check that the patch applies
+# of ports.ubuntu.com, signed by InRelease), check that the patches apply
 # and which LLVM libgallium links (LLVM_VER, LLVM_SUMS from universe), set
 # T510REV back to 1. The same Ubuntu version built again: T510REV + 1.
 set -euo pipefail
@@ -58,10 +66,11 @@ HERE=$T/packaging/mesa
 O=${MESA_BUILD:-$T/out/mesa}
 UBUNTU_VER=26.2.4-1ubuntu1~26.04.1
 UPSTREAM=${UBUNTU_VER%%-*}
-T510REV=${T510REV:-1}
+# +t510.2 was a hybrid (DELTA for dFdy, the NIR pass for dFdx), never built
+T510REV=${T510REV:-3}
 VER=$UBUNTU_VER+t510.$T510REV
 LLVM_VER=1:22.1.2-1ubuntu1
-PATCH=$HERE/mesa-26.2-g71-derivatives.patch
+PATCHES=("$HERE/mesa-kusma-560899f1-g71-delta-davg.patch" "$HERE/mesa-26.2-g71-delta-derivatives.patch")
 ARCHIVE=http://archive.ubuntu.com/ubuntu
 PORTS=http://ports.ubuntu.com/ubuntu-ports
 SRC_SUMS="bce5f7fbebb934373b86c999a064d52fb5065878dc57f287f95346648ec832e9  mesa_$UPSTREAM.orig.tar.xz
@@ -98,7 +107,7 @@ fetch "$O/dl" "$ARCHIVE/pool/main/m/mesa" "$SRC_SUMS" || die "the sources do not
 if [ ! -f "$O/src/.t510-patched" ]; then
 	rm -rf "$O/src" "$O/build-native" "$O/build-arm64"
 	dpkg-source --no-check -x "$O/dl/mesa_$UBUNTU_VER.dsc" "$O/src" >/dev/null
-	patch -d "$O/src" -p1 --quiet < "$PATCH"
+	for p in "${PATCHES[@]}"; do patch -d "$O/src" -p1 --quiet --no-backup-if-mismatch < "$p"; done
 	# Ubuntu's debian/rules writes the full version, which also names the
 	# library: libgallium-<version>.so
 	echo "$UBUNTU_VER" > "$O/src/VERSION"

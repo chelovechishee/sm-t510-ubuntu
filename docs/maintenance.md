@@ -52,7 +52,7 @@ install by themselves on the charger (see "How updates arrive").
 | `t510-archive-keyring` | the key the repository is signed with and its apt source | changes only with the key |
 | `libcamera0.7`, `libcamera-ipa` | Ubuntu's libcamera with `camera/libcamera-0.7.0-t510.patch` (the CSIS in the simple pipeline, the sensors, software ISP fixes), `camera/libcamera-0.7.0-t510-still.patch` (full-size stills, tap to focus) and `camera/libcamera-0.7.0-t510-unwind.patch` (a start that fails for want of memory fails cleanly), built by `camera/build-libcamera.sh` | Ubuntu's version + `+t510.N`, `0.7.0-1ubuntu2+t510.8` |
 | `libmutter-18-0`, `gir1.2-mutter-18` | Ubuntu's mutter with `packaging/mutter/*.patch` (a crash on a touch whose surface went away, menus that fit nowhere), built by `packaging/mutter/build-libmutter.sh` into `out/mutter/` | Ubuntu's version + `+t510.N`, `50.1-0ubuntu2.6+t510.2` |
-| `mesa-libgallium`, `libegl-mesa0`, `libgbm1`, `libglx-mesa0`, `libgl1-mesa-dri`, `libgbm-dev` | Ubuntu's Mesa with `packaging/mesa/mesa-26.2-g71-derivatives.patch` (shader derivatives on the Mali-G71: GTK's text and rounded corners), built by `packaging/mesa/build-mesa.sh` into `out/mesa/debs/`; only `libgallium` is rebuilt, the other five are Ubuntu's files with the new version (they depend on each other by exact version). The image installs `libgbm-dev` only over Ubuntu's | Ubuntu's version + `+t510.N`, `26.2.4-1ubuntu1~26.04.1+t510.1` |
+| `mesa-libgallium`, `libegl-mesa0`, `libgbm1`, `libglx-mesa0`, `libgl1-mesa-dri`, `libgbm-dev` | Ubuntu's Mesa with `packaging/mesa/mesa-kusma-560899f1-g71-delta-davg.patch` (Erik Faye-Lund's Mesa commit: the G71's DELTA and DAVG instructions) and `packaging/mesa/mesa-26.2-g71-delta-derivatives.patch` (ours: shader derivatives on the Mali-G71 from them, for GTK's text and rounded corners), built by `packaging/mesa/build-mesa.sh` into `out/mesa/debs/`; only `libgallium` is rebuilt, the other five are Ubuntu's files with the new version (they depend on each other by exact version). The image installs `libgbm-dev` only over Ubuntu's | Ubuntu's version + `+t510.N`, `26.2.4-1ubuntu1~26.04.1+t510.3` |
 
 The desktop's modules came out of `t510-desktop` in 0.15.0, a test build
 before 1.0.0 (no published version had `t510-desktop`), under the same
@@ -399,15 +399,27 @@ version at priority 500 above ours, the candidate at 1001), and then:
    `InRelease` is signed); `LLVM_VER` and `LLVM_SUMS` if Ubuntu's
    `mesa-libgallium` now depends on another `libllvmNN`; `T510REV` stays
    1 (it counts our rebuilds of one Ubuntu version).
-2. `packaging/mesa/build-mesa.sh`: it stops if the patch no longer
-   applies; then port `mesa-26.2-g71-derivatives.patch` to the new source
-   (the pass is `src/panfrost/compiler/bifrost/bifrost_nir_lower_derivatives.c`
-   and its quirk `BIFROST_NO_CLPER`). The six packages land in
-   `out/mesa/debs/` with `SHA256SUMS`.
-3. Install them on your own tablet (`sudo apt install
-   ./mesa-libgallium_*.deb ./libegl-mesa0_*.deb ./libgbm1_*.deb
+2. `packaging/mesa/build-mesa.sh`: it stops if a patch no longer
+   applies. Erik Faye-Lund's `mesa-kusma-560899f1-g71-delta-davg.patch`
+   (the encoding of DELTA/DAVG in `ISA.xml`, their scheduling and helper
+   metadata) stays as he wrote it: once Mesa has his commit, drop the file;
+   if it no longer applies, take his commit's newer version. Port ours,
+   `mesa-26.2-g71-delta-derivatives.patch` (quirk `BIFROST_NO_CLPER` in
+   `bi_quirks.h`, `bi_emit_derivative_delta` in `bifrost_compile.c`), to
+   the new source. The six packages land in `out/mesa/debs/` with
+   `SHA256SUMS`.
+3. First without installing: `packaging/mesa/test-mesa-g71.sh --prepare`
+   on the PC puts the test into `out/mesa/tablet-test/`; copied to the
+   tablet, `bash test-mesa-g71.sh` there runs `gles-deriv-exact` (all
+   cases) with the new library through `LD_LIBRARY_PATH` and checks the
+   kernel log for GPU faults. Then install them on your own tablet
+   (`sudo apt install ./mesa-libgallium_*.deb ./libegl-mesa0_*.deb ./libgbm1_*.deb
    ./libglx-mesa0_*.deb ./libgl1-mesa-dri_*.deb`, and `./libgbm-dev_*.deb`
-   where Ubuntu's is installed), log out and in, and check: the text,
+   where Ubuntu's is installed; on a tablet that holds Mesa, add
+   `--allow-change-held-packages`, then `sudo apt-mark hold` the six
+   again: apt drops the hold, and the pin of 1001 on our apt would take
+   Mesa back down to the version published there), log out and in, and
+   check: the text,
    rounded corners and shadows of GTK4 apps (Settings, Files; GTK draws
    with `gl`), `glxinfo -B` names Panfrost; `tools/gpu/gsk-render-all.sh`
    (a node scene of `tools/gpu/gsk-testnodes.py`) draws with `gl` what it

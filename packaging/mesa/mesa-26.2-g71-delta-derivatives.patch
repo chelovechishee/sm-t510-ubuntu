@@ -1,0 +1,108 @@
+pan/bi: derivatives on the G71 with DELTA and DAVG
+
+On the Mali-G71 r0p0 (Bifrost v6) the quad lane exchange the backend uses
+for ddx/ddy (CLPER_OLD) reads 0 whatever the lane, so every derivative came
+out as -value. The G71 has derivative instructions of its own instead:
+DELTA_X/DELTA_Y give the fine derivative along an axis, DAVG_X/DAVG_Y
+average a fine derivative over the quad into the coarse one. Their
+encoding, scheduling and helper-invocation metadata are Erik Faye-Lund's
+commit 560899f1 (mesa-kusma-560899f1-g71-delta-davg.patch, applied first);
+this patch uses them on the G71 only (quirk BIFROST_NO_CLPER):
+
+  fine   ddx/ddy:  DELTA_axis(v)
+  coarse ddx/ddy:  DAVG_axis(DELTA_axis(v))
+
+f32 and v2f16. Tested on an SM-T510 (G71 r0p0): the exact fine and coarse
+differences of neighbouring pixels, mediump included, no GPU faults.
+
+For Ubuntu's Mesa 26.2.4-1ubuntu1~26.04.1 (SM-T510 package +t510.3).
+
+diff --git a/src/panfrost/compiler/bifrost/bi_quirks.h b/src/panfrost/compiler/bifrost/bi_quirks.h
+index 5305db6..5460a4e 100644
+--- a/src/panfrost/compiler/bifrost/bi_quirks.h
++++ b/src/panfrost/compiler/bifrost/bi_quirks.h
+@@ -25,6 +25,12 @@
+ 
+ #define BIFROST_LIMITED_CLPER (1 << 1)
+ 
++/* Whether the quad lane exchange cannot be used for derivatives: on the G71
++ * r0p0, CLPER_OLD reads 0 whatever the lane. Derivatives use the G71's DELTA
++ * and DAVG instructions instead. */
++
++#define BIFROST_NO_CLPER (1 << 2)
++
+ static inline unsigned
+ bifrost_get_quirks(uint64_t gpu_id)
+ {
+@@ -32,7 +38,8 @@ bifrost_get_quirks(uint64_t gpu_id)
+       (PAN_ARCH_MAJOR(gpu_id) << 4) | PAN_ARCH_MINOR(gpu_id);
+    switch (arch_maj_min) {
+    case 0x60: /* G71 */
+-      return BIFROST_NO_FP32_TRANSCENDENTALS | BIFROST_LIMITED_CLPER;
++      return BIFROST_NO_FP32_TRANSCENDENTALS | BIFROST_LIMITED_CLPER |
++             BIFROST_NO_CLPER;
+    case 0x62: /* G72 */
+    case 0x70: /* G31 */
+       return BIFROST_LIMITED_CLPER;
+diff --git a/src/panfrost/compiler/bifrost/bifrost_compile.c b/src/panfrost/compiler/bifrost/bifrost_compile.c
+index d3ec0cc..20e8037 100644
+--- a/src/panfrost/compiler/bifrost/bifrost_compile.c
++++ b/src/panfrost/compiler/bifrost/bifrost_compile.c
+@@ -1503,6 +1503,45 @@ bi_clper(bi_builder *b, bi_index s0, bi_index s1, enum bi_lane_op lop)
+    }
+ }
+ 
++/*
++ * G71 computes derivatives with instructions of its own: DELTA gives the fine
++ * derivative along an axis, DAVG averages a fine derivative over the quad,
++ * which gives the coarse one.
++ */
++static void
++bi_emit_derivative_delta(bi_builder *b, bi_index dst, bi_index s0,
++                         unsigned sz, unsigned axis, bool coarse)
++{
++   bi_index fine = coarse ? bi_temp(b->shader) : dst;
++
++   if (axis == 1) {
++      if (sz == 16)
++         bi_delta_x_v2f16_to(b, fine, s0);
++      else
++         bi_delta_x_f32_to(b, fine, s0);
++   } else {
++      if (sz == 16)
++         bi_delta_y_v2f16_to(b, fine, s0);
++      else
++         bi_delta_y_f32_to(b, fine, s0);
++   }
++
++   if (!coarse)
++      return;
++
++   if (axis == 1) {
++      if (sz == 16)
++         bi_davg_x_v2f16_to(b, dst, fine);
++      else
++         bi_davg_x_f32_to(b, dst, fine);
++   } else {
++      if (sz == 16)
++         bi_davg_y_v2f16_to(b, dst, fine);
++      else
++         bi_davg_y_f32_to(b, dst, fine);
++   }
++}
++
+ static void
+ bi_emit_derivative(bi_builder *b, bi_index dst, nir_intrinsic_instr *instr,
+                    unsigned axis, bool coarse)
+@@ -1514,6 +1553,11 @@ bi_emit_derivative(bi_builder *b, bi_index dst, nir_intrinsic_instr *instr,
+ 
+    unsigned sz = instr->def.bit_size;
+ 
++   if (b->shader->quirks & BIFROST_NO_CLPER) {
++      bi_emit_derivative_delta(b, dst, s0, sz, axis, coarse);
++      return;
++   }
++
+    /* If all uses are fabs, the sign of the derivative doesn't matter. This is
+     * inherently based on fine derivatives so we can't do it for coarse.
+     */

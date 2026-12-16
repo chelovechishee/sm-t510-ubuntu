@@ -1,0 +1,124 @@
+From 560899f14c1387a2c57c1e8f28a1f359f9ee106e Mon Sep 17 00:00:00 2001
+From: Erik Faye-Lund <erik.faye-lund@arm.com>
+Date: Tue, 15 Dec 2026 15:18:29 +0100
+Subject: [PATCH] pan/bi: prepare for G71 DELTA/DAVG instructions
+
+G71 is a bit different than other Bifrost GPUs when it comes to
+derivatives. It doesn't use CLPER, but instead has DELTA and DAVG
+instructions. Add the encoding and a little bit of meta-data about
+these.
+
+The DELTA instructions prode "fine" derivatives, and the DAVG
+instruction avarages these into coarse derivatives.
+---
+ .../compiler/bifrost/bi_helper_invocations.c  |  8 +++
+ src/panfrost/compiler/bifrost/bifrost/ISA.xml | 56 +++++++++++++++++++
+ .../compiler/bifrost/bifrost/bi_schedule.c    |  6 ++
+ 3 files changed, 70 insertions(+)
+
+diff --git a/src/panfrost/compiler/bifrost/bi_helper_invocations.c b/src/panfrost/compiler/bifrost/bi_helper_invocations.c
+index 903b2087778c..74ff4703a316 100644
+--- a/src/panfrost/compiler/bifrost/bi_helper_invocations.c
++++ b/src/panfrost/compiler/bifrost/bi_helper_invocations.c
+@@ -87,6 +87,14 @@ bi_instr_uses_helpers(bi_instr *I)
+    case BI_OPCODE_WMASK:
+       /* Helpers are needed to implement voting in fragment shaders. */
+       return true;
++   case BI_OPCODE_DELTA_X_F32:
++   case BI_OPCODE_DELTA_Y_F32:
++   case BI_OPCODE_DELTA_X_V2F16:
++   case BI_OPCODE_DELTA_Y_V2F16:
++   case BI_OPCODE_DAVG_X_F32:
++   case BI_OPCODE_DAVG_Y_F32:
++   case BI_OPCODE_DAVG_X_V2F16:
++   case BI_OPCODE_DAVG_Y_V2F16:
+    case BI_OPCODE_CLPER_I32:
+    case BI_OPCODE_CLPER_OLD_I32:
+       /* Fragment shaders require helpers to implement derivatives.
+diff --git a/src/panfrost/compiler/bifrost/bifrost/ISA.xml b/src/panfrost/compiler/bifrost/bifrost/ISA.xml
+index fa34c5428556..8ff59d845c39 100644
+--- a/src/panfrost/compiler/bifrost/bifrost/ISA.xml
++++ b/src/panfrost/compiler/bifrost/bifrost/ISA.xml
+@@ -3704,6 +3704,62 @@
+     <src start="6" mask="0xf7"/>
+   </ins>
+ 
++  <ins name="DELTA_X.f32" mask="0x7ffff8" exact="0x701760" unit="fma">
++    <src start="0" mask="0xfb"/>
++  </ins>
++
++  <ins name="DELTA_Y.f32" mask="0xffff8" exact="0x3d768" unit="add">
++    <src start="0" mask="0xf7"/>
++  </ins>
++
++  <ins name="DAVG_X.f32" mask="0xffff8" exact="0x3d770" unit="add">
++    <src start="0" mask="0xf7"/>
++  </ins>
++
++  <ins name="DAVG_Y.f32" mask="0x7ffff8" exact="0x701778" unit="fma">
++    <src start="0" mask="0xfb"/>
++  </ins>
++
++  <ins name="DELTA_X.v2f16" mask="0x7fffc8" exact="0x701780" unit="fma">
++    <src start="0" mask="0xfb"/>
++    <mod name="swz0" start="4" size="2" default="h01">
++      <opt>h00</opt>
++      <opt>h10</opt>
++      <opt>h01</opt>
++      <opt>h11</opt>
++    </mod>
++  </ins>
++
++  <ins name="DELTA_Y.v2f16" mask="0xfffc8" exact="0x3d788" unit="add">
++    <src start="0" mask="0xf7"/>
++    <mod name="swz0" start="4" size="2" default="h01">
++      <opt>h00</opt>
++      <opt>h10</opt>
++      <opt>h01</opt>
++      <opt>h11</opt>
++    </mod>
++  </ins>
++
++  <ins name="DAVG_X.v2f16" mask="0xfffc8" exact="0x3d7c0" unit="add">
++    <src start="0" mask="0xf7"/>
++    <mod name="swz0" start="4" size="2" default="h01">
++      <opt>h00</opt>
++      <opt>h10</opt>
++      <opt>h01</opt>
++      <opt>h11</opt>
++    </mod>
++  </ins>
++
++  <ins name="DAVG_Y.v2f16" mask="0x7fffc8" exact="0x7017c8" unit="fma">
++    <src start="0" mask="0xfb"/>
++    <mod name="swz0" start="4" size="2" default="h01">
++      <opt>h00</opt>
++      <opt>h10</opt>
++      <opt>h01</opt>
++      <opt>h11</opt>
++    </mod>
++  </ins>
++
+   <ins name="CLPER_OLD.i32" mask="0xfffc0" exact="0x3f0c0" unit="add">
+     <src start="0" mask="0x7"/>
+     <src start="3"/>
+diff --git a/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c b/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c
+index 6593d10a3fe4..8349f3cb1484 100644
+--- a/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c
++++ b/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c
+@@ -818,6 +818,12 @@ bi_reads_t(bi_instr *ins, unsigned src)
+    case BI_OPCODE_JUMP:
+       return false;
+ 
++   case BI_OPCODE_DELTA_Y_F32:
++   case BI_OPCODE_DELTA_Y_V2F16:
++   case BI_OPCODE_DAVG_X_F32:
++   case BI_OPCODE_DAVG_X_V2F16:
++      return false;
++
+    /* Else, just check if we can read any temps */
+    default:
+       return bi_reads_temps(ins, src);
+-- 
+GitLab
+
