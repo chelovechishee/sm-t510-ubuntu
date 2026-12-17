@@ -23,7 +23,10 @@
 //   reaches the panel at its next refresh, which a13-faced allows for), and
 //   gives all of them back after the last (LightShown).
 // - stop(): everything eases out and the backlight goes back to where it
-//   was (a soft ramp, no jump). faceUnlock.js calls it on every end of an
+//   was (a soft ramp, no jump), both over OUT_MS; the backlight's way back
+//   is even to the eye (its steps even in lightness, the cube root of the
+//   PWM duty: even raw steps from full down to a dark room's level kept
+//   the screen bright almost to the end, then dropped it at once). faceUnlock.js calls it on every end of an
 //   attempt (a result, the pad closed, a cancel, the PIN typed, an error,
 //   the extension off); the screen going off and a timer of its own end it
 //   too, should all of those miss (MAX_ON_MS).
@@ -61,7 +64,9 @@ import {pick} from './device.js';
 const FILL_PEAK = 1.0;          // the fill's light at the edges
 const FILL_DEPTH = 0.50;        // the fill reaches this share of the short side in
 const FADE_MS = 220;            // the band in and out, the fill in
-const BACKLIGHT_MS = 260;       // the backlight's ease, up and back
+const BACKLIGHT_MS = 260;       // the backlight's ease up
+const OUT_MS = 650;             // the light's way out: its fade and the backlight's way back,
+                                // slow enough to be seen as a fade (220 ms read as a cut)
 const MAX_ON_MS = 16000;        // whatever happens, off after this long
 const SETTLE_STILL_MS = 120;    // the light goes once the stage drew nothing this long,
 const SETTLE_MAX_MS = 1200;     // or after this long at most (something animating for good)
@@ -335,6 +340,7 @@ export class FaceLight {
         this._fillLevel = 0;
         this._run = null;
         this._backlights = null;    // [[backlight, level before]]
+        this._rampBack = null;      // the way back under way: its targets
         this._rampId = 0;
         this._guardId = 0;
         this._powerId = 0;
@@ -436,13 +442,20 @@ export class FaceLight {
                 return;
             const back = this._backlights;
             this._backlights = null;
+            this._rampBack = back;
             this._ramp(back.map(([b, l]) => [b, l]), () => {
+                this._rampBack = null;
                 if (manager && !this._backlights)
                     manager._inhibitUpdates = false;
-            });
+            }, OUT_MS, true);
             return;
         }
-        if (!this._backlights) {
+        if (!this._backlights && this._rampBack) {
+            // (lit again on the way back: the person's levels are still
+            // where the way back was going, not where it has got to)
+            this._backlights = this._rampBack;
+            this._rampBack = null;
+        } else if (!this._backlights) {
             this._backlights = global.backend.get_monitor_manager().get_monitors()
                 .filter(m => m.is_active() && m.get_backlight())
                 .map(m => [m.get_backlight(), m.get_backlight().brightness]);
@@ -456,17 +469,29 @@ export class FaceLight {
         }));
     }
 
-    _ramp(targets, done = null) {
+    // the backlight eased to its targets; even in lightness (`even`): the
+    // ease runs over the cube root of the level (a share of the maximum)
+    _ramp(targets, done = null, ms = BACKLIGHT_MS, even = false) {
         if (this._rampId)
             GLib.source_remove(this._rampId);
         const from = targets.map(([b]) => b.brightness);
         const t0 = nowUs();
         this._rampEnd = {targets, done};
         const step = () => {
-            const t = clamp01((nowUs() - t0) / 1000 / BACKLIGHT_MS);
+            const t = clamp01((nowUs() - t0) / 1000 / ms);
             const e = easeInOut(t);
             targets.forEach(([b, to], i) => {
-                const v = Math.round(from[i] + (to - from[i]) * e);
+                let v;
+                if (even && b.brightnessMax > 0) {
+                    const max = b.brightnessMax;
+                    const a = Math.cbrt(Math.max(0, from[i]) / max);
+                    const z = Math.cbrt(Math.max(0, to) / max);
+                    v = Math.round(max * (a + (z - a) * e) ** 3);
+                } else {
+                    v = Math.round(from[i] + (to - from[i]) * e);
+                }
+                if (t >= 1)
+                    v = to;
                 if (b.brightness !== v)
                     b.brightness = v;
             });
@@ -893,10 +918,10 @@ export class FaceLight {
             return;
         const root = this._root;
         if (wasRun || this._band.opacity)
-            this._band.ease({opacity: 0, duration: FADE_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
-        this._fill.ease({opacity: 0, duration: FADE_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+            this._band.ease({opacity: 0, duration: OUT_MS, mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD});
+        this._fill.ease({opacity: 0, duration: OUT_MS, mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD});
         // (gone from the stage once faded)
-        GLib.timeout_add(GLib.PRIORITY_DEFAULT, FADE_MS + 40, () => {
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, OUT_MS + 40, () => {
             if (root === this._root && !this.active && !this._settle)
                 root.get_parent()?.remove_child(root);
             return GLib.SOURCE_REMOVE;
