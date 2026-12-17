@@ -1,6 +1,6 @@
 #!/bin/bash
-# Ubuntu's Mesa with shader derivatives that work on the Mali-G71, built for
-# arm64 on the PC without root. The packages go to our apt repository with
+# Ubuntu's Mesa with shader derivatives that work on the Mali-G71 and window
+# buffers it renders whole, built for arm64 on the PC without root. The packages go to our apt repository with
 # Ubuntu's version + "+t510.N" (overlay/etc/apt/preferences.d/t510-gnome keeps
 # them, as for mutter).
 #
@@ -10,7 +10,7 @@
 # drew blurred squares for rounded corners; WebKitGTK and Firefox draw with
 # the same kind of shaders. The G71 has derivative instructions of its own,
 # DELTA (the fine derivative along an axis) and DAVG (its average over the
-# quad, the coarse one). Two patches, in this order:
+# quad, the coarse one). Three patches, in this order:
 #   mesa-kusma-560899f1-g71-delta-davg.patch
 #                     Erik Faye-Lund's Mesa commit 560899f1 (branch
 #                     pan-g71-derivatives of gitlab.freedesktop.org/kusma/mesa)
@@ -19,13 +19,19 @@
 #   mesa-26.2-g71-delta-derivatives.patch
 #                     ours: quirk BIFROST_NO_CLPER (G71 only), fine dFdx/dFdy
 #                     = DELTA_axis, coarse = DAVG_axis(DELTA_axis)
-# Before +t510.3 the fix was a NIR pass that evaluated the operand again for
-# the neighbouring pixel (+t510.1, 1.0.0), which left a value carried
-# through a loop with the derivative 0.
+#   mesa-26.2-g71-no-wide-afbc-rt.patch
+#                     ours (+t510.4): on v6 render targets get 16x16 AFBC,
+#                     not 32x8; with 32x8 a window whose width has an odd
+#                     number of 16-pixel columns faulted the fragment job
+#                     (DATA_INVALID_FAULT) and showed black 16x16 squares
+#                     along its right and bottom edge
+# Before +t510.3 the derivative fix was a NIR pass that evaluated the
+# operand again for the neighbouring pixel (+t510.1, 1.0.0), which left a
+# value carried through a loop with the derivative 0.
 #
 #   packaging/mesa/build-mesa.sh
 #
-# Steps: Ubuntu's source package (sums below), the patch, Mesa's native CL
+# Steps: Ubuntu's source package (sums below), the patches, Mesa's native CL
 # tools (mesa_clc, panfrost_compile) for the PC, then libgallium for arm64
 # cross-compiled (Panfrost, llvmpipe, softpipe; LLVM 22 for arm64 from
 # Ubuntu's llvm-22/llvm-22-dev unpacked into out/mesa/sysroot-llvm, its
@@ -67,10 +73,11 @@ O=${MESA_BUILD:-$T/out/mesa}
 UBUNTU_VER=26.2.4-1ubuntu1~26.04.1
 UPSTREAM=${UBUNTU_VER%%-*}
 # +t510.2 was a hybrid (DELTA for dFdy, the NIR pass for dFdx), never built
-T510REV=${T510REV:-3}
+T510REV=${T510REV:-4}
 VER=$UBUNTU_VER+t510.$T510REV
 LLVM_VER=1:22.1.2-1ubuntu1
-PATCHES=("$HERE/mesa-kusma-560899f1-g71-delta-davg.patch" "$HERE/mesa-26.2-g71-delta-derivatives.patch")
+PATCHES=("$HERE/mesa-kusma-560899f1-g71-delta-davg.patch" "$HERE/mesa-26.2-g71-delta-derivatives.patch"
+	"$HERE/mesa-26.2-g71-no-wide-afbc-rt.patch")
 ARCHIVE=http://archive.ubuntu.com/ubuntu
 PORTS=http://ports.ubuntu.com/ubuntu-ports
 SRC_SUMS="bce5f7fbebb934373b86c999a064d52fb5065878dc57f287f95346648ec832e9  mesa_$UPSTREAM.orig.tar.xz
@@ -202,7 +209,7 @@ for f in $(awk '{ print $2 }' <<<"$DEB_SUMS"); do
 	# the version, and the exact dependencies between the six
 	sed -i -e "s/^Version: .*/Version: $VER/" \
 		-e "s/(= $UBUNTU_VER)/(= $VER)/g" \
-		-e "s/^\(Description: .*\)$/\1 (SM-T510: G71 derivatives)/" "$d/DEBIAN/control"
+		-e "s/^\(Description: .*\)$/\1 (SM-T510: G71 derivatives, AFBC)/" "$d/DEBIAN/control"
 	dpkg-deb --root-owner-group -Zxz -b "$d" "$O/debs/${name}_${VER}_arm64.deb" >/dev/null
 done
 (cd "$O/debs" && sha256sum *.deb > SHA256SUMS)

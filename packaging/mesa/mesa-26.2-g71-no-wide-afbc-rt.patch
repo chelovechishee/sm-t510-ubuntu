@@ -1,0 +1,76 @@
+Description: panfrost: no wide AFBC for render targets on v6
+ On Bifrost v6 (Mali-G71) the tiler renders 16x16 tiles and the framebuffer
+ descriptor has no reverse issue order (pan_desc.c sets it only for v7 and
+ later; on v6 it only warns "Tile size is smaller than AFBC superblock").
+ With 32x8 ("wide") AFBC superblocks the fragment job then faults
+ (DATA_INVALID_FAULT) when the render area ends inside a superblock, i.e.
+ when the width has an odd number of 16-pixel columns (width % 32 in
+ 1..16), and whole 16x16 tiles at the right and bottom edge stay alpha 0.
+ GTK4 windows drawn with GSK_RENDERER=gl showed them as black squares
+ (a maximized portrait window is 1200 px, 75 columns).
+ .
+ panfrost_resource_create_with_modifiers took the first modifier of
+ PAN_SUPPORTED_MODIFIERS the caller accepts, and 32x8 comes first, so every
+ Wayland window buffer got wide AFBC (PAN_MESA_DEBUG=noafbc does not change
+ this choice). On v6 it now skips wide AFBC for resources bound as render
+ targets and takes the next one (16x16 AFBC); wide AFBC stays the choice
+ only if the caller accepts nothing else. Importing and sampling wide AFBC
+ are unchanged. panfrost_resource_create_with_modifier (one modifier) is
+ left alone: its callers pass DRM_FORMAT_MOD_INVALID (16x16 from
+ panfrost_best_modifier), u-interleaved, linear, or the modifier the
+ resource already has plus SPARSE.
+ .
+ For Ubuntu's Mesa 26.2.4-1ubuntu1~26.04.1 (SM-T510 package +t510.4),
+ applied after mesa-kusma-560899f1-g71-delta-davg.patch and
+ mesa-26.2-g71-delta-derivatives.patch.
+Author: SM-T510 port
+Forwarded: not-needed
+Last-Update: 2026-12-17
+
+--- a/src/gallium/drivers/panfrost/pan_resource.c
++++ b/src/gallium/drivers/panfrost/pan_resource.c
+@@ -1219,16 +1219,41 @@
+                                         const struct pipe_resource *template,
+                                         const uint64_t *modifiers, int count)
+ {
++   struct panfrost_device *dev = pan_device(screen);
+    PANFROST_EMULATED_MODIFIERS(emulated_mods);
+    PAN_SUPPORTED_MODIFIERS(native_mods);
+ 
++   /* v6 renders 16x16 tiles and has no reverse issue order (pan_desc.c sets
++    * it only from v7), so a render target with wide (32x8) AFBC superblocks
++    * makes the fragment job fault (DATA_INVALID_FAULT) when the render area
++    * ends inside a superblock, e.g. a width with an odd number of 16-pixel
++    * columns, and those tiles stay unwritten. Prefer another modifier for
++    * render targets on v6; keep wide AFBC only if the caller allows nothing
++    * else. Imports and sampling of wide AFBC are not affected.
++    */
++   bool avoid_wide = dev->arch == 6 &&
++                     (template->bind & PIPE_BIND_RENDER_TARGET);
++   uint64_t wide_mod = DRM_FORMAT_MOD_INVALID;
++
+    for (unsigned i = 0; i < ARRAY_SIZE(native_mods); ++i) {
+-      if (drm_find_modifier(native_mods[i], modifiers, count)) {
+-         return panfrost_resource_create_with_modifier(screen, template,
+-                                                       native_mods[i], 0);
++      if (!drm_find_modifier(native_mods[i], modifiers, count))
++         continue;
++
++      if (avoid_wide && drm_is_afbc(native_mods[i]) &&
++          pan_afbc_is_wide(native_mods[i])) {
++         if (wide_mod == DRM_FORMAT_MOD_INVALID)
++            wide_mod = native_mods[i];
++         continue;
+       }
++
++      return panfrost_resource_create_with_modifier(screen, template,
++                                                    native_mods[i], 0);
+    }
+ 
++   if (wide_mod != DRM_FORMAT_MOD_INVALID)
++      return panfrost_resource_create_with_modifier(screen, template,
++                                                    wide_mod, 0);
++
+    for (unsigned i = 0; i < ARRAY_SIZE(emulated_mods); ++i) {
+       if (drm_find_modifier(emulated_mods[i], modifiers, count)) {
+          return panfrost_resource_create_with_modifier(screen, template,
