@@ -25,8 +25,9 @@
 //   badge's disc and glow were painted once, unseen, while the camera
 //   looked (St draws a rounded background and a shadow on the CPU at
 //   their first paint), and the screen's light stays as it is until the
-//   session is open (its fade and the backlight's ramp came on the
-//   check's first frames).
+//   session is open and the stage still (its fade and the backlight's
+//   ramp came on the check's first frames, then on the pad's slide and
+//   GNOME's unlock: faceLight.js waits for a still stage).
 // - Not recognised, or not alive: the slot shakes softly and says so; a
 //   tap on the face tries again (while a13-faced allows it).
 // - The screen's light (faceLight.js): in a dim room a13-faced asks for a
@@ -38,7 +39,8 @@
 //   edges glow white and the backlight eases up to its full range. Both end
 //   with the attempt, however it ends: a result, the pad closing (a PIN,
 //   «Отмена»), a cancel, an error, the screen off, the extension off; the
-//   backlight eases back to the person's level at once.
+//   backlight eases back to the person's level once nothing else moves
+//   (at once when the screen goes off or the extension does).
 // The camera starts only when the pad is up, not when the screen wakes: a
 // glance at the clock or the notifications costs nothing.
 // The slot is pinPad.js's (.a13-pin-face): this file puts its own face in
@@ -620,7 +622,8 @@ export class FaceUnlock {
     }
 
     // the screen's light after a match: on until the session is open (the
-    // pad has slid away), LIGHT_AFTER_MS at most, then it eases out
+    // pad has slid away), LIGHT_AFTER_MS at most, then it eases out once the
+    // stage is still (faceLight.js: not in the unlock's frames)
     _lightAfterMatch() {
         this._lightAfterClear();
         const shield = Main.screenShield;

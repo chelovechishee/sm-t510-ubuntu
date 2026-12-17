@@ -23,17 +23,29 @@
 //   reaches the panel at its next refresh, which a13-faced allows for), and
 //   gives all of them back after the last (LightShown).
 // - stop(): everything eases out and the backlight goes back to where it
-//   was at once (a soft ramp, no jump). faceUnlock.js calls it on every end
-//   of an attempt (a result, the pad closed, a cancel, the PIN typed, an
-//   error, the extension off); the screen going off and a timer of its own
-//   end it too, should all of those miss (MAX_ON_MS).
-// The band is drawn by the GPU: one actor the size of the screen with a
-// small GLSL program (Shell.GLSLEffect, as the Shell's own lightbox) that
-// gives each pixel the band's light by its distance from the band's spine:
-// up to five pieces of the edge (lines and the corners' arcs), set as
-// uniforms each frame. light.py's band_profile and edge_path are the same
-// numbers; the plan brings them (mm), scaled here to the screen's pixels.
-import Cairo from 'cairo';
+//   was (a soft ramp, no jump). faceUnlock.js calls it on every end of an
+//   attempt (a result, the pad closed, a cancel, the PIN typed, an error,
+//   the extension off); the screen going off and a timer of its own end it
+//   too, should all of those miss (MAX_ON_MS).
+// The light and the lock screen's motion never share frames: the light
+// comes (its fade in, the backlight's ramp up, the band's first frames)
+// only once the curtain and the PIN pad are at rest, and it goes (its fade
+// out, the ramp back) only once the stage is still: after the pad's slide,
+// GNOME's unlock and the session's first frames, after the curtain falling
+// back over the pad (SETTLE_STILL_MS without a frame, SETTLE_MAX_MS at
+// most). Until then it stays as it is: steady, no work per frame. So its
+// own work (a first paint, its fades, the backlight's steps) never lands in
+// the frames of the curtain's flight, the pad's slide or GNOME's unlock.
+// Both lights are drawn by the GPU: one actor the size of the screen each,
+// with a small GLSL program (Shell.GLSLEffect, as the Shell's own
+// lightbox). The fill's gives each pixel the four edges' glow by its
+// distance from them (it was a Cairo drawing: the whole screen's pixels
+// painted on the CPU and uploaded as a texture, in the frame the light
+// came). The band's gives each pixel the band's light by its
+// distance from the band's spine: up to five pieces of the edge (lines and
+// the corners' arcs), set as uniforms each frame. light.py's band_profile
+// and edge_path are the same numbers; the plan brings them (mm), scaled
+// here to the screen's pixels.
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GLib from 'gi://GLib';
@@ -51,6 +63,10 @@ const FILL_DEPTH = 0.50;        // the fill reaches this share of the short side
 const FADE_MS = 220;            // the band in and out, the fill in
 const BACKLIGHT_MS = 260;       // the backlight's ease, up and back
 const MAX_ON_MS = 16000;        // whatever happens, off after this long
+const SETTLE_STILL_MS = 120;    // the light goes once the stage drew nothing this long,
+const SETTLE_MAX_MS = 1200;     // or after this long at most (something animating for good)
+const SETTLE_CHECK_MS = 40;
+const MOTION_MAX_MS = 1500;     // a start waits for the lock screen's motion this long at most
 // the band's ends: springs (rad/s, damping) chasing the gliding point
 const HEAD_W = 60, HEAD_Z = 0.55;
 const TAIL_W = 45, TAIL_Z = 1.0;
@@ -261,6 +277,45 @@ class BandEffect extends Shell.GLSLEffect {
     }
 });
 
+// -- the fill's shader ------------------------------------------------------
+// white, its light from each of the four edges falling off straight to
+// nothing at depth (px) in, the four laid over one another (light over
+// light, as Cairo's OVER did with the four gradients): the same picture as
+// the drawing it replaces, with nothing painted on the CPU
+const FILL_DECL = `
+uniform vec2 size;
+uniform float depth;
+uniform float peak;
+`;
+const FILL_CODE = `
+vec2 p = cogl_tex_coord_in[0].xy * size;
+vec4 e = peak * clamp(1.0 - vec4(p.y, size.y - p.y, p.x, size.x - p.x) / depth, 0.0, 1.0);
+float a = (1.0 - (1.0 - e.x) * (1.0 - e.y) * (1.0 - e.z) * (1.0 - e.w)) * cogl_color_in.a;
+cogl_color_out = vec4(a, a, a, a);
+`;
+
+const FillEffect = GObject.registerClass(
+class FillEffect extends Shell.GLSLEffect {
+    _init(params) {
+        super._init(params);
+        this._loc = {};
+        for (const name of ['size', 'depth', 'peak'])
+            this._loc[name] = this.get_uniform_location(name);
+    }
+
+    vfunc_build_pipeline() {
+        this.add_glsl_snippet(Cogl.SnippetHook.FRAGMENT, FILL_DECL, FILL_CODE, true);
+    }
+
+    // size: [w, h] (logical px), depth: px in from the edge
+    set(size, depth, peak) {
+        this.set_uniform_float(this._loc.size, 2, size);
+        this.set_uniform_float(this._loc.depth, 1, [depth]);
+        this.set_uniform_float(this._loc.peak, 1, [peak]);
+        this.queue_repaint();
+    }
+});
+
 // a spring's step (x chases target; returns [x, v])
 function spring(x, v, target, w, z, dt) {
     const a = w * w * (target - x) - 2 * z * w * v;
@@ -284,10 +339,13 @@ export class FaceLight {
         this._guardId = 0;
         this._powerId = 0;
         this._transform = 0;
+        this._fillWait = null;      // the fill's start, waiting for the motion's end
+        this._runWait = null;       // the band's start, the same
+        this._settle = null;        // the light's end, waiting for a still stage
     }
 
     get active() {
-        return !!(this._root && (this._fillOn || this._run));
+        return !!(this._root && (this._fillOn || this._run || this._runWait));
     }
 
     // -- the actors ---------------------------------------------------------------
@@ -299,11 +357,12 @@ export class FaceLight {
         if (!this._root) {
             this._root = new St.Widget({reactive: false, clip_to_allocation: true, opacity: 255});
             this._root.connect('destroy', () => {
-                this._root = this._band = this._fill = this._effect = null;
+                this._root = this._band = this._fill = this._effect = this._fillEffect = null;
             });
-            this._fill = new St.DrawingArea({opacity: 0, reactive: false});
-            this._fill.connect('repaint', area => this._paintFill(area));
-            // (white, its light given by the shader)
+            // (white, their light given by the shaders)
+            this._fill = new St.Widget({opacity: 0, reactive: false, style: 'background-color: white;'});
+            this._fillEffect = new FillEffect();
+            this._fill.add_effect(this._fillEffect);
             this._band = new St.Widget({opacity: 0, reactive: false, style: 'background-color: white;'});
             this._effect = new BandEffect();
             this._band.add_effect(this._effect);
@@ -322,13 +381,15 @@ export class FaceLight {
         this._root.set_position(0, 0);
         this._root.set_size(monitor.width, monitor.height);
         this._fill.set_size(monitor.width, monitor.height);
+        this._fillEffect.set([monitor.width, monitor.height], FILL_DEPTH * Math.min(monitor.width, monitor.height),
+            FILL_PEAK);
         this._band.set_size(monitor.width, monitor.height);
         // the screen going off ends it all (the backlight back first)
         if (!this._powerId) {
             const mm = global.backend.get_monitor_manager();
             this._powerId = mm.connect('power-save-mode-changed', () => {
-                if (mm.power_save_mode !== 0 && this.active)
-                    this.stop();
+                if (mm.power_save_mode !== 0 && (this.active || this._settle))
+                    this.stop(true);
             });
         }
         return true;
@@ -350,27 +411,6 @@ export class FaceLight {
         while (a && a.get_parent() !== group)
             a = a.get_parent();
         return a;
-    }
-
-    _paintFill(area) {
-        const cr = area.get_context();
-        const [w, h] = area.get_surface_size();
-        const d = FILL_DEPTH * Math.min(w, h);
-        const edge = (x0, y0, x1, y1, rect) => {
-            const g = new Cairo.LinearGradient(x0, y0, x1, y1);
-            for (let i = 0; i <= 8; i++) {
-                const q = i / 8;
-                g.addColorStopRGBA(q, 1, 1, 1, FILL_PEAK * (1 - q));
-            }
-            cr.setSource(g);
-            cr.rectangle(...rect);
-            cr.fill();
-        };
-        edge(0, 0, 0, d, [0, 0, w, d]);
-        edge(0, h, 0, h - d, [0, h - d, w, d]);
-        edge(0, 0, d, 0, [0, 0, d, h]);
-        edge(w, 0, w - d, 0, [w - d, 0, d, h]);
-        cr.$dispose();
     }
 
     // a stop (portrait shares) on the stage, the lock screen turned or not
@@ -469,17 +509,88 @@ export class FaceLight {
         });
     }
 
+    // -- the light and the lock screen's motion ---------------------------------
+    // what moves the lock screen now: the curtain, the PIN pad sliding, its
+    // keys rising (their eases' transitions)
+    _motion() {
+        const pad = this._padScreen(Main.layoutManager.screenShieldGroup);
+        return [Main.screenShield?._lockDialogGroup, pad, pad?._grid]
+            .map(actor => actor?.get_transition?.('translation-y'))
+            .filter(Boolean);
+    }
+
+    // fn() now, or once the lock screen is at rest (an idle turn after the
+    // last of its eases; MOTION_MAX_MS at most); returns the wait (cancel())
+    // or null when it ran
+    _afterMotion(what, fn) {
+        if (!this._motion().length) {
+            fn();
+            return null;
+        }
+        const t0 = nowUs();
+        const wait = {transitions: [], idleId: 0, capId: 0};
+        const disconnect = () => {
+            for (const [t, id] of wait.transitions)
+                t.disconnect(id);
+            wait.transitions = [];
+        };
+        wait.cancel = () => {
+            disconnect();
+            for (const id of [wait.idleId, wait.capId]) {
+                if (id)
+                    GLib.source_remove(id);
+            }
+            wait.idleId = wait.capId = 0;
+        };
+        const go = why => {
+            wait.cancel();
+            console.log(`a13-phone: face light: ${what} ${(nowUs() - t0) / 1000 | 0} ms late, ${why}`);
+            fn();
+        };
+        const watch = () => {
+            disconnect();
+            const moving = this._motion();
+            if (moving.length) {
+                wait.transitions = moving.map(t => [t, t.connect('stopped', () => watch())]);
+                return;
+            }
+            if (!wait.idleId) {
+                wait.idleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                    wait.idleId = 0;
+                    go('after the lock screen\'s motion');
+                    return GLib.SOURCE_REMOVE;
+                });
+            }
+        };
+        wait.capId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, MOTION_MAX_MS, () => {
+            wait.capId = 0;
+            go('the lock screen still moving');
+            return GLib.SOURCE_REMOVE;
+        });
+        watch();
+        return wait;
+    }
+
     // -- the fill light -----------------------------------------------------------
     fill(level) {
         if (!this._ensure())
             return;
+        // (a light still going: it stays and comes back)
+        this._cancelSettle();
         this._fillOn = true;
         this._fillLevel = level;
         this._guard();
-        if (!this._run) {
+        if (this._run || this._runWait || this._fillWait)
+            return;
+        this._fillWait = this._afterMotion('fill', () => {
+            this._fillWait = null;
+            if (!this._fillOn || this._run || this._runWait || !this._root)
+                return;
+            if (this._band.opacity)
+                this._band.ease({opacity: 0, duration: FADE_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
             this._fill.ease({opacity: 255, duration: FADE_MS * 2, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
-            this._backlight(level);
-        }
+            this._backlight(this._fillLevel);
+        });
     }
 
     // -- the band -------------------------------------------------------------------
@@ -614,11 +725,21 @@ export class FaceLight {
     run(plan, arrived, done, transform = 0) {
         if (!this._ensure())
             return;
+        this._cancelSettle();
         this._stopRun();
-        this._transform = transform;
         const stops = (plan.stops ?? []).filter(s => s in STOPS);
         if (!stops.length)
             return;
+        this._guard();
+        this._runWait = this._afterMotion('band', () => {
+            this._runWait = null;
+            if (this._root)
+                this._startRun(plan, stops, arrived, done, transform);
+        });
+    }
+
+    _startRun(plan, stops, arrived, done, transform) {
+        this._transform = transform;
         const geo = this._bandGeometry({...BAND, ...plan.band ?? {}});
         const places = stops.map(s => this._stopPlace(geo, s));
         const c = places[0];
@@ -691,6 +812,8 @@ export class FaceLight {
     }
 
     _stopRun() {
+        this._runWait?.cancel();
+        this._runWait = null;
         if (this._paintId) {
             global.stage.disconnect(this._paintId);
             this._paintId = 0;
@@ -703,15 +826,68 @@ export class FaceLight {
         this._run = null;
     }
 
-    // everything off: the band, the fill, the backlight back (at once, softly)
-    stop() {
+    // everything off: the band, the fill, the backlight back (softly). The
+    // light stops at once (the band's motion, any start still waiting) and
+    // stays as it is until the stage is still, then eases out; `now`: at
+    // once (the screen off, the extension off)
+    stop(now = false) {
         const wasRun = !!this._run;
         this._stopRun();
         this._fillOn = false;
+        this._fillWait?.cancel();
+        this._fillWait = null;
         if (this._guardId) {
             GLib.source_remove(this._guardId);
             this._guardId = 0;
         }
+        if (now || !this._root) {
+            const wasSettling = this._settle?.wasRun ?? false;
+            this._cancelSettle();
+            this._out(wasRun || wasSettling);
+            return;
+        }
+        if (this._settle) {
+            this._settle.wasRun ||= wasRun;
+            return;
+        }
+        // nothing lit (an attempt in a lit room): nothing to wait for
+        if (!this._backlights && !this._band.opacity && !this._fill.opacity &&
+            !this._fill.get_transition('opacity')) {
+            this._out(wasRun);
+            return;
+        }
+        const t0 = nowUs();
+        const settle = {wasRun, last: t0, paintId: 0, id: 0};
+        settle.paintId = global.stage.connect('after-paint', () => {
+            settle.last = nowUs();
+        });
+        settle.id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SETTLE_CHECK_MS, () => {
+            const t = nowUs();
+            if ((t - settle.last) / 1000 < SETTLE_STILL_MS && (t - t0) / 1000 < SETTLE_MAX_MS)
+                return GLib.SOURCE_CONTINUE;
+            settle.id = 0;
+            this._cancelSettle();
+            const why = (t - settle.last) / 1000 >= SETTLE_STILL_MS
+                ? 'the stage still' : 'the longest wait, the stage still drawing';
+            console.log(`a13-phone: face light: out ${((t - t0) / 1000).toFixed(0)} ms after its end, ${why}`);
+            this._out(settle.wasRun);
+            return GLib.SOURCE_REMOVE;
+        });
+        this._settle = settle;
+    }
+
+    _cancelSettle() {
+        const settle = this._settle;
+        if (!settle)
+            return;
+        this._settle = null;
+        global.stage.disconnect(settle.paintId);
+        if (settle.id)
+            GLib.source_remove(settle.id);
+    }
+
+    // the light eases out, the backlight back
+    _out(wasRun) {
         this._backlight(null);
         if (!this._root)
             return;
@@ -721,14 +897,14 @@ export class FaceLight {
         this._fill.ease({opacity: 0, duration: FADE_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
         // (gone from the stage once faded)
         GLib.timeout_add(GLib.PRIORITY_DEFAULT, FADE_MS + 40, () => {
-            if (root === this._root && !this.active)
+            if (root === this._root && !this.active && !this._settle)
                 root.get_parent()?.remove_child(root);
             return GLib.SOURCE_REMOVE;
         });
     }
 
     destroy() {
-        this.stop();
+        this.stop(true);
         // the backlight goes back at once, and the brightness manager may
         // follow the light sensor and the person's slider again
         this._rampNow();
