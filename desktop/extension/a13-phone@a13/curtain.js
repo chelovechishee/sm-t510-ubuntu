@@ -33,8 +33,20 @@
 //   the right PIN, the pad still sliding away or GNOME's deactivate not
 //   through): the unlock ends at once, without the rest of its motion,
 //   and a whole new lock follows it (unlockNow() below).
+// - The swipe needs the dialog's own input mode (UNLOCK_SCREEN, which its
+//   modal sets: the swipe tracker begins in no other; a tap has no such
+//   check). An unlock whose last step never ran (completeLater() below)
+//   kept its dialog, and the next lock screen (GNOME's dim on idleness)
+//   took that dialog again without its modal: it stayed in LOCK_SCREEN
+//   mode, taps lifted the curtain, swipes never moved it (the tablet,
+//   woken after an idle lock). So an unlock always ends, a lock screen
+//   reusing a dialog makes it modal again, and a touch on the lock screen
+//   in another mode mends it (mendModal(), with a warning that says what
+//   was wrong).
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
@@ -272,6 +284,85 @@ function flyOff(group, duration, lifted) {
     });
 }
 
+// GNOME's _continueDeactivate() ends with an ease of the curtain whose
+// onComplete is _completeDeactivate() (the dialog destroyed, the shield
+// inactive and unlocked). An ease of the curtain or a stop of its
+// transitions before that end (it runs 250 ms) drops the onComplete: the
+// session was back, but the shield stayed locked and active with the old
+// dialog, without its modal. So, the ease stopped short, the end follows
+// (once the event that stopped it is through; not if the unlock ended
+// another way meanwhile, or a lock took it over).
+function completeLater(shield) {
+    const transition = shield._lockDialogGroup?.get_transition('translation-y');
+    if (!transition || !shield._dialog)
+        return;   // (no ease: its end came at once)
+    const dialog = shield._dialog;
+    shield._a13Completing = dialog;
+    const id = transition.connect('stopped', (t, finished) => {
+        transition.disconnect(id);
+        if (finished)
+            return;
+        const laters = global.compositor.get_laters();
+        laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
+            if (shield._a13Completing === dialog && shield._dialog === dialog && !shield._a13LockAfter) {
+                console.warn('a13-phone: curtain: the unlock\'s last ease was stopped, its end follows');
+                shield._completeDeactivate();
+            }
+            return GLib.SOURCE_REMOVE;
+        });
+    });
+}
+
+function modeName(mode) {
+    const names = Object.entries(Shell.ActionMode)
+        .filter(([name, bit]) => typeof bit === 'number' && bit && name !== 'ALL' && (mode & bit) === bit)
+        .map(([name]) => name);
+    return names.join('|') || 'NONE';
+}
+
+// the modal stack, top last: whose each grab is, and the mode under it
+function describeModals(shield, dialog) {
+    return Main.modalActorFocusStack.map(r => {
+        const who = r.grab === dialog?._grab ? 'the dialog'
+            : r.grab === shield._grab ? 'the shield'
+                : `${r.actor?.constructor?.name ?? '?'}${r.actor?.name ? ` ${r.actor.name}` : ''}${r.actor?.mapped ? '' : ' (unmapped)'}`;
+        return `${who} over ${modeName(r.actionMode)}`;
+    }).join(', ') || 'none';
+}
+
+// The lock screen's dialog modal and on top, in UNLOCK_SCREEN mode (see the
+// head of this file); a menu or a dialog of its own over the lock screen
+// (the top bar's, the power menu) is left alone. True if it was mended.
+function mendModal(shield, why) {
+    const dialog = shield?._dialog;
+    if (!dialog || shield._isGreeter)
+        return false;
+    const stack = Main.modalActorFocusStack;
+    const top = stack[stack.length - 1];
+    const ownIndex = dialog._isModal ? stack.findIndex(r => r.grab === dialog._grab) : -1;
+    if (ownIndex >= 0 && top === stack[ownIndex] &&
+        (Main.actionMode & Shell.ActionMode.UNLOCK_SCREEN))
+        return false;
+    if (top && top.grab !== dialog._grab && top.grab !== shield._grab && top.actor?.mapped)
+        return false;
+    console.warn(`a13-phone: curtain: ${why}: the lock screen in ${modeName(Main.actionMode)} mode ` +
+        `(the swipe needs UNLOCK_SCREEN), the dialog ${!dialog._isModal ? 'not modal'
+            : ownIndex < 0 ? 'with a grab Main does not know' : 'modal'}; ` +
+        `modals: ${describeModals(shield, dialog)}; the dialog's modal again, on top`);
+    try {
+        if (ownIndex >= 0) {
+            dialog.popModal();
+        } else {
+            dialog._grab = null;
+            dialog._isModal = false;
+        }
+        dialog.open();
+    } catch (e) {
+        console.error(`a13-phone: curtain: the dialog's modal: ${e.message}`);
+    }
+    return true;
+}
+
 export class Curtain {
     constructor() {
         this._injections = new InjectionManager();
@@ -279,6 +370,7 @@ export class Curtain {
             // (an unlock begun before this extension: its own end goes on)
             Main.screenShield._a13Unlock = null;
             Main.screenShield._a13LockAfter = null;
+            Main.screenShield._a13Completing = null;
         }
         if (!Main.sessionMode.isGreeter) {
             pad = new PinPad();
@@ -294,6 +386,16 @@ export class Curtain {
         // (it was up by the old height: turned to upright, the tablet's
         // curtain hung 432 points into the screen over the pad)
         Main.layoutManager.connectObject('monitors-changed', () => this._keepUp(), this);
+        // a finger (or a button) on the lock screen in the wrong mode: mended
+        // before the swipe can begin (the tracker asks the mode once the
+        // finger has moved)
+        Main.screenShield?._lockDialogGroup?.connectObject('captured-event', (actor, event) => {
+            const type = event.type();
+            if ((type === Clutter.EventType.TOUCH_BEGIN || type === Clutter.EventType.BUTTON_PRESS) &&
+                !unlocking())
+                mendModal(Main.screenShield, 'a touch');
+            return Clutter.EVENT_PROPAGATE;
+        }, this);
 
         // the slide first, then GNOME's deactivate(false) as it was (its
         // own animate=true path leaves the next lock screen out of view
@@ -361,9 +463,24 @@ export class Curtain {
             }
             return undefined;
         });
+        this._injections.overrideMethod(shieldProto, '_continueDeactivate',
+            continueDeactivate => function (...args) {
+                const ret = continueDeactivate.apply(this, args);
+                if (!this._isGreeter)
+                    completeLater(this);
+                return ret;
+            });
+        this._injections.overrideMethod(shieldProto, '_ensureUnlockDialog',
+            ensureUnlockDialog => function (...args) {
+                const ret = ensureUnlockDialog.apply(this, args);
+                if (ret)
+                    mendModal(this, 'the lock screen with its dialog of before');
+                return ret;
+            });
         this._injections.overrideMethod(shieldProto, '_completeDeactivate',
             completeDeactivate => function (...args) {
                 this._a13Unlock = null;
+                this._a13Completing = null;
                 const ret = completeDeactivate.apply(this, args);
                 const after = this._a13LockAfter;
                 this._a13LockAfter = null;
@@ -509,9 +626,12 @@ export class Curtain {
 
     destroy() {
         Main.layoutManager.disconnectObject(this);
+        Main.screenShield?._lockDialogGroup?.disconnectObject(this);
         this._injections.clear();
-        if (Main.screenShield)
+        if (Main.screenShield) {
             Main.screenShield._a13LockAfter = null;
+            Main.screenShield._a13Completing = null;
+        }
         pad?.destroy();
         pad = null;
         const group = curtain();
