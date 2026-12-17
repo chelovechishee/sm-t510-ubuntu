@@ -1,0 +1,188 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 79/81] backlight: gta3xl: put the panel to sleep while blanked
+
+With the screen off the HX8279D kept driving the panel: the display
+controller only turned the backlight off and scanned out a black
+buffer. The backlight driver is the only one that talks to the panel,
+so it now sends the standard DCS display off (0x28) and, a frame later
+(50 ms), enter sleep mode (0x10) whenever the backlight is blanked: the
+DECON's CRTC disabled, bl_power, system sleep (BL_CORE_SUSPENDRESUME).
+On unblank it sends exit sleep mode (0x11), waits 120 ms, display on
+(0x29) and 40 ms before the brightness. The HX8279D takes these on any
+register page (as the mainline boe-himax8279d driver uses them); the
+panel keeps its setup in sleep and the DSIM video stream goes on, so
+nothing of the bootloader's initialisation is needed again, and the
+panel's supplies and reset line are left alone.
+
+Sleep out comes no sooner than 120 ms after sleep in. A failed command
+is logged and the sequence goes on. A restart may leave the panel
+asleep, so probe sends sleep out and display on once (no-ops on a
+panel that is awake). gta3xl_bl.panel_sleep=0 (module parameter,
+writable at run time) keeps the panel awake as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/video/backlight/gta3xl_bl.c | 83 +++++++++++++++++++++++++++--
+ 1 file changed, 78 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/video/backlight/gta3xl_bl.c b/drivers/video/backlight/gta3xl_bl.c
+index 574592a68..19526840e 100644
+--- a/drivers/video/backlight/gta3xl_bl.c
++++ b/drivers/video/backlight/gta3xl_bl.c
+@@ -10,6 +10,14 @@
+  * Brightness table: for each level the lower of the two panel revisions'
+  * tables in the Samsung driver (full scale is 156, as on Android; 199 is only
+  * used there for outdoor mode and is not reachable here).
++ *
++ * This is also the only driver that talks to the panel, so it puts the panel
++ * to sleep while the backlight is blanked (the display controller turned it
++ * off, bl_power, system sleep): display off and sleep in, the standard DCS
++ * commands, which the HX8279D takes on any register page. The panel keeps
++ * its setup in sleep and the video stream keeps running, so sleep out and
++ * display on bring it back without the bootloader's initialisation; its
++ * supplies and reset line are left alone.
+  */
+ 
+ #include <linux/backlight.h>
+@@ -19,8 +27,11 @@
+ #include <linux/mod_devicetable.h>
+ #include <linux/module.h>
+ #include <linux/mutex.h>
++#include <linux/ktime.h>
+ #include <linux/platform_device.h>
+ 
++#include <video/mipi_display.h>
++
+ #define DSIM_PKTHDR			0x58
+ #define DSIM_FIFOCTRL			0x68
+ #define DSIM_FIFOCTRL_FULL_PH_SFR	BIT(11)
+@@ -28,8 +39,6 @@
+ #define DSIM_CMD_CONFIG			0x80
+ #define DSIM_CMD_CONFIG_PKT_GO_EN	BIT(16)
+ 
+-#define MIPI_DSI_DCS_SHORT_WRITE_PARAM	0x15
+-
+ #define HX8279D_PAGE_SELECT		0xb0
+ #define HX8279D_PAGE_BACKLIGHT		0x04
+ #define HX8279D_BRIGHTNESS		0xb8
+@@ -37,6 +46,15 @@
+ #define GTA3XL_BL_MAX			255
+ #define GTA3XL_BL_DEFAULT		117
+ 
++/* the panel's timings: a frame out after display off, 120 ms around sleep */
++#define GTA3XL_DISPLAY_OFF_MS		50
++#define GTA3XL_SLEEP_MS			120
++#define GTA3XL_DISPLAY_ON_MS		40
++
++static bool panel_sleep = true;
++module_param(panel_sleep, bool, 0644);
++MODULE_PARM_DESC(panel_sleep, "Put the panel to sleep while the backlight is blanked (default: on)");
++
+ static const u8 gta3xl_bl_table[GTA3XL_BL_MAX + 1] = {
+ 	0, 0, 1, 1, 2, 2, 3, 4, 4, 5, 6, 6, 7, 7, 8, 9,
+ 	9, 10, 11, 11, 12, 13, 13, 14, 14, 15, 16, 16, 17, 18, 18, 19,
+@@ -60,9 +78,11 @@ struct gta3xl_bl {
+ 	struct device *dev;
+ 	void __iomem *dsim;
+ 	struct mutex lock;
++	bool asleep;		/* under lock */
++	ktime_t sleep_in;	/* when it went to sleep, under lock */
+ };
+ 
+-static int gta3xl_bl_dcs_write(struct gta3xl_bl *bl, u8 cmd, u8 param)
++static int gta3xl_bl_dsi_write(struct gta3xl_bl *bl, u8 type, u8 cmd, u8 param)
+ {
+ 	u32 val;
+ 	int ret;
+@@ -74,25 +94,72 @@ static int gta3xl_bl_dcs_write(struct gta3xl_bl *bl, u8 cmd, u8 param)
+ 
+ 	val = readl(bl->dsim + DSIM_CMD_CONFIG);
+ 	writel(val | DSIM_CMD_CONFIG_PKT_GO_EN, bl->dsim + DSIM_CMD_CONFIG);
+-	writel(MIPI_DSI_DCS_SHORT_WRITE_PARAM | cmd << 8 | param << 16,
+-	       bl->dsim + DSIM_PKTHDR);
++	writel(type | cmd << 8 | param << 16, bl->dsim + DSIM_PKTHDR);
+ 	writel(val & ~DSIM_CMD_CONFIG_PKT_GO_EN, bl->dsim + DSIM_CMD_CONFIG);
+ 
+ 	return readl_poll_timeout(bl->dsim + DSIM_FIFOCTRL, val,
+ 				  val & DSIM_FIFOCTRL_EMPTY_PH_SFR, 100, 50000);
+ }
+ 
++static int gta3xl_bl_dcs_write(struct gta3xl_bl *bl, u8 cmd, u8 param)
++{
++	return gta3xl_bl_dsi_write(bl, MIPI_DSI_DCS_SHORT_WRITE_PARAM, cmd, param);
++}
++
++static int gta3xl_bl_dcs_cmd(struct gta3xl_bl *bl, u8 cmd)
++{
++	int ret = gta3xl_bl_dsi_write(bl, MIPI_DSI_DCS_SHORT_WRITE, cmd, 0);
++
++	if (ret)
++		dev_err(bl->dev, "DCS command %#04x failed: %d\n", cmd, ret);
++	return ret;
++}
++
++/*
++ * A failed command is logged and the sequence goes on: the next blank or
++ * unblank sends the whole sequence again.
++ */
++static void gta3xl_bl_panel_sleep(struct gta3xl_bl *bl)
++{
++	gta3xl_bl_dcs_cmd(bl, MIPI_DCS_SET_DISPLAY_OFF);
++	msleep(GTA3XL_DISPLAY_OFF_MS);
++	gta3xl_bl_dcs_cmd(bl, MIPI_DCS_ENTER_SLEEP_MODE);
++	bl->sleep_in = ktime_get();
++	bl->asleep = true;
++}
++
++static void gta3xl_bl_panel_wake(struct gta3xl_bl *bl)
++{
++	s64 slept = ktime_ms_delta(ktime_get(), bl->sleep_in);
++
++	/* sleep out no sooner than 120 ms after sleep in */
++	if (slept < GTA3XL_SLEEP_MS)
++		msleep(GTA3XL_SLEEP_MS - slept);
++	gta3xl_bl_dcs_cmd(bl, MIPI_DCS_EXIT_SLEEP_MODE);
++	msleep(GTA3XL_SLEEP_MS);
++	gta3xl_bl_dcs_cmd(bl, MIPI_DCS_SET_DISPLAY_ON);
++	msleep(GTA3XL_DISPLAY_ON_MS);
++	bl->asleep = false;
++}
++
+ static int gta3xl_bl_update_status(struct backlight_device *bd)
+ {
+ 	struct gta3xl_bl *bl = bl_get_data(bd);
+ 	int level = backlight_get_brightness(bd);
++	bool blank = backlight_is_blank(bd);
+ 	int ret;
+ 
+ 	mutex_lock(&bl->lock);
++	if (!blank && bl->asleep)
++		gta3xl_bl_panel_wake(bl);
++
+ 	ret = gta3xl_bl_dcs_write(bl, HX8279D_PAGE_SELECT, HX8279D_PAGE_BACKLIGHT);
+ 	if (!ret)
+ 		ret = gta3xl_bl_dcs_write(bl, HX8279D_BRIGHTNESS,
+ 					  gta3xl_bl_table[level]);
++
++	if (blank && !bl->asleep && READ_ONCE(panel_sleep))
++		gta3xl_bl_panel_sleep(bl);
+ 	mutex_unlock(&bl->lock);
+ 
+ 	if (ret)
+@@ -136,6 +203,12 @@ static int gta3xl_bl_probe(struct platform_device *pdev)
+ 	if (IS_ERR(bd))
+ 		return PTR_ERR(bd);
+ 
++	/*
++	 * A restart (a panic's too) may come with the panel asleep, and the
++	 * bootloader need not reset it: send sleep out and display on once,
++	 * which do nothing to a panel that is awake.
++	 */
++	bl->asleep = true;
+ 	return backlight_update_status(bd);
+ }
+ 
+-- 
+2.53.0
+

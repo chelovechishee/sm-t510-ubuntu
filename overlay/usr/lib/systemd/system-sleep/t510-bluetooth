@@ -1,0 +1,26 @@
+#!/bin/sh
+# Bluetooth off while the tablet sleeps, when nothing is connected: powered,
+# the adapter page-scans all night (and keeps the WLBT's Bluetooth service
+# running) for a device that may never come. It goes back on at resume, so
+# paired devices find it again. A connected device (headphones, keyboard)
+# keeps it on. Only an adapter this hook turned off is turned on again.
+# systemd-sleep runs this with "pre" before the sleep and "post" after it.
+STATE=/run/t510-bluetooth-sleep
+bt() { timeout 5 bluetoothctl "$@" 2>/dev/null; }
+case $1 in
+pre)
+	rm -f "$STATE"
+	command -v bluetoothctl > /dev/null || exit 0
+	bt show | grep -q 'Powered: yes' || exit 0
+	connected=$(bt devices Connected) || exit 0
+	[ -z "$connected" ] || exit 0
+	bt power off > /dev/null && touch "$STATE"
+	;;
+post)
+	[ -f "$STATE" ] || exit 0
+	rm -f "$STATE"
+	bt power on > /dev/null ||
+		echo "t510-bluetooth: could not turn Bluetooth on again" > /dev/kmsg
+	;;
+esac
+exit 0

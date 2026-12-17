@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 09/78] i2c: add Exynos SPEEDY bus driver; mfd/rtc/regulator:
+Subject: [PATCH 09/81] i2c: add Exynos SPEEDY bus driver; mfd/rtc/regulator:
  S2MPU08; arm64: dts: gta3xlwifi: PMIC, RTC, microSD
 
 Co-Authored-By: Claude <noreply@anthropic.com>
@@ -17,8 +17,8 @@ Co-Authored-By: Claude <noreply@anthropic.com>
  drivers/regulator/s2mps11.c                   |  77 +++
  drivers/rtc/rtc-s5m.c                         |  36 +-
  include/linux/mfd/samsung/core.h              |   1 +
- include/linux/mfd/samsung/s2mpu08.h           | 106 ++++
- 13 files changed, 804 insertions(+), 10 deletions(-)
+ include/linux/mfd/samsung/s2mpu08.h           | 108 ++++
+ 13 files changed, 806 insertions(+), 10 deletions(-)
  create mode 100644 drivers/i2c/busses/i2c-exynos-speedy.c
  create mode 100644 include/linux/mfd/samsung/s2mpu08.h
 
@@ -1027,7 +1027,7 @@ index 6191f409d..4e8a2361f 100644
  
 diff --git a/include/linux/mfd/samsung/s2mpu08.h b/include/linux/mfd/samsung/s2mpu08.h
 new file mode 100644
-index 000000000..ab725e202
+index 000000000..81fc4d31b
 --- /dev/null
 +++ b/include/linux/mfd/samsung/s2mpu08.h
 @@ -0,0 +1,108 @@

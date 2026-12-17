@@ -1,0 +1,198 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 80/81] drm/tiny: exynos7885-decon: no scan-out DMA while the
+ display is off
+
+A disabled CRTC still had DMA channel G0 read the (black) bootloader
+buffer at 60 Hz, 1200x1920x4 bytes a frame, about 550 MB/s of memory
+traffic with the screen off. On disable the windows the bootloader
+enabled now show opaque black from their colour map
+(DATA_PATH_CONTROL_0 WIN_MAPCOLOR_EN), which takes no DMA, latched by
+the usual shadow update; enable clears those bits again before the
+backlight (and the panel, gta3xl_bl) comes back. Nothing else of the
+bootloader's setup is touched: the DECON's timing and the DSIM video
+stream keep running, so the panel's DCS commands, sent in blanking,
+still go out and no restart of the DSIM is needed.
+
+The first disable of a boot logs whether G0's DMA was busy within two
+frames before and after the switch (IDMA_ENABLE OP_STATUS).
+exynos7885_decon.stop_dma=0 (module parameter, writable at run time)
+keeps the DMA reading as before.
+
+The DECON node maps the whole block (64 KiB, as the vendor's DT) for
+the window registers at 0x1000.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/exynos/exynos7885.dtsi |  2 +-
+ drivers/gpu/drm/tiny/exynos7885-decon.c    | 87 ++++++++++++++++++++++
+ 2 files changed, 88 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos7885.dtsi b/arch/arm64/boot/dts/exynos/exynos7885.dtsi
+index bc726661e..b59511660 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7885.dtsi
++++ b/arch/arm64/boot/dts/exynos/exynos7885.dtsi
+@@ -1055,7 +1055,7 @@ i2c_7: i2c@11cd0000 {
+ 		 */
+ 		decon: display-controller@14860000 {
+ 			compatible = "samsung,exynos7885-decon";
+-			reg = <0x14860000 0x1000>, <0x148b1000 0x100>;
++			reg = <0x14860000 0x10000>, <0x148b1000 0x100>;
+ 			reg-names = "decon", "idma";
+ 			interrupts = <GIC_SPI 114 IRQ_TYPE_LEVEL_HIGH>;
+ 			interrupt-names = "frame-start";
+diff --git a/drivers/gpu/drm/tiny/exynos7885-decon.c b/drivers/gpu/drm/tiny/exynos7885-decon.c
+index aa93a029b..e4f147445 100644
+--- a/drivers/gpu/drm/tiny/exynos7885-decon.c
++++ b/drivers/gpu/drm/tiny/exynos7885-decon.c
+@@ -12,6 +12,12 @@
+  *
+  * Buffers are physically contiguous (GEM DMA): with the DPU SysMMU in bypass
+  * the DMA reads physical addresses.
++ *
++ * While the CRTC is off, the windows the bootloader enabled show a constant
++ * colour (their colour map) instead of the DMA's data, so nothing reads
++ * memory 60 times a second; the timing generator and the DSIM video stream
++ * go on as before, which keeps the panel's command path (packets sent in
++ * blanking, see gta3xl_bl) working.
+  */
+ 
+ #include <linux/aperture.h>
+@@ -19,6 +25,7 @@
+ #include <linux/dma-mapping.h>
+ #include <linux/interrupt.h>
+ #include <linux/io.h>
++#include <linux/iopoll.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/of_address.h>
+@@ -51,8 +58,17 @@
+ #define SHADOW_REG_UPDATE_REQ		0x0060
+ #define SHADOW_REG_UPDATE_REQ_GLOBAL	BIT(31)
+ #define SHADOW_REG_UPDATE_REQ_WINS	0xf
++#define DATA_PATH_CONTROL_0		0x0214
++#define WIN_EN_F(w)			BIT(4 * (w))
++#define WIN_MAPCOLOR_EN_F(w)		BIT(4 * (w) + 1)
++#define WIN_COLORMAP_0(w)		(0x1010 + (w) * 0x30)
++#define WIN_MAPCOLOR_A(v)		((v) << 16)
++#define WIN_COLORMAP_1(w)		(0x1014 + (w) * 0x30)
++#define DECON_WINS			4
+ 
+ /* DPU DMA, IDMA channel G0 */
++#define IDMA_ENABLE			0x0000
++#define IDMA_OP_STATUS			BIT(2)
+ #define IDMA_SRC_SIZE			0x0010
+ #define IDMA_SRC_SIZE_H(v)		(((v) >> 16) & 0x3fff)
+ #define IDMA_SRC_SIZE_W(v)		((v) & 0x3fff)
+@@ -60,6 +76,10 @@
+ 
+ #define SHADOW_UPDATE	(SHADOW_REG_UPDATE_REQ_GLOBAL | SHADOW_REG_UPDATE_REQ_WINS)
+ 
++static bool stop_dma = true;
++module_param(stop_dma, bool, 0644);
++MODULE_PARM_DESC(stop_dma, "Show a colour instead of reading the framebuffer while the display is off (default: on)");
++
+ struct decon7885 {
+ 	struct drm_device drm;
+ 	struct drm_simple_display_pipe pipe;
+@@ -72,6 +92,9 @@ struct decon7885 {
+ 
+ 	/* the bootloader's buffer, black; shown while the CRTC is off */
+ 	phys_addr_t boot_fb;
++	/* WIN_MAPCOLOR_EN_F bits set while the CRTC is off */
++	u32 mapcolor;
++	bool dma_checked;
+ 
+ 	/* flip completion, sent at the frame start that latched it */
+ 	struct drm_pending_vblank_event *event;	/* under drm.event_lock */
+@@ -165,13 +188,74 @@ static int decon_check(struct drm_simple_display_pipe *pipe,
+ 	return 0;
+ }
+ 
++/* Was G0's DMA seen busy within two frames? */
++static bool decon_dma_busy(struct decon7885 *decon)
++{
++	u32 val;
++
++	return !readl_poll_timeout(decon->idma + IDMA_ENABLE, val,
++				   val & IDMA_OP_STATUS, 200, 40000);
++}
++
++/*
++ * Every enabled window shows opaque black from its colour map, which takes
++ * no DMA, from the next frame on; the windows' setup stays as it is.
++ */
++static void decon_dma_stop(struct decon7885 *decon)
++{
++	u32 path = readl(decon->regs + DATA_PATH_CONTROL_0);
++	bool busy = false;
++	u32 val;
++	int w;
++
++	for (w = 0; w < DECON_WINS; w++) {
++		if (!(path & WIN_EN_F(w)) || (path & WIN_MAPCOLOR_EN_F(w)))
++			continue;
++		writel(WIN_MAPCOLOR_A(0xff), decon->regs + WIN_COLORMAP_0(w));
++		writel(0, decon->regs + WIN_COLORMAP_1(w));
++		decon->mapcolor |= WIN_MAPCOLOR_EN_F(w);
++	}
++	if (!decon->mapcolor)
++		return;
++
++	/* once a boot: the log says whether the DMA really went idle */
++	if (!decon->dma_checked)
++		busy = decon_dma_busy(decon);
++	writel(path | decon->mapcolor, decon->regs + DATA_PATH_CONTROL_0);
++	writel(SHADOW_UPDATE, decon->regs + SHADOW_REG_UPDATE_REQ);
++	if (decon->dma_checked)
++		return;
++	decon->dma_checked = true;
++	if (readl_poll_timeout(decon->regs + SHADOW_REG_UPDATE_REQ, val,
++			       !(val & SHADOW_UPDATE), 1000, 100000)) {
++		dev_warn(decon->drm.dev, "display off: shadow update not taken\n");
++		return;
++	}
++	dev_info(decon->drm.dev, "display off: windows %#x on colour, G0 DMA busy before %d, after %d\n",
++		 decon->mapcolor, busy, decon_dma_busy(decon));
++}
++
++static void decon_dma_start(struct decon7885 *decon)
++{
++	u32 path;
++
++	if (!decon->mapcolor)
++		return;
++	path = readl(decon->regs + DATA_PATH_CONTROL_0);
++	writel(path & ~decon->mapcolor, decon->regs + DATA_PATH_CONTROL_0);
++	writel(SHADOW_UPDATE, decon->regs + SHADOW_REG_UPDATE_REQ);
++	decon->mapcolor = 0;
++}
++
+ static void decon_enable(struct drm_simple_display_pipe *pipe,
+ 			 struct drm_crtc_state *crtc_state,
+ 			 struct drm_plane_state *plane_state)
+ {
+ 	struct decon7885 *decon = to_decon(pipe->crtc.dev);
+ 
++	decon_dma_start(decon);
+ 	drm_crtc_vblank_on(&pipe->crtc);
++	/* wakes the panel first (gta3xl_bl), by then the DMA runs again */
+ 	backlight_enable(decon->backlight);
+ }
+ 
+@@ -179,9 +263,12 @@ static void decon_disable(struct drm_simple_display_pipe *pipe)
+ {
+ 	struct decon7885 *decon = to_decon(pipe->crtc.dev);
+ 
++	/* puts the panel to sleep (gta3xl_bl) while the video stream runs */
+ 	backlight_disable(decon->backlight);
+ 	/* the plane's buffer may go away: show black until the next enable */
+ 	decon_scanout(decon, decon->boot_fb);
++	if (READ_ONCE(stop_dma))
++		decon_dma_stop(decon);
+ 	drm_crtc_vblank_off(&pipe->crtc);
+ }
+ 
+-- 
+2.53.0
+

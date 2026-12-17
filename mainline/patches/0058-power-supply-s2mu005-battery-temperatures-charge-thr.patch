@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 58/78] power: supply: s2mu005-battery: temperatures, charge
+Subject: [PATCH 58/81] power: supply: s2mu005-battery: temperatures, charge
  thresholds
 
 - temp: the battery thermistor's thermal zone, named by the optional

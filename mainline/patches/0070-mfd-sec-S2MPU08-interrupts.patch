@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 70/78] mfd: sec: S2MPU08 interrupts
+Subject: [PATCH 70/81] mfd: sec: S2MPU08 interrupts
 
 The S2MPU08 has one interrupt line (gpa2-0 on the gta3xl boards, active
 low) for its PMIC block and its COD3035X codec. The TOP block, SPEEDY
@@ -296,10 +296,10 @@ index b459e74cc..050cab2e9 100644
  		sec_irq_chip = &s2mps14_irq_chip;
  		break;
 diff --git a/include/linux/mfd/samsung/s2mpu08.h b/include/linux/mfd/samsung/s2mpu08.h
-index ab725e202..42721c27d 100644
+index 81fc4d31b..55d6e86e9 100644
 --- a/include/linux/mfd/samsung/s2mpu08.h
 +++ b/include/linux/mfd/samsung/s2mpu08.h
-@@ -9,6 +9,23 @@
+@@ -11,6 +11,23 @@
  #ifndef __LINUX_MFD_S2MPU08_H
  #define __LINUX_MFD_S2MPU08_H
  
@@ -323,7 +323,7 @@ index ab725e202..42721c27d 100644
  #define S2MPU08_REG_INT1		0x00
  #define S2MPU08_REG_INT2		0x01
  #define S2MPU08_REG_INT3		0x02
-@@ -47,6 +64,37 @@
+@@ -49,6 +66,37 @@
  /* LDO3..LDO37 control registers follow one per LDO from 0x2f */
  #define S2MPU08_REG_LCTRL(n)		(0x2c + (n))
  

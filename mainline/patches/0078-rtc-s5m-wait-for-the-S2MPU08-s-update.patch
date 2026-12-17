@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 78/78] rtc: s5m: wait for the S2MPU08's update
+Subject: [PATCH 78/81] rtc: s5m: wait for the S2MPU08's update
 
 After a write of its time or alarm the S2MPU08 takes longer than five
 back-to-back reads over SPEEDY to clear the update bit (its vendor
