@@ -10,6 +10,70 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
+## 1.0.2 — no black squares, a lighter sleep, a smoother unlock (build #104)
+
+Comes as an update, by itself on the charger or with `sudo apt
+full-upgrade`; the image stays that of 1.0.0. The kernel is new (build
+#104): it starts with the next restart, and the kernel before it stays in
+RECOVERY as the spare. The new graphics, lock screen and kernel all take
+effect with that restart.
+
+### Graphics
+
+- Mesa `26.2.4-1ubuntu1~26.04.1+t510.4`: no more black squares along the
+  right and bottom edge of app windows (Ptyxis or Calculator maximized in
+  portrait, for one), and no GPU fault in the kernel log with them. The
+  GPU now draws app windows in 16x16 compressed blocks (AFBC) in place of
+  32x8 ones, which the Mali-G71 cannot draw whole when a window's width
+  ends inside such a block. Installed on the owner's tablet on 12-17: no
+  squares, no GPU faults.
+
+### Battery and sleep
+
+- With the screen off, the screen is really off: the panel goes to sleep
+  (it stayed on, showing black) and the display controller no longer reads
+  the picture from memory 60 times a second. The touchscreen is powered off
+  while the tablet sleeps and set up again when it wakes.
+- Bluetooth goes off while the tablet sleeps when no device is connected,
+  and on again when it wakes; a connected device (headphones, a keyboard)
+  keeps it on.
+- Measured on the owner's tablet: one night's sleep of 19.3 hours took
+  the battery from 70 % to 33 %, about 115 mA or 1.9 % an hour (before:
+  about 230 mA, as much as awake with the screen off); awake with the
+  screen off about 160 mA (before: about 233 mA).
+
+### Lock screen
+
+- Unlocking no longer stutters: the face unlock's light and the lock
+  screen's motion (the swipe, the PIN pad sliding away, GNOME's unlock) no
+  longer run in the same frames. The light comes once the motion is done
+  and goes once the screen is still.
+- A new light for face unlock in the dark: in place of a glowing band along
+  the screen's edges, the PIN pad's page turns a soft warm white (its text
+  dark) and grows brighter, with the backlight, until the camera finds the
+  face, and holds there; at the end it fades out slowly and evenly.
+- Face unlock no longer has the light test (a band of light running along
+  the edge, whose reflection told a face from a photo; off since 1.0.0):
+  the small turn of the head is the check that the face is alive.
+- The swipe on the lock screen works again in two cases where it did
+  nothing until the next login: the tablet locked with the power key right
+  after the right PIN, and an unlock whose last step was lost (seen after
+  an idle lock and a sleep).
+
+### Packages
+
+- The camera's packages (our libcamera, its GStreamer and PipeWire
+  plugins) are now required by `t510-desktop`, which brings the camera
+  app, and no longer by `t510-support`. Nothing is installed or removed by
+  this.
+- `t510-kernel` `7.3.0+104`; `t510-support`, `t510-desktop`, `t510-shell`,
+  `t510-battery`, `t510-updates` and `t510-face` `1.0.2`. The other packages
+  stay those of 1.0.1.
+
+Builds: #104 (patches 0079–0081: the panel asleep while the screen is
+blanked, no scan-out DMA while the display is off, the touchscreen off in
+system sleep; tested on the owner's tablet as `7.3.0+104~sleep1`).
+
 ## 1.0.1 — the GPU's own shader derivatives
 
 Comes as an update, by itself on the charger or with `sudo apt

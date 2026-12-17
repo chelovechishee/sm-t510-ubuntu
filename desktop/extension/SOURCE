@@ -1,4 +1,8 @@
 # desktop/sync-extension.sh: the phone port's tree this copy came from
-commit 6940635279c8a7d5852ad3d3278dc14fa57d34b8
-branch claude/tablet-shell
+# (since 1.0.2 copied by hand, not by the script: every file is the phone's at
+# this commit but the tablet's own metadata.json (its name and description, as
+# the script writes them) and android.js, apps.js, lockNotes.js and rotate.js
+# (one older comment line each); the script would overwrite those)
+commit eec920872a4d907500080a39207f788aec940bb8
+branch unlock-smooth
 changed no

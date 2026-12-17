@@ -47,11 +47,11 @@ What changed between versions: [CHANGELOG.md](CHANGELOG.md).
 | | |
 |---|---|
 | Display | KMS (own `exynos7885-decon` driver), 1200×1920, rotation (by a button or by the accelerometer), backlight |
-| GPU | Mali-G71 on upstream Panfrost + our build of Ubuntu's Mesa (shader derivatives fixed for the G71): GNOME Shell on Wayland and GTK4 draw with the GPU, DVFS 343–845 MHz |
+| GPU | Mali-G71 on upstream Panfrost + our build of Ubuntu's Mesa (shader derivatives and window buffers fixed for the G71): GNOME Shell on Wayland and GTK4 draw with the GPU, DVFS 343–845 MHz |
 | Touch | own STM FTS1BA90A driver, on-screen keyboard with word suggestions in Russian and English (the phone port's engine, `t510-words-ru`) |
 | Wi-Fi | Samsung SCSC (ported Samsung driver), 2.4 and 5 GHz, NetworkManager |
 | Sound | speakers: ABOX + 2×TFA9896, PipeWire, volume keys; both built-in microphones (stereo) and the headset jack with its buttons (COD3035 codec, own port) |
-| Power | CPU DVFS through ACPM, cpuidle (C2) on all 8 cores, temperatures and throttling |
+| Power | CPU DVFS through ACPM, cpuidle (C2) on all 8 cores, temperatures and throttling; with the screen off the panel sleeps and stops being refreshed, asleep the touchscreen and an unused Bluetooth are off |
 | Battery | charge level (S2MU005), charging at stock currents by the kernel driver, set again for every cable (asleep too); a charging screen with the charge in per cent while the tablet is off |
 | USB | USB-C host and device by the S2MM005 controller: flash drives, keyboards, mice, network adapters, sound cards, webcams, phones; the USB network and console to a PC, or a USB disk for it (`t510-usb-disk`) |
 | Bluetooth | Samsung SCSC (ported Samsung service, own BlueZ driver), BlueZ with GNOME's Bluetooth settings: pairing, BLE, music from a phone to the speakers (A2DP; tried with an iPhone) |
@@ -125,8 +125,9 @@ charger it stays awake; the screen goes off after 3 minutes.
 letters). Notifications show there with their text; a tap opens one.
 **Face unlock** is set up in Settings › Face and Unlock: add the two model
 files it asks for, then your face. The front camera then looks while the
-PIN pad is open (turn your head a little); after a restart, once a day and
-after a few failed tries the PIN is needed. On the same page, Stay on while
+PIN pad is open (turn your head a little); in the dark the pad's page
+turns white and grows brighter until the camera finds your face. After a
+restart, once a day and after a few failed tries the PIN is needed. On the same page, Stay on while
 I look keeps the screen on while you look at it.
 
 **The camera** is GNOME Snapshot (Camera, in the dash and on the bottom

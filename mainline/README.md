@@ -344,7 +344,7 @@ S-Boot) drives the `gpu-thermal` zone: GPU throttling from 75 °C
 None of the G71 problems of the earlier kbase-shim era (IDVS, several tiler
 jobs in a chain, AFBC, 4 GB shader windows) show up on Panfrost: the
 `tools/gpu` tests (`gles-*`) pass without workarounds, `gles-multidraw` with
-1000 draws included.
+1000 draws included. One AFBC case does (below, "Wide AFBC on v6").
 
 **Shader derivatives on the G71.** In Firefox and GTK4 (baobab, pavucontrol)
 rounded corners are blurred squares: `dFdx`/`dFdy`/`fwidth` return `-value`
@@ -391,14 +391,31 @@ value built in a loop or a divergent branch kept the derivative 0 there,
 and the pass cost ~1–2 ms on a full-screen GSK frame. `+t510.2`, DELTA for
 `dFdy` only, was never built.
 
+**Wide AFBC on v6.** With GTK on the GPU, windows showed black 16x16
+squares along their right and bottom edge, and the kernel logged a js
+`DATA_INVALID_FAULT` for each such frame (Mesa's warning "Tile size is
+smaller than AFBC superblock" with it). Panfrost gave every Wayland window
+buffer 32x8 ("wide") AFBC: `panfrost_resource_create_with_modifiers` takes
+the first modifier the caller accepts, and 32x8 comes first
+(`PAN_MESA_DEBUG=noafbc` does not change that choice). v6 renders 16x16
+tiles and has no reverse issue order (`pan_desc.c` sets it from v7), so the
+fragment job faults when the render area ends inside a superblock: a width
+with an odd number of 16-pixel columns (a maximized portrait window, 1200
+px, is 75; seen with Ptyxis and Calculator). Ours,
+`packaging/mesa/mesa-26.2-g71-no-wide-afbc-rt.patch` (`+t510.4`), skips wide
+AFBC on v6 for resources bound as render targets, so they get 16x16 AFBC;
+wide AFBC stays only when the caller accepts nothing else, and importing
+and sampling it are unchanged. Mesa issue #16982 (a G72, v6) is likely the
+same. On the tablet with `+t510.4`: no squares and no GPU faults.
+
 `packaging/mesa/build-mesa.sh` builds it on a PC without root: Ubuntu's
-source, the two patches, native `mesa_clc`/`panfrost_compile`
+source, the three patches, native `mesa_clc`/`panfrost_compile`
 (llvm/clang/libclc/SPIRV-LLVM-Translator/spirv-tools-dev 21), a cross
 build of `libgallium` for arm64 (Panfrost, llvmpipe, softpipe; LLVM 22 for
 arm64 from Ubuntu's packages, its `llvm-config` through qemu) with arm64
 `-dev` packages (libdrm, expat, zlib, zstd, xcb/X11, wayland,
 wayland-egl-backend, glvnd), then Ubuntu's six arm64 packages around it as
-`26.2.4-1ubuntu1~26.04.1+t510.N` (`+t510.3`). They are in our apt
+`26.2.4-1ubuntu1~26.04.1+t510.N` (`+t510.4`). They are in our apt
 repository and the image from 0.15.0, pinned above Ubuntu's (`preferences.d/t510-gnome`);
 `t510-desktop` depends on them and sets `GSK_RENDERER=gl` in
 `/etc/environment` (explicit, so GTK does not try Vulkan first). With
