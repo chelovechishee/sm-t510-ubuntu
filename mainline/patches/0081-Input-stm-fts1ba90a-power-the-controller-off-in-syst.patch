@@ -1,0 +1,217 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 81/81] Input: stm-fts1ba90a: power the controller off in
+ system sleep
+
+The touchscreen kept scanning, with both supplies on, through every
+suspend, though its interrupt does not wake the system. As the
+downstream driver does with the screen off (when no low-power gesture
+is on), suspend now masks the interrupt, releases every contact,
+turns both supplies off and puts the interrupt pin into a "sleep"
+pinctrl state, input pulled down as in the downstream DT (the new
+tsp_irq_sleep of the gta3xlwifi DT). Resume powers the controller up
+again (avdd, then vdd), waits up to 300 ms for its firmware to say
+READY and sets it up as at probe: system reset, chip id, touch type,
+scan mode, interrupts. A failed setup is tried once more after a power
+cycle; if that fails too the controller stays off and the next resume
+tries again. The device resumes asynchronously, so its setup does not
+hold up the rest of the resume.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../boot/dts/exynos/exynos7904-gta3xlwifi.dts |  11 +-
+ drivers/input/touchscreen/stm-fts1ba90a.c     | 103 +++++++++++++++++-
+ 2 files changed, 111 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts b/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
+index 77a03495d..7997f1301 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
++++ b/arch/arm64/boot/dts/exynos/exynos7904-gta3xlwifi.dts
+@@ -781,8 +781,9 @@ touchscreen@49 {
+ 		compatible = "st,fts1ba90a";
+ 		reg = <0x49>;
+ 		interrupts-extended = <&gpa0 0 IRQ_TYPE_LEVEL_LOW>;
+-		pinctrl-names = "default";
++		pinctrl-names = "default", "sleep";
+ 		pinctrl-0 = <&tsp_irq>;
++		pinctrl-1 = <&tsp_irq_sleep>;
+ 		avdd-supply = <&tsp_avdd>;
+ 		vdd-supply = <&tsp_dvdd>;
+ 		touchscreen-size-x = <1200>;
+@@ -1038,6 +1039,14 @@ tsp_irq: tsp-irq-pins {
+ 		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
+ 	};
+ 
++	/* the touchscreen powered off in system sleep */
++	tsp_irq_sleep: tsp-irq-sleep-pins {
++		samsung,pins = "gpa0-0";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_INPUT>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_DOWN>;
++		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
++	};
++
+ 	sd_cd: sd-cd-pins {
+ 		samsung,pins = "gpa0-7";
+ 		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+diff --git a/drivers/input/touchscreen/stm-fts1ba90a.c b/drivers/input/touchscreen/stm-fts1ba90a.c
+index 036ddf958..cbb3b8a37 100644
+--- a/drivers/input/touchscreen/stm-fts1ba90a.c
++++ b/drivers/input/touchscreen/stm-fts1ba90a.c
+@@ -6,6 +6,11 @@
+  * The controller speaks a newer FTS protocol than the one handled by stmfts:
+  * commands and the 8-byte event format follow Samsung's downstream fts_ts
+  * driver. Firmware lives in the controller's flash and is not updated here.
++ *
++ * In system sleep the controller is powered off, as the downstream driver
++ * does with the screen off (without its low-power gestures): it would scan
++ * all night for touches that cannot wake the system. Resume powers it up and
++ * sets it up again as at probe.
+  */
+ 
+ #include <linux/bitfield.h>
+@@ -17,6 +22,8 @@
+ #include <linux/interrupt.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
++#include <linux/pinctrl/consumer.h>
++#include <linux/pm.h>
+ #include <linux/regulator/consumer.h>
+ 
+ #define FTS_READ_DEVICE_ID		0x22
+@@ -67,6 +74,8 @@ struct fts1ba90a {
+ 	struct input_dev *input;
+ 	struct touchscreen_properties prop;
+ 	struct regulator_bulk_data supplies[2];
++	bool powered;	/* the supplies are on */
++	bool running;	/* set up and scanning, its interrupt enabled */
+ 	u8 data[FTS_FIFO_MAX * FTS_EVENT_SIZE];
+ };
+ 
+@@ -272,7 +281,10 @@ static void fts_power_off(void *data)
+ {
+ 	struct fts1ba90a *ts = data;
+ 
++	if (!ts->powered)
++		return;
+ 	regulator_bulk_disable(ARRAY_SIZE(ts->supplies), ts->supplies);
++	ts->powered = false;
+ }
+ 
+ static int fts_power_on(struct fts1ba90a *ts)
+@@ -290,6 +302,7 @@ static int fts_power_on(struct fts1ba90a *ts)
+ 		return ret;
+ 	}
+ 	msleep(5);
++	ts->powered = true;
+ 
+ 	return 0;
+ }
+@@ -349,10 +362,95 @@ static int fts_probe(struct i2c_client *client)
+ 	if (ret)
+ 		return ret;
+ 
+-	return devm_request_threaded_irq(dev, client->irq, NULL, fts_irq,
+-					 IRQF_ONESHOT, "fts1ba90a", ts);
++	ret = devm_request_threaded_irq(dev, client->irq, NULL, fts_irq,
++					IRQF_ONESHOT, "fts1ba90a", ts);
++	if (ret)
++		return ret;
++	ts->running = true;
++
++	/* the setup at resume takes a while: not in line with other devices */
++	device_enable_async_suspend(dev);
++	return 0;
+ }
+ 
++/*
++ * After power-on the controller boots its firmware and says READY: wait
++ * for that (up to 300 ms; it does not answer before), then reset it as at
++ * probe.
++ */
++static void fts_wait_boot(struct fts1ba90a *ts)
++{
++	u8 ev[FTS_EVENT_SIZE];
++	int i;
++
++	for (i = 0; i < 15; i++) {
++		msleep(20);
++		if (!fts_read(ts, FTS_READ_ONE_EVENT, ev, sizeof(ev)) &&
++		    FIELD_GET(FTS_EV_ID, ev[0]) == FTS_EV_ID_STATUS &&
++		    FIELD_GET(FTS_EV_STATUS_TYPE, ev[0]) == FTS_STATUS_TYPE_INFO &&
++		    ev[1] == FTS_INFO_READY)
++			return;
++	}
++}
++
++static int fts_suspend(struct device *dev)
++{
++	struct fts1ba90a *ts = dev_get_drvdata(dev);
++
++	if (!ts->running)
++		return 0;
++
++	disable_irq(ts->client->irq);
++	ts->running = false;
++	fts_release_all(ts);
++	input_mt_sync_frame(ts->input);
++	input_sync(ts->input);
++
++	fts_power_off(ts);
++	/* the interrupt pin as the downstream driver leaves it: input, pulled down */
++	pinctrl_pm_select_sleep_state(dev);
++	return 0;
++}
++
++static int fts_resume(struct device *dev)
++{
++	struct fts1ba90a *ts = dev_get_drvdata(dev);
++	int ret, try;
++
++	if (ts->running)
++		return 0;
++
++	pinctrl_pm_select_default_state(dev);
++	for (try = 0; try < 2; try++) {
++		if (try) {
++			fts_power_off(ts);
++			msleep(20);
++		}
++		ret = fts_power_on(ts);
++		if (ret) {
++			dev_err(dev, "failed to power on: %d\n", ret);
++			continue;
++		}
++		fts_wait_boot(ts);
++		ret = fts_hw_init(ts);
++		if (!ret)
++			break;
++	}
++	if (ret) {
++		/* the next resume tries again */
++		fts_power_off(ts);
++		pinctrl_pm_select_sleep_state(dev);
++		dev_err(dev, "not set up after resume: %d\n", ret);
++		return ret;
++	}
++
++	ts->running = true;
++	enable_irq(ts->client->irq);
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(fts_pm_ops, fts_suspend, fts_resume);
++
+ static const struct of_device_id fts_of_match[] = {
+ 	{ .compatible = "st,fts1ba90a" },
+ 	{ }
+@@ -369,6 +467,7 @@ static struct i2c_driver fts_driver = {
+ 	.driver = {
+ 		.name = "fts1ba90a",
+ 		.of_match_table = fts_of_match,
++		.pm = pm_sleep_ptr(&fts_pm_ops),
+ 	},
+ 	.probe = fts_probe,
+ 	.id_table = fts_id,
+-- 
+2.53.0
+

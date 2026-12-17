@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 77/78] media: samsung: exynos7885-csis: no scratch frame
+Subject: [PATCH 77/81] media: samsung: exynos7885-csis: no scratch frame
 
 When no buffer was queued for the next frame, the DMA wrote it into a
 scratch buffer of a frame's size, allocated from CMA at every stream

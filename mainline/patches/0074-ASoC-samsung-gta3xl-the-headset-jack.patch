@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 74/78] ASoC: samsung: gta3xl: the headset jack
+Subject: [PATCH 74/81] ASoC: samsung: gta3xl: the headset jack
 
 A "Headset Jack" for the codec: its control, and the input device
 "SM-T510 Headset Jack" with the headphone and microphone switches and

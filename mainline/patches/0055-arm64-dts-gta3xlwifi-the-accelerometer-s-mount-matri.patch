@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 55/78] arm64: dts: gta3xlwifi: the accelerometer's mount
+Subject: [PATCH 55/81] arm64: dts: gta3xlwifi: the accelerometer's mount
  matrix
 
 iio-sensor-proxy (GNOME's screen rotation) reads the device's axes

@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 73/78] ASoC: cod3035x: jack, button and water detection
+Subject: [PATCH 73/81] ASoC: cod3035x: jack, button and water detection
 
 The codec's interrupt comes through the S2MPU08's TOP block (the codec
 node's interrupts-extended); its pending registers clear on read. The

@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 57/78] iio: adc: exynos: the Exynos7885 ADC
+Subject: [PATCH 57/81] iio: adc: exynos: the Exynos7885 ADC
 
 The general purpose ADC of the Exynos7885/7904 (12 channels, 12 bit)
 keeps the V2 control registers, but:

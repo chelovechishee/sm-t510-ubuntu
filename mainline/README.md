@@ -105,7 +105,11 @@ than `stmfts`', hence our own `drivers/input/touchscreen/stm-fts1ba90a.c`
 (commands and event format from Samsung's driver): reset `FA 20 00 00 24 81`,
 wait for READY, ID `39 36`, touch type, scan `A0 00 01` with an echo, chip
 interrupts `A4 01 01`; 8-byte events (`60` — one, `61` — the rest). The chip
-firmware is not touched. Rotation: under Xfce (to 0.15.0) `t510-rotate` matched
+firmware is not touched. In system sleep (patch 0081) the controller is
+powered off, as Samsung's driver does with the screen off: interrupt masked,
+contacts released, both supplies off, the interrupt pin an input pulled down
+(pinctrl `sleep`); resume powers it up, waits for READY (up to 300 ms) and
+sets it up as at probe, once more after a power cycle if that fails. Rotation: under Xfce (to 0.15.0) `t510-rotate` matched
 the touchscreen with `MatchIsTouchscreen`; GNOME's mutter maps touch to the
 turned panel itself.
 
@@ -268,6 +272,17 @@ mainline has no audio channel at all — the codec driver alone is useless (see
   is the lower of Samsung's two (panel revisions), maximum 156 (199 in Samsung's
   outdoor mode only). `/sys/class/backlight/panel`, 0–255, 117 by default.
   Prototype: `tools/dsi-cmd.py`.
+- The panel sleeps while the backlight is blanked (patch 0079: the DECON
+  disabled its CRTC, `bl_power`, system sleep): DCS display off `28`,
+  50 ms, sleep in `10`; unblank: sleep out `11`, 120 ms, display on `29`,
+  40 ms, then the brightness. Standard DCS, which the HX8279D takes on any
+  register page (Samsung's driver uses the vendor registers `B3`/`B2` of
+  page 0 instead, and powers the panel off). The panel keeps its setup in
+  sleep and the video stream keeps running, so it needs no initialisation
+  again; its supplies and reset line are left alone. Probe sends sleep out
+  and display on once (a restart may leave it asleep).
+  `gta3xl_bl.panel_sleep=0` (`/sys/module/gta3xl_bl/parameters/`, at run
+  time) keeps it awake.
 - Power key: `t510-powerkey` turns the backlight off and on through `bl_power`
   (video group permissions — `70-t510-backlight.rules`); the key device is
   called `gpio-keys`.
@@ -301,8 +316,15 @@ start of the next frame; the frame start interrupt (SPI 114,
 exactly 60 fps. It is enabled only while vblanks are needed or a flip is
 pending (patch 0026): 0 interrupts instead of 60/s when idle. Mode and format
 come from S-Boot (1200×1920, XRGB8888, line stride exactly 4800). Buffers are
-GEM DMA from CMA (`CMA_SIZE_MBYTES=128`). A disabled CRTC shows S-Boot's
-cleared buffer and turns the backlight off (`backlight = <&backlight>`).
+GEM DMA from CMA (`CMA_SIZE_MBYTES=128`). A disabled CRTC turns the
+backlight off (`backlight = <&backlight>`), which puts the panel to sleep
+(see "Backlight, splash, keys"), points G0 at S-Boot's cleared buffer and
+(patch 0080) switches the windows S-Boot enabled to their colour map,
+opaque black (`DATA_PATH_CONTROL_0` `0x214`, `WIN_MAPCOLOR_EN`), so G0 no
+longer reads ~550 MB/s from memory with the screen off; the DECON's timing
+and the DSIM video stream run on (the panel's commands go out in blanking).
+The first blank of a boot logs whether G0's DMA was busy before and after
+(`IDMA_ENABLE` bit 2). `exynos7885_decon.stop_dma=0` keeps the DMA reading.
 simplefb stays for early output and is removed through the aperture.
 `/dev/fb0` is now fbdev emulation on top of DRM; devices: `card0` — display,
 `card1`/`renderD128` — Panfrost (stable path for X:

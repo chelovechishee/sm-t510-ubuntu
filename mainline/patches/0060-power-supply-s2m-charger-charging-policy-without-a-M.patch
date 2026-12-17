@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 60/78] power: supply: s2m-charger: charging policy without a
+Subject: [PATCH 60/81] power: supply: s2m-charger: charging policy without a
  MUIC node
 
 Without a MUIC node the driver set the currents from BC1.2 and nothing
