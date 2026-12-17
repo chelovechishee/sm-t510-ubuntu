@@ -52,7 +52,7 @@ install by themselves on the charger (see "How updates arrive").
 | `t510-archive-keyring` | the key the repository is signed with and its apt source | changes only with the key |
 | `libcamera0.7`, `libcamera-ipa` | Ubuntu's libcamera with `camera/libcamera-0.7.0-t510.patch` (the CSIS in the simple pipeline, the sensors, software ISP fixes), `camera/libcamera-0.7.0-t510-still.patch` (full-size stills, tap to focus) and `camera/libcamera-0.7.0-t510-unwind.patch` (a start that fails for want of memory fails cleanly), built by `camera/build-libcamera.sh` | Ubuntu's version + `+t510.N`, `0.7.0-1ubuntu2+t510.8` |
 | `libmutter-18-0`, `gir1.2-mutter-18` | Ubuntu's mutter with `packaging/mutter/*.patch` (a crash on a touch whose surface went away, menus that fit nowhere), built by `packaging/mutter/build-libmutter.sh` into `out/mutter/` | Ubuntu's version + `+t510.N`, `50.1-0ubuntu2.6+t510.2` |
-| `mesa-libgallium`, `libegl-mesa0`, `libgbm1`, `libglx-mesa0`, `libgl1-mesa-dri`, `libgbm-dev` | Ubuntu's Mesa with `packaging/mesa/mesa-kusma-560899f1-g71-delta-davg.patch` (Erik Faye-Lund's Mesa commit: the G71's DELTA and DAVG instructions) and `packaging/mesa/mesa-26.2-g71-delta-derivatives.patch` (ours: shader derivatives on the Mali-G71 from them, for GTK's text and rounded corners), built by `packaging/mesa/build-mesa.sh` into `out/mesa/debs/`; only `libgallium` is rebuilt, the other five are Ubuntu's files with the new version (they depend on each other by exact version). The image installs `libgbm-dev` only over Ubuntu's | Ubuntu's version + `+t510.N`, `26.2.4-1ubuntu1~26.04.1+t510.3` |
+| `mesa-libgallium`, `libegl-mesa0`, `libgbm1`, `libglx-mesa0`, `libgl1-mesa-dri`, `libgbm-dev` | Ubuntu's Mesa with `packaging/mesa/mesa-kusma-560899f1-g71-delta-davg.patch` (Erik Faye-Lund's Mesa commit: the G71's DELTA and DAVG instructions), `packaging/mesa/mesa-26.2-g71-delta-derivatives.patch` (ours: shader derivatives on the Mali-G71 from them, for GTK's text and rounded corners) and `packaging/mesa/mesa-26.2-g71-no-wide-afbc-rt.patch` (ours: 16x16 AFBC, not 32x8, for render targets on Mali v6, against black squares at a window's right and bottom edge), built by `packaging/mesa/build-mesa.sh` into `out/mesa/debs/`; only `libgallium` is rebuilt, the other five are Ubuntu's files with the new version (they depend on each other by exact version). The image installs `libgbm-dev` only over Ubuntu's | Ubuntu's version + `+t510.N`, `26.2.4-1ubuntu1~26.04.1+t510.4` |
 
 The desktop's modules came out of `t510-desktop` in 0.15.0, a test build
 before 1.0.0 (no published version had `t510-desktop`), under the same
@@ -406,7 +406,9 @@ version at priority 500 above ours, the candidate at 1001), and then:
    if it no longer applies, take his commit's newer version. Port ours,
    `mesa-26.2-g71-delta-derivatives.patch` (quirk `BIFROST_NO_CLPER` in
    `bi_quirks.h`, `bi_emit_derivative_delta` in `bifrost_compile.c`), to
-   the new source. The six packages land in `out/mesa/debs/` with
+   the new source, and `mesa-26.2-g71-no-wide-afbc-rt.patch` (the choice
+   of modifier in `panfrost_resource_create_with_modifiers`,
+   `pan_resource.c`). The six packages land in `out/mesa/debs/` with
    `SHA256SUMS`.
 3. First without installing: `packaging/mesa/test-mesa-g71.sh --prepare`
    on the PC puts the test into `out/mesa/tablet-test/`; copied to the
