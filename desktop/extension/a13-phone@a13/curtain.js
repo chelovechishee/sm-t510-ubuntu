@@ -29,10 +29,15 @@
 //   curtain back down over the pad. The right PIN: GNOME unlocks, and the
 //   pad slides up and away like the curtain, the session behind it. A
 //   key typed on the curtain (a keyboard) lifts it to the pad at once.
+// - A lock while an unlock is still under way (the power key right after
+//   the right PIN, the pad still sliding away or GNOME's deactivate not
+//   through): the unlock ends at once, without the rest of its motion,
+//   and a whole new lock follows it (unlockNow() below).
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import * as ScreenShield from 'resource:///org/gnome/shell/ui/screenShield.js';
 import * as UnlockDialog from 'resource:///org/gnome/shell/ui/unlockDialog.js';
 import {InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -155,6 +160,66 @@ function sliding() {
         (pad?.shown && pad.screen.get_transition('translation-y')));
 }
 
+// an unlock under way: the curtain's or the pad's slide, or GNOME's
+// deactivate (its dialog's finish(), then its own 250 ms ease) not through
+export function unlocking(shield = Main.screenShield) {
+    return !!(shield?._a13Sliding || shield?._a13Unlock);
+}
+
+// GNOME's deactivate(), one unlock at a time: the dialog's finish() (it
+// waits for the verifier's last messages), then _continueDeactivate();
+// the unlock is shield._a13Unlock until _completeDeactivate() (see the
+// lock() below)
+function unlock(shield, deactivate, animate) {
+    if (shield._isGreeter)
+        return deactivate.call(shield, animate);
+    if (shield._a13Unlock)
+        shield._a13Unlock.continued = true;   // (the newer one goes on)
+    const run = {continued: false};
+    run.go = () => {
+        if (run.continued)
+            return;
+        run.continued = true;
+        shield._continueDeactivate(animate);
+        if (shield._a13LockAfter && shield._a13Unlock === run)
+            completeNow(shield);
+    };
+    shield._a13Unlock = run;
+    if (shield._dialog)
+        shield._dialog.finish(() => run.go());
+    else
+        run.go();
+    return undefined;
+}
+
+// GNOME's deactivate through at once: its ease of the curtain (and the
+// lock screen's hide, if it was animated) stopped, their ends done here
+function completeNow(shield) {
+    const group = shield._lockDialogGroup;
+    group.remove_all_transitions();
+    group.translation_y = -height();
+    if (shield._lockScreenState !== MessageTray.State.HIDDEN)
+        shield._hideLockScreenComplete();
+    shield._completeDeactivate();
+}
+
+// an unlock under way ended at once: the slide stopped (its end goes on
+// with GNOME's deactivate), the verifier's last messages not waited for
+function unlockNow(shield) {
+    if (shield._a13Sliding) {
+        curtain()?.remove_transition('translation-y');
+        if (pad?.shown)
+            pad.screen.remove_transition('translation-y');
+    }
+    const run = shield._a13Unlock;
+    if (!run)
+        return;
+    if (!run.continued)
+        run.go();
+    else
+        completeNow(shield);
+}
+
 // the curtain back down, the session (or the pad) hidden again behind it
 function lower(group, duration, mode = Clutter.AnimationMode.EASE_OUT_QUAD) {
     group.ease({
@@ -210,6 +275,11 @@ function flyOff(group, duration, lifted) {
 export class Curtain {
     constructor() {
         this._injections = new InjectionManager();
+        if (Main.screenShield) {
+            // (an unlock begun before this extension: its own end goes on)
+            Main.screenShield._a13Unlock = null;
+            Main.screenShield._a13LockAfter = null;
+        }
         if (!Main.sessionMode.isGreeter) {
             pad = new PinPad();
             pad.lowerCurtain = () => {
@@ -236,12 +306,13 @@ export class Curtain {
                 const group = this._lockDialogGroup;
                 if (this._a13Sliding)
                     return undefined;
-                if (animate || !this._isLocked || this._isGreeter || !group?.visible)
-                    return deactivate.call(this, animate);
+                if (animate || !this._isLocked || this._isGreeter || !group?.visible ||
+                    this._a13LockAfter)
+                    return unlock(this, deactivate, animate);
                 let slide = group;
                 if (group.translation_y <= -height() + 1) {
                     if (!pad?.shown)
-                        return deactivate.call(this, animate);
+                        return unlock(this, deactivate, animate);
                     slide = pad.screen;
                     console.log('a13-phone: pin pad: unlocked, the pad slides away');
                 } else {
@@ -256,10 +327,49 @@ export class Curtain {
                     mode: Clutter.AnimationMode.EASE_OUT_QUAD,
                     onStopped: () => {
                         this._a13Sliding = false;
-                        deactivate.call(this, false);
+                        unlock(this, deactivate, false);
                     },
                 });
                 return undefined;
+            });
+
+        // A lock while an unlock is under way (the power key right after
+        // the right PIN; logind's Lock): GNOME's lock() in the middle of
+        // its own deactivate keeps the unlock dialog it was about to
+        // destroy, but without the dialog's modal (_continueDeactivate
+        // popped it): the lock screen is back in LOCK_SCREEN mode, where
+        // the dialog's swipe tracker (UNLOCK_SCREEN only) never begins, so
+        // the swipe was dead; and 'locked-changed' never fired (the shield
+        // was locked all along), so nothing of the last lock was reset (the
+        // pad, the face light). So the unlock ends at once and the lock
+        // follows it, a whole new one; the screen is going off, the rest of
+        // the unlock's motion would not be seen.
+        const shieldProto = ScreenShield.ScreenShield.prototype;
+        this._injections.overrideMethod(shieldProto, 'lock', lock => function (animate) {
+            if (this._a13Sliding && !sliding())
+                this._a13Sliding = false;
+            if (!unlocking(this))
+                return lock.call(this, animate);
+            console.log('a13-phone: curtain: a lock during the unlock: the unlock ends at once, the lock follows');
+            this._a13LockAfter = {animate};
+            unlockNow(this);
+            if (this._a13LockAfter) {
+                // (should not be: GNOME's deactivate did not end)
+                console.warn('a13-phone: curtain: the unlock did not end, locking over it');
+                this._a13LockAfter = null;
+                return lock.call(this, animate);
+            }
+            return undefined;
+        });
+        this._injections.overrideMethod(shieldProto, '_completeDeactivate',
+            completeDeactivate => function (...args) {
+                this._a13Unlock = null;
+                const ret = completeDeactivate.apply(this, args);
+                const after = this._a13LockAfter;
+                this._a13LockAfter = null;
+                if (after)
+                    this.lock(after.animate);
+                return ret;
             });
 
         if (!passwordless() && !pad)
@@ -400,6 +510,8 @@ export class Curtain {
     destroy() {
         Main.layoutManager.disconnectObject(this);
         this._injections.clear();
+        if (Main.screenShield)
+            Main.screenShield._a13LockAfter = null;
         pad?.destroy();
         pad = null;
         const group = curtain();
