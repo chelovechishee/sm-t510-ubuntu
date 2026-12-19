@@ -11,7 +11,7 @@ Homepage: https://github.com/chelovechishee/sm-t510-ubuntu
 Description: Ubuntu on the Samsung Galaxy Tab A 10.1 (2019, SM-T510)
  The tablet's services, udev rules and settings: USB networking, display,
  audio, firmware from the VENDOR partition, the power key's settings,
- memory and swap. On a tablet that still runs Xfce it installs GNOME in
- its place once (t510-desktop, without the packages GNOME only
- recommends); from 0.15.0 it has no settings for Xfce, LightDM or
- Onboard.
+ system sleep (t510-sleepd), memory and swap. On a tablet that still runs
+ Xfce it installs GNOME in its place once (t510-desktop, without the
+ packages GNOME only recommends); from 0.15.0 it has no settings for Xfce,
+ LightDM or Onboard.

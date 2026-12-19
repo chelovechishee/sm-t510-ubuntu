@@ -1,0 +1,18 @@
+# System sleep as on a phone: t510-sleepd puts the tablet to sleep once the
+# screen has been off for a while on the battery and nothing holds it
+# awake, and back to sleep after a wake nobody claims (a Wi-Fi frame, an
+# RTC wake) without lighting the screen. GNOME's own idle suspend on the
+# battery is off (93-t510-sleep.gschema.override).
+# Settings: /etc/default/t510-sleepd.
+[Unit]
+Description=System sleep as on a phone (t510-sleepd)
+After=systemd-logind.service
+
+[Service]
+EnvironmentFile=-/etc/default/t510-sleepd
+ExecStart=/usr/sbin/t510-sleepd
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

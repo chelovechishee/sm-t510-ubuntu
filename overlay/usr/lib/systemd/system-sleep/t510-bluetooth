@@ -4,7 +4,8 @@
 # running) for a device that may never come. It goes back on at resume, so
 # paired devices find it again. A connected device (headphones, keyboard)
 # keeps it on. Only an adapter this hook turned off is turned on again.
-# systemd-sleep runs this with "pre" before the sleep and "post" after it.
+# systemd-sleep runs this with "pre" before the sleep and "post" after it;
+# t510-sleepd runs it the same way around each of its sleeps (T510_SLEEPD=1).
 STATE=/run/t510-bluetooth-sleep
 bt() { timeout 5 bluetoothctl "$@" 2>/dev/null; }
 case $1 in

@@ -6,7 +6,7 @@ set -e
 # owner disabled stays off (deb-systemd-helper keeps that state)
 UNITS="usb-gadget.service resize-rootfs.service boot-ok.service
 	t510-firmware.service t510-firmware-fetch.service t510-audio.service
-	zram-manual.service t510-desktop-install.service"
+	zram-manual.service t510-desktop-install.service t510-sleepd.service"
 # units for Samsung's 4.4 kernel (its framebuffer and low-memory killer),
 # in the package up to 0.12.3, the first update of a new install up to
 # 0.14.x (t510-update.service: t510-updates' a13-first-update, the phone
@@ -101,6 +101,12 @@ configure | abort-upgrade | abort-deconfigure | abort-remove)
 		udevadm control --reload-rules >/dev/null 2>&1 || true
 		# sshd_config.d: a reload keeps the open sessions
 		systemctl try-reload-or-restart ssh.service >/dev/null 2>&1 || true
+		# system sleep (t510-sleepd): at once, with its new code; on the
+		# charger, where packages come, it puts nothing to sleep. One its
+		# owner disabled stays off
+		if systemctl --quiet is-enabled t510-sleepd.service 2>/dev/null; then
+			systemctl --no-block restart t510-sleepd.service >/dev/null 2>&1 || true
+		fi
 		# GNOME in place of Xfce (0.14.0): t510-desktop, once, after this
 		# update (the unit waits for apt's lock; its conditions skip it
 		# when it is done or the GNOME trial is still installed)
