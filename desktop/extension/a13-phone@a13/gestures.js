@@ -107,6 +107,7 @@ const SIDE_MM = MARK_MM + 6;
 const HANDLE_SHIFT_MM = 6;    // the handle follows a quarter of the finger
 const PRESS_MS = 80;          // the handle's reaction to a touch
 const RELEASE_MS = 200;
+const STEP_MIN_MS = 100;      // a step back's end, at least (as GNOME's)
 const PRESS_SCALE = [1.25, 1.6];
 const NUDGE_MS = 400;
 const NUDGES = 3;
@@ -549,8 +550,17 @@ export class Gestures {
             // (whatever the overview does, the swipe is over: the handle
             // and the frame meter come back)
             try {
-                if (this._downOnly)
-                    endProgress = Math.min(endProgress, this._startProgress);
+                if (this._downOnly) {
+                    // (not the start's own value: under an ease it lies
+                    // between two states, and the overview, at rest there,
+                    // has no box for its workspaces: every allocation threw)
+                    endProgress = Math.min(endProgress, this._restProgress);
+                    // a finger above the start moved nothing: the tracker's
+                    // time (0 at a snap point) is not for the way left
+                    if (this._lastProgress === this._startProgress &&
+                        endProgress !== this._lastProgress)
+                        duration = Math.max(duration, STEP_MIN_MS);
+                }
                 // the tablet: let go past a whole way (50 mm) from the app,
                 // the app grid
                 else if (TABLET && this._startProgress < 0.5 && this._lastProgress >= 1 &&
@@ -717,6 +727,11 @@ export class Gestures {
             this._frameLabel = 'app grid open (gesture)';
         Frames.discard('handle press');
         Frames.begin(this._frameLabel);
+        // the state it rests in or was on its way to (as GNOME's own cancel
+        // takes it): a step back ends there at most
+        const ease = adjustment?.get_transition('value');
+        this._restProgress = Math.round(ease
+            ? ease.get_interval().peek_final_value() : adjustment?.value ?? 0);
         Main.overview._gestureBegin(tracker);
         this._startProgress = adjustment?.value ?? 0;
         this._lastProgress = this._startProgress;
