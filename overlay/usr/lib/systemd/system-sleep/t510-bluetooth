@@ -6,10 +6,23 @@
 # keeps it on. Only an adapter this hook turned off is turned on again.
 # systemd-sleep runs this with "pre" before the sleep and "post" after it;
 # t510-sleepd runs it the same way around each of its sleeps (T510_SLEEPD=1).
+# systemd-sleep keeps the session frozen until its hooks have ended, and
+# "power on" takes 0.6 s: the screen came that much later after the power
+# key. There it goes on in a unit of its own.
 STATE=/run/t510-bluetooth-sleep
+UNIT=t510-bluetooth-on.service
 bt() { timeout 5 bluetoothctl "$@" 2>/dev/null; }
 case $1 in
 pre)
+	# the last wake's "power on" may still be under way
+	i=0
+	while [ $i -lt 50 ]; do
+		case $(systemctl is-active "$UNIT") in
+		activating|active) sleep 0.1 ;;
+		*) break ;;
+		esac
+		i=$((i + 1))
+	done
 	rm -f "$STATE"
 	command -v bluetoothctl > /dev/null || exit 0
 	bt show | grep -q 'Powered: yes' || exit 0
@@ -19,6 +32,11 @@ pre)
 	;;
 post)
 	[ -f "$STATE" ] || exit 0
+	if [ -z "${T510_SLEEPD:-}" ] && [ "${3:-}" != now ] &&
+	   systemd-run -q --no-block --collect --unit="$UNIT" \
+			--service-type=oneshot "$0" post suspend now 2>/dev/null; then
+		exit 0
+	fi
 	rm -f "$STATE"
 	bt power on > /dev/null ||
 		echo "t510-bluetooth: could not turn Bluetooth on again" > /dev/kmsg

@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # t510-sleepd: system sleep as on a phone, for the tablet. Once the screen
 # has been off for a while, on the battery, with nothing holding the tablet
-# awake, it puts the tablet to sleep itself (suspend to idle, s2idle, by
-# default; the SoC's deep sleep, SICD, with T510_SLEEP_MODE=deep); after a
+# awake, it puts the tablet to sleep itself (T510_SLEEP_MODE: the SoC's deep
+# sleep, SICD, where the kernel has it, or suspend to idle, s2idle); after a
 # wake that nobody claims (a frame Wi-Fi handed up, an RTC wake) it puts it
 # back to sleep after a few seconds, without lighting the screen.
 #

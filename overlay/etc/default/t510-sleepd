@@ -2,11 +2,11 @@
 #   T510_SLEEP              on, or off: the tablet then sleeps only when asked
 #                           (GNOME's own idle suspend stays off either way:
 #                           93-t510-sleep.gschema.override)
-#   T510_SLEEP_MODE         s2idle (default): suspend to idle, every kernel;
-#                           deep: the SoC's deep sleep (SICD, kernel #110 on,
-#                           still being tested); a kernel without it
-#                           (/sys/power/mem_sleep has no "deep") sleeps in
-#                           s2idle and the log says so once
+#   T510_SLEEP_MODE         deep (default): the SoC's deep sleep (SICD), a
+#                           third of s2idle's drain (12-25: 23 and 62 mA);
+#                           a kernel without it (/sys/power/mem_sleep has no
+#                           "deep") sleeps in s2idle and the log says so once.
+#                           s2idle: suspend to idle, every kernel
 #   T510_SLEEP_OFF_DELAY    seconds with the screen off before the first sleep
 #   T510_SLEEP_RESUME_GRACE seconds awake after a wake nobody claims (the
 #                           power key, the RTC for another timer, unknown)
@@ -21,7 +21,7 @@
 # /run/user/UID/a13-alarm-wake.json, when it is installed; a running Clocks
 # timer or a player holds a session inhibitor itself)
 T510_SLEEP=on
-T510_SLEEP_MODE=s2idle
+T510_SLEEP_MODE=deep
 T510_SLEEP_OFF_DELAY=15
 T510_SLEEP_RESUME_GRACE=8
 T510_SLEEP_SSH_IDLE=60
