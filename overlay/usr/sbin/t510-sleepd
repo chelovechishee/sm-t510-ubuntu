@@ -99,10 +99,33 @@
 # extension's top bar reads too; without it Clocks' alarms do not wake the
 # tablet. This daemon starts no Clocks itself.
 #
-# The race between the checks and the sleep is the kernel's: the wakeup
-# count is read before the checks and written back just before the sleep;
-# a wake event in between makes the write or the sleep fail, and the loop
-# looks again.
+# The race between the checks and the sleep is the kernel's to close: the
+# wakeup count (/sys/power/wakeup_count) is read, the checks are made, and
+# the count is written back; a wake event in between makes the write or the
+# sleep fail. Two things on this tablet get in its way:
+#   - our own hooks: Bluetooth going off counts as wake events (the scsc
+#     driver's wakelocks), so the count is read after them, and a refused try
+#     is made again TRY_WAIT s later (TRIES in all) without running the hooks
+#     in between;
+#   - Wi-Fi: every frame, also a broadcast for anyone, counts and holds
+#     wlan_to for 1 s, and the driver's own sleep notifier (kernel #107 on:
+#     the host suspend mode) talks to the firmware after the count was
+#     written, which counts too: with Wi-Fi on, the kernel then breaks the
+#     sleep off each time.
+# So when only the radio's sources (RADIO_SOURCES) refused RADIO_TRIES tries,
+# or one sleep the kernel had already begun, the next try goes without the
+# count, as systemd-sleep always does. In its place: no other source counted
+# or is held, and a watch on the power key and the cable (KeyWatch), which
+# breaks the sleep off until user space is frozen. What is left is the time
+# from there to the kernel's arming of the wake interrupts, some 60 ms (12-25,
+# kernel #116: 41 ms, and the watch's own step): a press and its release both
+# inside it wake nothing (the release alone would); the press is then seen at
+# the next wake.
+# No read waits without a limit: the count's (it blocks while any source is
+# held) runs in a thread of its own (CountReader).
+# A give-up names the sources that refused; the screen off for WARN_AFTER s
+# with nothing holding the tablet awake and no sleep is a warning in the
+# journal (journalctl -p warning -u t510-sleepd).
 #
 # The hooks in system-sleep/ run as systemd-sleep runs them ("pre suspend",
 # "post suspend"), with T510_SLEEPD=1 in their environment (t510-bluetooth:
@@ -126,6 +149,7 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 STATE = '/sys/power/state'
@@ -146,6 +170,7 @@ POWER_CFG = ('exynos_pmu/parameters/sicd', 'exynos_pmu/parameters/cluster_off',
              'snd_soc_abox/parameters/sleep_dsp_suspend')
 WLAN = 'wlan0'
 WAKEUP_COUNT = '/sys/power/wakeup_count'
+WAKEUP_CLASS = '/sys/class/wakeup'
 WAKEUP_IRQ = '/sys/power/pm_wakeup_irq'
 CHARGER = '/sys/class/power_supply/s2mu005-charger/online'
 BATTERY = '/sys/class/power_supply/s2mu005-fuel-gauge'
@@ -193,6 +218,23 @@ POLL = 2.0
 POLL_FINE = 0.5             # s between looks while a wake's grace runs
 ALARMS_EVERY = 600          # s: the alarms are read again at least this often
 SUMMARY_EVERY = 3600        # s of screen-off time per summary
+TRIES = 6                   # to get into one sleep, between the hooks
+TRY_WAIT = 0.3              # s between them
+RADIO_TRIES = 3             # refused by the radio alone: then without the count
+READ_MAX = 1.5              # s to wait for the wakeup count (wlan_to: 1 s a frame)
+REASONS_AGE = 2.0           # s: what holds the tablet awake is asked again after
+WATCH_EVERY = 0.02          # s between looks at the power key on the way in
+WARN_AFTER = 180            # s dark, not held and without a sleep: a warning
+# names in /sys/class/wakeup. The radio's: the scsc driver's wakelocks for
+# its own work and for each frame. Not among them: wlan_roam_wl (DHCP after
+# roaming), wlbtd_wl and mxman_recovery (the firmware's recovery), which a
+# sleep should wait for.
+RADIO_SOURCES = re.compile(r'(wlan|wlan_to|hip4_wake_lock|srvman_wakelock'
+                           r'|bt_(read|write|service)_wake_lock)$')
+# a wake event of one of these ends the attempt at once
+EVENT_SOURCES = {'the power key': re.compile(r'gpio[-_]keys'),
+                 'the cable': re.compile(r's2mm005|\d-0033$|s2mu005-charger'),
+                 'the RTC': re.compile(r'-rtc|^rtc|^alarmtimer')}
 # names in /proc/interrupts (the action's name, lower case): a name of one
 # word matches a whole word of it, others a part
 WIFI_IRQ = ('scsc_wlbt',)
@@ -202,6 +244,9 @@ KEY_IRQ = ('power', 'gpio_keys')
 PMIC_IRQ = ('s2mpu08',)
 
 running = True
+
+
+WARN = '<4>'                # journald reads the priority from it: a warning
 
 
 def say(text):
@@ -435,6 +480,13 @@ class AlarmTimer:
             return
         os.timerfd_settime(self.fd, flags=os.TFD_TIMER_ABSTIME, initial=max(at, 0))
         self.at = at
+
+    def soon(self):
+        """Break off a sleep on its way in: the kernel starts none with an
+        alarm due within 2 s (alarmtimer_suspend). arm() sets it anew."""
+        if self.fd is not None:
+            self.at = -1
+            os.timerfd_settime(self.fd, flags=os.TFD_TIMER_ABSTIME, initial=time.time() + 1.5)
 
     def drain(self):
         """True if the timer ran out (it is then disarmed)."""
@@ -789,7 +841,7 @@ class Stats:
 
     @staticmethod
     def _new():
-        return dict(sleeps=0, refused=0, asleep_s=0.0, dark_awake_s=0.0, wakes={},
+        return dict(sleeps=0, refused=0, refused_by={}, no_count=0, asleep_s=0.0, dark_awake_s=0.0, wakes={},
                     cap=battery_capacity(), wall=time.time())
 
     def dark(self, now):
@@ -818,10 +870,13 @@ class Stats:
         self.write()
         self.power.note('resume')
 
-    def refusal(self):
+    def refusal(self, names=()):
         for d in (self.total, self.hour):
             if d is not None:
                 d['refused'] += 1
+                for name in names:
+                    d['refused_by'][name] = d['refused_by'].get(name, 0) + 1
+        self.write()
 
     def summary(self):
         h, self.hour = self.hour, None
@@ -838,8 +893,11 @@ class Stats:
         if cap is not None and h['cap'] is not None:
             hours = max((time.time() - h['wall']) / 3600, 1e-6)
             batt = f'; battery {h["cap"]} -> {cap} % in {hours * 60:.0f} min'
-        say(f'summary: {dark / 60:.0f} min with the screen off, {100 * h["asleep_s"] / dark:.0f} %'
-            f' of it asleep; {h["sleeps"]} sleeps, {h["refused"]} refused; woken by: {wakes}{batt}')
+        by = ', '.join(f'{k} {v}' for k, v in sorted(h['refused_by'].items()))
+        by = f' ({by})' if by else ''
+        warn = WARN if h['refused'] and not h['sleeps'] else ''
+        say(f'{warn}summary: {dark / 60:.0f} min with the screen off, {100 * h["asleep_s"] / dark:.0f} %'
+            f' of it asleep; {h["sleeps"]} sleeps, {h["refused"]} refused{by}; woken by: {wakes}{batt}')
 
     def write(self):
         try:
@@ -913,20 +971,246 @@ def wakeup_count():
     return read(WAKEUP_COUNT)
 
 
-def suspend(count, mode, sleep_mode):
-    """One sleep: (True, None) after it, (False, why) if it was refused."""
-    if count is None or write(WAKEUP_COUNT, count) is not None:
-        return False, 'a wake event came in'
-    err = sleep_mode.enter(mode)
-    if err:
-        return False, err
-    return True, None
+class CountReader:
+    """wakeup_count() with a limit: it blocks while any source is held, and
+    a busy Wi-Fi may hold wlan_to for minutes. The read runs in a thread; one
+    that still waits is waited for again by the next read."""
+
+    def __init__(self):
+        self.thread = None
+        self.got = (0.0, None)
+
+    def _run(self):
+        count = wakeup_count()
+        self.got = (mono(), count)
+
+    def _start(self):
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def read(self, limit):
+        """The count as of now, or None: a source was held all the time."""
+        t0 = mono()
+        if self.thread is None or not self.thread.is_alive():
+            self._start()
+        while True:
+            self.thread.join(max(0.0, t0 + limit - mono()))
+            if self.thread.is_alive():
+                return None
+            when, count = self.got
+            if when >= t0:
+                return count
+            self._start()           # that one ended before we asked
+
+
+def wakeup_sources():
+    """{path: (name, events so far, held now)} of the kernel's wakeup sources"""
+    out = {}
+    for p in glob.glob(WAKEUP_CLASS + '/*'):
+        name, n = read(p + '/name'), read(p + '/event_count')
+        if name and n and n.isdigit():
+            out[p] = (name, int(n), (read(p + '/active_time_ms') or '0') != '0')
+    return out
+
+
+def is_radio(who):
+    return bool(RADIO_SOURCES.match(who[0]))
+
+
+def event_words(name):
+    """'the power key', 'the cable' or 'the RTC', or None for another source"""
+    return next((words for words, names in EVENT_SOURCES.items() if names.search(name)), None)
+
+
+def counted(before, after):
+    """[(name, new events, held now)]: the sources that had a wake event
+    since before, or are held."""
+    out = []
+    for p, (name, n, held) in after.items():
+        old = before.get(p)
+        new = n - old[1] if old and old[0] == name and n >= old[1] else n
+        if new or held:
+            out.append((name, new, held))
+    return sorted(out)
+
+
+def source_words(who):
+    return ', '.join(name + (f' +{new}' if new else '') + (' held' if held else '')
+                     for name, new, held in who) or 'no source has it'
+
+
+class KeyWatch:
+    """The power key and the cable while the kernel goes to sleep without
+    the wakeup count: an event breaks the sleep off, through the alarm timer,
+    until user space (and this thread) is frozen."""
+
+    def __init__(self, timer, sources):
+        self.timer = timer
+        self.seen = [(p, str(n)) for p, (name, n, _held) in sources.items()
+                     if event_words(name) in ('the power key', 'the cable')]
+        self.event = False
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self):
+        while not self.done.wait(WATCH_EVERY):
+            self.event = self.event or any(read(p + '/event_count') not in (n, None)
+                                           for p, n in self.seen)
+            if self.event:
+                self.timer.soon()   # again each time: it must not run out before
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_exc):
+        self.done.set()
+        self.thread.join()
+        if self.event:
+            self.timer.arm(0)       # after the wake: it has done its work
+
+
+class Attempt:
+    """One sleep, tried up to TRIES times between the hooks' "pre" and
+    "post". Afterwards: ok; stopped (why no sleep is wanted any more) or err
+    (why it was refused) and who (the sources that refused the last try)."""
+
+    # the kernel broke a sleep off for the radio's own work on the way in: with
+    # Wi-Fi on, the later ones go without the count from the first try
+    radio_breaks = False
+
+    def __init__(self, timer, reader, kmsg):
+        self.timer, self.reader, self.kmsg = timer, reader, kmsg
+        self.ok = False
+        self.stopped = self.err = None
+        self.who = []
+        self.refusals = []          # (why, who) of each refused try
+        self.count_used = True
+        self.before = {}
+        self.lines = []             # the kernel's, of a refused sleep
+        self.slept = self.busy = 0.0
+
+    def _enter(self, mode, sleep_mode):
+        """Ask the kernel for the sleep: None after it, or why not."""
+        self.kmsg.skip()
+        self.lines = []
+        self.before = snapshot()
+        t0, b0 = mono(), boottime()
+        err = sleep_mode.enter(mode)
+        self.busy = mono() - t0     # awake inside the kernel: suspend + resume
+        self.slept = max(0.0, (boottime() - b0) - self.busy)
+        if err:
+            self.lines = self.kmsg.lines()
+        return err
+
+    def _changed(self, base):
+        """What happened since base that a person did, or None."""
+        if not running:
+            return 'the daemon stops'
+        if screen_on():
+            return 'the screen is on'
+        if not ON_AC and on_ac():
+            return 'on the charger'
+        for name, new, held in counted(base, wakeup_sources()):
+            if event_words(name):
+                return f'{event_words(name)} ({source_words([(name, new, held)])})'
+        return None
+
+    def run(self, base, mode, sleep_mode, hold):
+        """base: wakeup_sources() before the first checks; hold(): what holds
+        the tablet awake, or None."""
+        without = Attempt.radio_breaks and wifi_connected()
+        asked = None
+        radio = 0
+        for n in range(TRIES):
+            if n:
+                time.sleep(TRY_WAIT)
+            seen = wakeup_sources()
+            count = None if without else self.reader.read(READ_MAX)
+            if asked is None or mono() - asked > REASONS_AGE:
+                self.stopped = hold()
+                asked = mono()
+            self.stopped = self.stopped or self._changed(base)
+            if self.stopped:
+                return
+            self.count_used = not without
+            begun = False
+            if without:
+                now = wakeup_sources()
+                self.who = [w for w in counted(seen, now) if not is_radio(w)]
+                if self.who:
+                    self.err = 'a wake event'
+                else:
+                    with KeyWatch(self.timer, now):
+                        self.err = self._enter(mode, sleep_mode)
+                    begun = True
+            elif count is None:
+                self.err = 'a wakeup source is held'
+            elif write(WAKEUP_COUNT, count) is not None:
+                self.err = 'a wake event came in'
+            else:
+                self.err = self._enter(mode, sleep_mode)
+                begun = True
+            if self.err is None:
+                self.ok = True
+                self.who = []
+                return
+            if begun or not without:
+                self.who = counted(seen, wakeup_sources())
+            self.refusals.append((self.err, self.who))
+            if begun and 'wlbt' in wake_detail(self.lines):
+                return              # a frame for us on the way in: let it be read
+            if without:
+                continue
+            if begun and any(map(is_radio, self.who)):
+                without = True
+                if not Attempt.radio_breaks:
+                    Attempt.radio_breaks = True
+                    say(f'the kernel broke a sleep off for the radio\'s own work ({source_words(self.who)}):'
+                        ' while Wi-Fi is on, the sleeps go without the wakeup count')
+            elif self.who and all(map(is_radio, self.who)):
+                radio += 1
+                without = radio >= RADIO_TRIES
+        # too often: give up
+
+    def refused_words(self):
+        """The refused tries: how many, by which sources in all."""
+        total = {}
+        for _err, who in self.refusals:
+            for name, new, held in who:
+                t = total.setdefault(name, [0, False])
+                t[0] += new
+                t[1] = held
+        return (f'{len(self.refusals)} {"try" if len(self.refusals) == 1 else "tries"} refused: '
+                + source_words([(k, v[0], v[1]) for k, v in sorted(total.items())]))
 
 
 def grace_for(kind):
     """Seconds awake after a wake of this kind that nothing claims."""
     return {'wifi': WIFI_GRACE, 'wifi-mc': WIFI_MC_GRACE, 'cable': SHORT_GRACE,
             'sync': SYNC_HOLD}.get(kind, RESUME_GRACE)
+
+
+def hold_reason(users, alarms):
+    """What holds the tablet awake, or None."""
+    if alsa_playing():
+        return 'sound plays'
+    b = logind_blockers()
+    if b:
+        return 'held by ' + ', '.join(b)
+    peer = ssh_in_use()
+    if peer:
+        return f'an ssh connection from {peer} in use'
+    u = gnome_inhibited(users)
+    if u:
+        return f'an app of {u} holds off suspend'
+    if bluetooth_playing(users):
+        return 'Bluetooth audio plays'
+    wall = time.time()
+    for t, length, _what, early in alarms:
+        if t - max(ALARM_GUARD, early + 2 * RTC_MARGIN) <= wall <= t + length:
+            return 'an alarm rings soon'
+    return None
 
 
 def stop(_sig, _frm):
@@ -959,6 +1243,11 @@ def main():
     users, alarms, alarms_read, stamp = [], [], -1e9, 0.0
     why_awake = None
     refused = 0
+    last_no = None              # why the last attempt did not sleep
+    said_who = None             # the sources of the last refusal in the log
+    due = None                  # since when nothing holds it and it did not sleep
+    warn_at = WARN_AFTER
+    reader = CountReader()
     nap = POLL
     wifi_was_up = False         # Wi-Fi connected when the last sleep began
     reconnect = None            # None, 'down' (it reconnects), 'done'
@@ -978,7 +1267,7 @@ def main():
         if screen_on():
             if off_since is not None:
                 stats.light()
-            off_since = None
+            off_since = due = None
             why_awake = None
             continue
         if off_since is None:
@@ -987,7 +1276,15 @@ def main():
             stats.power.note('dark')
         stats.dark(now)
         if not ON_AC and on_ac():
+            due = None
             continue
+        if due is None:
+            due, warn_at = now, WARN_AFTER
+        elif now - due >= warn_at:
+            say(f'{WARN}WARNING: awake for {(now - due) / 60:.0f} min with the screen off and nothing'
+                f' holding the tablet awake, no sleep since; {refused} refused in a row, the last'
+                f' attempt: {last_no or "none was made"}')
+            warn_at = min(warn_at * 2, warn_at + SUMMARY_EVERY)
         since = now - resumed
         if since < WIFI_MAX:
             # packets going on: an app is at work (its messages, a fetch)
@@ -1011,44 +1308,24 @@ def main():
             if since < grace:
                 nap = POLL_FINE
             continue
-        # from here a wake event (a key, a frame) makes the sleep fail
-        count = wakeup_count()
-        reason = None
-        if alsa_playing():
-            reason = 'sound plays'
-        if not reason:
-            b = logind_blockers()
-            if b:
-                reason = 'held by ' + ', '.join(b)
-        if not reason:
-            peer = ssh_in_use()
-            if peer:
-                reason = f'an ssh connection from {peer} in use'
-        if not reason:
-            if mono() - alarms_read > ALARMS_EVERY:
-                users = session_users()
-                stamp = plan_stamp(users)
-                alarms = wake_targets(users)
-                alarms_read = mono()
-            u = gnome_inhibited(users)
-            if u:
-                reason = f'an app of {u} holds off suspend'
-        if not reason and bluetooth_playing(users):
-            reason = 'Bluetooth audio plays'
-        wall = time.time()
-        if not reason:
-            for t, length, _what, early in alarms:
-                if t - max(ALARM_GUARD, early + 2 * RTC_MARGIN) <= wall <= t + length:
-                    reason = 'an alarm rings soon'
-                    break
+        # from here a press of the power key or the cable ends the attempt
+        base = wakeup_sources()
+        if mono() - alarms_read > ALARMS_EVERY:
+            users = session_users()
+            stamp = plan_stamp(users)
+            alarms = wake_targets(users)
+            alarms_read = mono()
+        reason = hold_reason(users, alarms)
         if reason:
             if reason != why_awake:
                 say(f'awake: {reason}')
                 why_awake = reason
                 if reason not in held:
                     held.append(reason)
+            due = None
             continue
         why_awake = None
+        wall = time.time()
         nxt = [(t - early, what) for t, _, what, early in alarms if t - early > wall]
         at, timer_kind = min(nxt) if nxt else (0, None)
         sync_at = wall + SYNC_MIN * 60 if SYNC_MIN > 0 else 0
@@ -1064,12 +1341,9 @@ def main():
                 + (f', CPU {cpu - cpu0:.1f} s' if cpu is not None and cpu0 is not None else '')
                 + (f' ({", ".join(held)})' if held else ''))
         run_hooks('pre')
-        kmsg.skip()
-        before = snapshot()
-        t0, b0 = mono(), boottime()
-        ok, err = suspend(count, mode, sleep_mode)
-        busy = mono() - t0         # awake inside the kernel: suspend + resume
-        slept = max(0.0, (boottime() - b0) - busy)
+        tried = Attempt(timer, reader, kmsg)
+        tried.run(base, mode, sleep_mode, lambda: hold_reason(users, alarms))
+        ok, err, slept, busy = tried.ok, tried.err, tried.slept, tried.busy
         run_hooks('post')
         after = snapshot()
         fired = timer.drain()
@@ -1083,14 +1357,20 @@ def main():
                 f.write(f'{boottime():.0f}\n')
         except OSError:
             pass
-        detail = wake_detail(kmsg.lines())
+        detail = wake_detail(tried.lines + kmsg.lines())
         # the first look soon: a short stay, or none
         nap = POLL_FINE
         if ok:
             refused = 0
-            kind, words = refine(*wake_reason(before, after, fired, timer_kind), detail)
+            due = last_no = said_who = None
+            kind, words = refine(*wake_reason(tried.before, after, fired, timer_kind), detail)
             stats.slept(slept, kind)
             grace = grace_for(kind)
+            if tried.refusals:
+                stay += f'; {tried.refused_words()}'
+            if not tried.count_used:
+                stats.total['no_count'] += 1
+                stay += '; without the wakeup count'
             sicd = f'; SICD {detail["sicd"]}' if 'sicd' in detail else ''
             say(f'sleep {stats.total["sleeps"]} ({mode}): {slept:.1f} s asleep, {busy:.1f} s to go'
                 f' and come back; woken by {words}; awake {grace:.0f} s'
@@ -1100,19 +1380,29 @@ def main():
                     ' a stall (journalctl -k: "PM: suspend entry" to "Freezing user space")')
             if kind in ('alarm', 'rtc'):
                 alarms_read = -1e9  # (the other wakes change no alarm)
+        elif tried.stopped:
+            grace = RESUME_GRACE
+            last_no = tried.stopped
+            say(f'no sleep after all: {tried.stopped}'
+                + (f' ({tried.refused_words()})' if tried.refusals else ''))
         elif 'wlbt' in detail:
             # a frame for us came in on the way into the sleep
             kind = refine('wifi', 'Wi-Fi', detail)[0]
             grace = grace_for(kind)
             refused = 0
-            stats.refusal()
-            say(f'no sleep: Wi-Fi woke it on the way in ({err}); awake {grace:.0f} s')
+            last_no = f'Wi-Fi woke it on the way in ({err})'
+            stats.refusal(['wlbt'])
+            say(f'no sleep: {last_no}; awake {grace:.0f} s')
         else:
             grace = RESUME_GRACE
             refused += 1
-            stats.refusal()
-            if refused in (1, 10) or not refused % 100:
-                say(f'no sleep ({refused} in a row): {err}')
+            names = sorted({w[0] for w in tried.who})
+            stats.refusal(names)
+            last_no = f'{err}: {source_words(tried.who)}; {tried.refused_words()}'
+            # the first ones, then now and then, and each time others refuse
+            if refused in (1, 2, 3, 10) or not refused % 100 or names != said_who:
+                say(f'{WARN}no sleep ({refused} in a row): {last_no}')
+                said_who = names
             # the grace as after a wake, longer for a storm of refusals
             resumed += min(refused - 1, 30)
     stats.summary()

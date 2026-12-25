@@ -2,21 +2,32 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """PC test of t510-sleepd (overlay/usr/sbin/t510-sleepd): its loop with a
 fake sysfs, logind, session and clock, and its parsers. The tablet's copy
-of the phone port's test-a13-sleepd.py.
+of the phone port's test-a13-sleepd.py. Before the loop's long run, the way
+into the sleep against a kernel that counts wake events (class Kernel).
 
-    python3 -IB tools/test-t510-sleepd.py
+    python3 -IB tools/test-t510-sleepd.py [--src DAEMON] [--race [CASE ...]]
+
+--src: another t510-sleepd than the overlay's, e.g. an older one from git;
+--race: only the cases of the way into the sleep, all or those named, each
+reported (an older daemon fails some of them).
 """
+import argparse
 import importlib.machinery
 import importlib.util
 import json
 import os
+import sys
 import tempfile
 import threading
 import time
 import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SRC = os.path.join(HERE, '../overlay/usr/sbin/t510-sleepd')
+args = argparse.ArgumentParser()
+args.add_argument('--src', default=os.path.join(HERE, '../overlay/usr/sbin/t510-sleepd'))
+args.add_argument('--race', nargs='*')
+args = args.parse_args()
+SRC = args.src
 os.environ.update(T510_SLEEP_OFF_DELAY='0.3', T510_SLEEP_RESUME_GRACE='0.3',
                   T510_SLEEP_WIFI_GRACE='0.3', T510_SLEEP_WIFI_MC_GRACE='0',
                   T510_SLEEP_SYNC_MIN='0', T510_SLEEP_SHORT_GRACE='0.6',
@@ -200,6 +211,16 @@ assert m.ssh_in_use('') is None
 c = m.cpu_busy()
 assert c is None or c > 0, c
 
+# ---- the alarm timer: soon() breaks a sleep off on its way in, arm(0)
+# ends that (an ordinary clock: the alarm one needs root) ----
+m.CLOCK_REALTIME_ALARM = time.CLOCK_REALTIME
+at = m.AlarmTimer()
+at.arm(time.time() + 1000)
+at.soon()
+assert 1.0 < os.timerfd_gettime(at.fd)[0] < 2.0, os.timerfd_gettime(at.fd)
+at.arm(0)
+assert os.timerfd_gettime(at.fd)[0] == 0 and at.at == 0 and not at.drain()
+
 # ---- the loop ----
 m.STATE, m.WAKEUP_COUNT, m.STATS, m.WAKE_STAMP = (d + '/state', d + '/wakeup_count',
                                                   d + '/stats', d + '/wake')
@@ -241,7 +262,8 @@ m.wake_targets = targets
 m.plan_stamp = lambda users: world['stamp']
 m.gnome_inhibited = lambda users: world['inhibited']
 m.AlarmTimer = lambda: types.SimpleNamespace(
-    arm=lambda at: world.setdefault('armed', []).append(at), drain=lambda: False)
+    arm=lambda at: world.setdefault('armed', []).append(at), drain=lambda: False,
+    soon=lambda: world.update(soon=time.monotonic()))
 m.wifi_packets = lambda: world['pk']
 m.wifi_connected = lambda: world['up']
 m.ssh_in_use = lambda: world['ssh']
@@ -262,22 +284,283 @@ class FakeKmsg:
 
 fake_kmsg = FakeKmsg()
 m.Kmsg = lambda: fake_kmsg
-_suspend = m.suspend
+_enter = m.SleepMode.enter
 
 
-def suspend(count, mode, sleep_mode):
-    r = _suspend(count, mode, sleep_mode)
-    world['sleeps'].append(time.monotonic())
-    if world['down_at_wake']:
-        world['up'] = False
-    open(m.WAKEUP_IRQ, 'w').write(world['irq'] + '\n')
-    fake_kmsg.new = list(world['kmsg'])
-    return r
+def enter(self, mode, state=None):
+    err = _enter(self, mode, state)
+    if err is None:
+        world['sleeps'].append(time.monotonic())
+        if world['down_at_wake']:
+            world['up'] = False
+        open(m.WAKEUP_IRQ, 'w').write(world['irq'] + '\n')
+        fake_kmsg.new = list(world['kmsg'])
+    return err
 
 
-m.suspend = suspend
+m.SleepMode.enter = enter
+m.TRY_WAIT, m.READ_MAX, m.WATCH_EVERY = 0.02, 0.3, 0.01
+m.WAKEUP_CLASS = d + '/wakeup'
 log = []
 m.say = log.append
+
+
+# ---- the way into the sleep, against the kernel's wake event count ----
+class Kernel:
+    """/sys/power/wakeup_count, /sys/power/state and /sys/class/wakeup as
+    drivers/base/power/wakeup.c and kernel/power have them: an event counts
+    when its source is let go; the count's read waits while one is held; a
+    sleep with the count set breaks off (EBUSY) for any event."""
+    WAY_IN = 0.15               # s from "mem" to the sleep; frozen after 0.1
+
+    def __init__(self, wifi=False):
+        self.lock = threading.RLock()
+        self.dir = tempfile.mkdtemp()
+        self.events, self.held, self.count, self.saved = {}, {}, 0, None
+        self.wifi = wifi        # the driver's sleep notifier talks to the firmware
+        self.on_write = self.on_enter = lambda: None
+        self.asked = []         # each "mem" or "freeze": whether the count was set
+        for name in ('gpio-keys', '6-0033', 's2mu005-charger', 's2mpu08-rtc', 'wlan', 'wlan_to',
+                     'hip4_wake_lock', 'bt_service_wake_lock', 's2mu005-fuel-gauge', 'eventpoll'):
+            os.mkdir(f'{self.dir}/{name}')
+            self.events[name] = 0
+            self.show(name)
+            open(f'{self.dir}/{name}/name', 'w').write(name + '\n')
+
+    def show(self, name):
+        for f, v in (('event_count', self.events[name]), ('active_time_ms', int(name in self.held))):
+            p = f'{self.dir}/{name}/{f}'
+            open(p + '.new', 'w').write(f'{v}\n')
+            os.replace(p + '.new', p)
+
+    def event(self, name, hold=0.0):
+        """a wake event; its source is held for so long"""
+        with self.lock:
+            self.tick()
+            self.events[name] += 1
+            self.held[name] = max(self.held.get(name, 0), time.monotonic() + hold)
+            self.show(name)
+            self.tick()
+
+    def tick(self):
+        with self.lock:
+            for name in [n for n, t in self.held.items() if t <= time.monotonic()]:
+                del self.held[name]
+                self.count += 1
+                self.show(name)
+
+    def pending(self):
+        with self.lock:
+            self.tick()
+            return self.saved is not None and (self.count != self.saved or bool(self.held))
+
+    def read_count(self):
+        while True:
+            with self.lock:
+                self.tick()
+                if not self.held:
+                    return str(self.count)
+            time.sleep(0.005)
+
+    def write_count(self, text):
+        self.on_write()
+        with self.lock:
+            self.tick()
+            ok = not self.held and int(text) == self.count
+            self.saved = self.count if ok else None
+            return None if ok else 'EINVAL'
+
+    def sleep(self):
+        self.asked.append(self.saved is not None)
+        t0 = time.monotonic()
+        self.on_enter()
+        if self.wifi:
+            self.event('wlan', 0.01)
+        while time.monotonic() - t0 < self.WAY_IN:
+            # an alarm due within 2 s: alarmtimer_suspend; the watch is frozen by then
+            if self.pending() or t0 < world.get('soon', 0) < t0 + 0.1:
+                self.saved = None
+                return 'EBUSY'
+            time.sleep(0.005)
+        self.saved = None
+        return None
+
+
+kernel = None
+hook_runs = []
+on_hook = {}
+_read, _write, _run_hooks = m.read, m.write, m.run_hooks
+
+
+def race_read(path):
+    return kernel.read_count() if path == m.WAKEUP_COUNT else _read(path)
+
+
+def race_write(path, text):
+    if path == m.WAKEUP_COUNT:
+        return kernel.write_count(text)
+    return kernel.sleep() if path == m.STATE else _write(path, text)
+
+
+def race_hooks(phase):
+    hook_runs.append(phase)
+    on_hook.get(phase, lambda: None)()
+
+
+def bluetooth_off():
+    """as t510-bluetooth: "power off" returns, the service ends a moment later"""
+    kernel.event('bt_service_wake_lock', 0.05)
+    threading.Timer(0.03, kernel.event, ('bt_service_wake_lock', 0.05)).start()
+    time.sleep(0.02)
+
+
+def until(what, sec):
+    """whether what() came true within sec s"""
+    end = time.monotonic() + sec
+    while time.monotonic() < end:
+        if what():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def said_(text):
+    return any(text in x for x in log)
+
+
+def slept():
+    return len(world['sleeps'])
+
+
+def race_hook():
+    """a hook that raises the count: it sleeps all the same, one pre and
+    one post for each sleep"""
+    on_hook['pre'] = bluetooth_off
+    world.update(screen=False)
+    assert until(lambda: slept() >= 2, 3), f'no two sleeps in 3 s, {len(hook_runs)} hook runs'
+    assert hook_runs[:3] == ['pre', 'post', 'pre'], hook_runs
+    assert all(kernel.asked), 'went without the count, with no need'
+
+
+def race_radio():
+    """a radio that keeps counting: frames all the time (wlan_to always
+    held), then only the driver's own work on the way in"""
+    stop = threading.Event()
+
+    def frames():
+        while not stop.wait(0.05):
+            kernel.event('wlan')
+            kernel.event('wlan_to', 0.2)
+
+    kernel.wifi = True
+    kernel.event('wlan_to', 0.2)
+    ft = threading.Thread(target=frames, daemon=True)
+    ft.start()
+    world.update(screen=False)
+    ok = until(lambda: slept() >= 1, 4)
+    stop.set()
+    ft.join()
+    assert ok, 'constant frames keep it awake'
+    assert kernel.asked == [False], kernel.asked        # the count never came
+    assert until(lambda: said_('tries refused: wlan') and said_('without the wakeup count'), 1), log
+    # a quiet network: the count is set, the notifier's request breaks the
+    # sleep off, the next try goes without; the later sleeps at once
+    del kernel.asked[:]
+    n = slept()
+    assert until(lambda: slept() >= n + 3, 4), 'the driver\'s own work keeps it awake'
+    assert kernel.asked[:4] == [True, False, False, False], kernel.asked
+    assert said_("for the radio's own work"), log
+
+
+def race_held():
+    """a source that stays held (the count's read blocks): the daemon goes
+    on, says which one, warns, and sleeps once it is let go"""
+    m.WARN_AFTER = 1.0
+    kernel.event('eventpoll', 1e6)
+    world.update(screen=False)
+    assert until(lambda: said_('a wakeup source is held: eventpoll held'), 4), log
+    assert hook_runs[:2] == ['pre', 'post'], hook_runs
+    assert until(lambda: said_('WARNING: awake for'), 4), log
+    assert not slept() and not kernel.asked, 'slept with a source held that is not the radio'
+    kernel.held['eventpoll'] = 0
+    assert until(slept, 4), 'no sleep after it was let go'
+
+
+def race_key():
+    """the power key between the hooks and the sleep: no sleep"""
+    # in the hooks
+    on_hook['pre'] = lambda: kernel.event('gpio-keys')
+    world.update(screen=False)
+    assert until(lambda: 'post' in hook_runs, 3)
+    assert not slept() and not kernel.asked, 'slept over a key pressed in the hooks'
+    assert until(lambda: said_('no sleep after all: the power key (gpio-keys +1)'), 1), log
+    # on the way in, with the count: the kernel breaks off
+    on_hook.clear()
+    kernel.on_enter = lambda: threading.Timer(0.05, kernel.event, ('gpio-keys',)).start()
+    assert until(lambda: kernel.asked, 3)
+    time.sleep(0.25)
+    assert kernel.asked == [True] and not slept(), (kernel.asked, 'slept over a key on the way in')
+    # and without it, as with Wi-Fi on: the watch does
+    kernel.wifi = True
+    kernel.on_enter = lambda: None if kernel.saved is not None else threading.Timer(
+        0.05, kernel.event, ('gpio-keys',)).start()
+    assert until(lambda: False in kernel.asked, 3), kernel.asked
+    time.sleep(0.25)
+    assert kernel.asked[-1] is False and not slept(), 'slept over a key, without the count'
+    # no key: it sleeps
+    kernel.on_enter = lambda: None
+    assert until(slept, 3), 'no sleep after the key'
+
+
+def race_giveup():
+    """another source counts at each try: it gives up after TRIES, undoes the
+    hooks once, names the source, never goes without the count"""
+    kernel.on_write = lambda: kernel.event('s2mu005-fuel-gauge')
+    world.update(screen=False)
+    assert until(lambda: hook_runs.count('post') >= 2, 4), hook_runs
+    assert hook_runs[:4] == ['pre', 'post'] * 2, hook_runs
+    assert not slept() and not kernel.asked, 'slept although the count was refused'
+    assert until(lambda: said_('<4>no sleep (1 in a row): a wake event came in: s2mu005-fuel-gauge +1;'
+                               ' 6 tries refused: s2mu005-fuel-gauge +6'), 1), log
+    kernel.on_write = lambda: None
+    assert until(slept, 3), 'no sleep once it was quiet'
+
+
+RACES = dict(hook=race_hook, radio=race_radio, held=race_held, key=race_key, giveup=race_giveup)
+m.read, m.write, m.run_hooks = race_read, race_write, race_hooks
+failed = []
+for name in args.race or RACES:
+    kernel = Kernel()
+    m.WAKEUP_CLASS = kernel.dir
+    if hasattr(m, 'Attempt'):
+        m.Attempt.radio_breaks = False
+    m.WARN_AFTER = 180
+    world.update(screen=True, sleeps=[], soon=0)
+    for x in (log, hook_runs, on_hook):
+        x.clear()
+    m.running = True
+    th = threading.Thread(target=m.main, daemon=True)
+    th.start()
+    time.sleep(0.1)
+    try:
+        RACES[name]()
+        print(f'race {name}: ok')
+    except AssertionError as e:
+        print(f'race {name}: FAILED: {e}')
+        failed.append(name)
+    m.running = False
+    with kernel.lock:
+        kernel.held = dict.fromkeys(kernel.held, 0)
+    th.join(5)
+    assert not th.is_alive(), 'the daemon hangs'
+if failed or args.race is not None:
+    sys.exit(f'FAILED: {", ".join(failed)}' if failed else 0)
+m.read, m.write, m.run_hooks = _read, _write, _run_hooks
+m.WAKEUP_CLASS = d + '/wakeup'
+m.Attempt.radio_breaks = False
+world.update(screen=True, sleeps=[], armed=[])
+log.clear()
+m.running = True
 
 th = threading.Thread(target=m.main, daemon=True)
 th.start()
