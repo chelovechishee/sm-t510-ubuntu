@@ -1,0 +1,63 @@
+# t510-sleepd (t510-sleepd.service): system sleep as on a phone.
+#   T510_SLEEP              on, or off: the tablet then sleeps only when asked
+#                           (GNOME's own idle suspend stays off either way:
+#                           93-t510-sleep.gschema.override)
+#   T510_SLEEP_MODE         deep (default): the SoC's deep sleep (SICD), a
+#                           third of s2idle's drain (12-25: 23 and 62 mA);
+#                           a kernel without it (/sys/power/mem_sleep has no
+#                           "deep") sleeps in s2idle and the log says so once.
+#                           s2idle: suspend to idle, every kernel
+#   T510_SLEEP_OFF_DELAY    seconds with the screen off before the first sleep
+#   T510_SLEEP_RESUME_GRACE seconds awake after a wake nobody claims (the
+#                           power key, the RTC for another timer, unknown)
+#   T510_SLEEP_SSH_IDLE     an ssh connection with data within this many
+#                           seconds (of time awake) keeps the tablet awake
+#                           (0: ssh keeps nothing)
+#   T510_SLEEP_ON_AC        1: sleep on the charger and the PC's USB too
+#   T510_SLEEP_ALARM_GUARD  no sleep this many seconds before a Clocks alarm
+#   T510_SLEEP_ALARM_EARLY  the RTC wakes the tablet this long before it (at
+#                           least a13-alarm-wake's lead + 15 s)
+# (Clocks' alarms come from the plan of the user service a13-alarm-wake,
+# /run/user/UID/a13-alarm-wake.json, when it is installed; a running Clocks
+# timer or a player holds a session inhibitor itself)
+T510_SLEEP=on
+T510_SLEEP_MODE=deep
+T510_SLEEP_OFF_DELAY=15
+T510_SLEEP_RESUME_GRACE=8
+T510_SLEEP_SSH_IDLE=60
+T510_SLEEP_ON_AC=0
+T510_SLEEP_ALARM_GUARD=120
+T510_SLEEP_ALARM_EARLY=60
+# Wi-Fi stays connected over the sleep (the SCSC driver's own WoWLAN
+# settings); the WLBT core wakes the tablet for a frame the firmware hands
+# to the host (kernel #107 on; from #111 the kernel log says what it was).
+#   T510_SLEEP_WIFI_GRACE   seconds awake after a wake by Wi-Fi
+#   T510_SLEEP_WIFI_MC_GRACE seconds awake after a wake by a multicast or
+#                           broadcast frame, as the driver names it ("Received
+#                           IPv4 multicast to ..."): the kernel or a daemon
+#                           answers it at once, if at all
+#   After any wake, packets going on over Wi-Fi keep the tablet awake:
+#   T510_SLEEP_WIFI_BUSY_PKTS packets (both ways) within a second count as
+#                           going on; T510_SLEEP_WIFI_SETTLE s after the wake
+#                           do not count (the waking frame's answer and the
+#                           NTP exchange that every resume brings); each time
+#                           awake T510_SLEEP_WIFI_BUSY s more, up to
+#                           T510_SLEEP_WIFI_MAX s after the wake
+#   T510_SLEEP_WIFI_MAX     longest stay while packets keep coming
+#   T510_SLEEP_WIFI_RECONNECT Wi-Fi connected before the sleep, lost at the
+#                           wake: awake while it connects again, up to this
+#                           many s after the wake (then WIFI_BUSY more)
+#   T510_SLEEP_SHORT_GRACE  seconds awake after a cable plugged or pulled
+#   T510_SLEEP_SYNC_MIN     an RTC wake every N minutes (0: none): a safety
+#                           net for connections that died unseen
+#   T510_SLEEP_SYNC_HOLD    seconds awake for it
+T510_SLEEP_WIFI_GRACE=3
+T510_SLEEP_WIFI_MC_GRACE=1
+T510_SLEEP_WIFI_SETTLE=1
+T510_SLEEP_WIFI_BUSY=10
+T510_SLEEP_WIFI_BUSY_PKTS=3
+T510_SLEEP_WIFI_MAX=60
+T510_SLEEP_WIFI_RECONNECT=30
+T510_SLEEP_SHORT_GRACE=3
+T510_SLEEP_SYNC_MIN=30
+T510_SLEEP_SYNC_HOLD=15

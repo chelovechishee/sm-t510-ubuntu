@@ -78,8 +78,11 @@ idle-delay=180
 # The power key is the Shell's (the extension): a short press locks and
 # turns the screen off, a press on a dark screen lights it, a long one asks
 # to power off; logind leaves the key alone (t510-support). On battery the
-# tablet suspends after 5 minutes without a touch (2 after the screen went
-# off); on the charger it stays awake, as in Xfce.
+# tablet suspended after 5 minutes without a touch (2 after the screen went
+# off); t510-support's 93-t510-sleep.gschema.override turns that off from
+# its t510-sleepd on (system sleep 15 s after the screen goes off, and back
+# to sleep after a wake by Wi-Fi without lighting the screen). On the
+# charger it stays awake, as in Xfce.
 [org.gnome.settings-daemon.plugins.media-keys]
 power-static=['']
 

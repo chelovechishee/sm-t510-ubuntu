@@ -1,0 +1,12 @@
+# System sleep on the battery is t510-sleepd's (t510-sleepd.service, this
+# package): it puts the tablet to sleep 15 s after the screen goes off and
+# back to sleep after a wake by a Wi-Fi frame or the RTC, without lighting
+# the screen. GNOME's own idle suspend goes through logind, after which
+# gsd-power lights the screen at every resume and the tablet stays awake
+# for minutes: off here (90-t510-desktop.gschema.override of t510-desktop
+# had 'suspend' after 300 s; this file comes later and wins). On the
+# charger the tablet stays awake, as before. Only a default: a person who
+# turns Automatic Suspend on in Settings has both again (t510-sleepd says
+# so in its log).
+[org.gnome.settings-daemon.plugins.power]
+sleep-inactive-battery-type='nothing'

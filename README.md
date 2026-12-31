@@ -118,8 +118,11 @@ cursor keys.
 | short press | locks the tablet and turns the screen off; on a dark screen it lights it |
 | hold for a second | the power menu: Power Off, Restart, Log Out |
 
-On battery the tablet goes to sleep after 5 minutes without a touch, on the
-charger it stays awake; the screen goes off after 3 minutes.
+The screen goes off after 3 minutes without a touch. On battery the tablet
+goes to sleep 15 seconds after the screen went off (`t510-sleepd`), and back
+to sleep a few seconds after a wake by a Wi-Fi frame or a timer, with the
+screen left dark; the power key wakes it. On the charger it stays awake.
+Settings: `/etc/default/t510-sleepd`; what it did: `journalctl -u t510-sleepd`.
 
 **The lock screen.** Swipe up for the PIN pad (ABC for a password with
 letters). Notifications show there with their text; a tap opens one.
