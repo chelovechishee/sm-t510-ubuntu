@@ -51,7 +51,7 @@ What changed between versions: [CHANGELOG.md](CHANGELOG.md).
 | Touch | own STM FTS1BA90A driver, on-screen keyboard with word suggestions in Russian and English (the phone port's engine, `t510-words-ru`) |
 | Wi-Fi | Samsung SCSC (ported Samsung driver), 2.4 and 5 GHz, NetworkManager |
 | Sound | speakers: ABOX + 2×TFA9896, PipeWire, volume keys; both built-in microphones (stereo) and the headset jack with its buttons (COD3035 codec, own port) |
-| Power | CPU DVFS through ACPM, cpuidle (C2) on all 8 cores, temperatures and throttling; with the screen off the panel sleeps and stops being refreshed, asleep the touchscreen and an unused Bluetooth are off |
+| Power | CPU DVFS through ACPM, cpuidle (C2) on all 8 cores, temperatures and throttling; with the screen off the panel sleeps and stops being refreshed, asleep the touchscreen and an unused Bluetooth are off; deep sleep (the SoC's clocks down, the memory's bus slow) by `t510-sleepd` |
 | Battery | charge level (S2MU005), charging at stock currents by the kernel driver, set again for every cable (asleep too); a charging screen with the charge in per cent while the tablet is off |
 | USB | USB-C host and device by the S2MM005 controller: flash drives, keyboards, mice, network adapters, sound cards, webcams, phones; the USB network and console to a PC, or a USB disk for it (`t510-usb-disk`) |
 | Bluetooth | Samsung SCSC (ported Samsung service, own BlueZ driver), BlueZ with GNOME's Bluetooth settings: pairing, BLE, music from a phone to the speakers (A2DP; tried with an iPhone) |

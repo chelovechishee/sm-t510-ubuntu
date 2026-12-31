@@ -10,9 +10,9 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
-## 1.0.3~rc2 — no more freezes on the shared bus, the locked screen goes dark (build #120)
+## 1.0.3~rc2 — no more freezes on the shared bus, the locked screen goes dark, deep sleep (build #121)
 
-The kernel is new (build #120): it starts with the next restart, and the
+The kernel is new (build #121): it starts with the next restart, and the
 kernel before it stays in RECOVERY as the spare.
 
 ### Freezes
@@ -24,6 +24,32 @@ kernel before it stays in RECOVERY as the spare.
   0082), and the clocks of the ADC, which it reads too, stay on (0083).
   On the owner's tablet a development kernel froze within 5 seconds of
   such reads; with the two patches it did 24,605 of them in a minute.
+
+### Battery and sleep
+
+- Deep sleep: asleep, the tablet now takes the whole chip's clocks down, not
+  only the processor's cores, slows the memory's and the other buses and
+  stops the display controller and its link (patches 0084-0123). Measured on
+  the owner's tablet with development kernels, Wi-Fi and Bluetooth off: 10
+  hours at 22.7 mA, where the sleep of 1.0.2 took about 114 mA. With Wi-Fi
+  connected, 20 minutes at about 54 mA; no whole night has been measured so.
+- It goes to sleep 15 seconds after the screen went off, on battery, in place
+  of 5 minutes after the last touch, and by itself: the new service
+  `t510-sleepd` (t510-support). Wi-Fi stays connected; after a wake by a
+  message or a timer the tablet goes back to sleep within seconds and leaves
+  the screen dark. Sound, a Bluetooth headset playing, an app that asks for
+  it, an ssh connection in use and the charger keep it awake. The power key
+  lights the screen at once.
+- Settings: `/etc/default/t510-sleepd` (`T510_SLEEP=off`: it sleeps only when
+  asked; `T510_SLEEP_MODE=s2idle`: the lighter sleep); what it did:
+  `journalctl -u t510-sleepd`. Until the restart into the new kernel it uses
+  the lighter sleep.
+- A sleep waits for Bluetooth to finish turning off or on. Should one hang on
+  its way in or out, the watchdog restarts the tablet by itself within a
+  minute and a half: a development kernel without the two patches above hung
+  3 times in about 190 deep sleeps, the one with them not once in the first
+  270 of a test.
+- Clocks' alarms do not wake a sleeping tablet, as before.
 
 ### Lock screen
 
