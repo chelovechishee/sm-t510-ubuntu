@@ -10,7 +10,7 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
-## 1.0.3~rc1 — no more freezes on the shared bus, the locked screen goes dark (build #120)
+## 1.0.3~rc2 — no more freezes on the shared bus, the locked screen goes dark (build #120)
 
 The kernel is new (build #120): it starts with the next restart, and the
 kernel before it stays in RECOVERY as the spare.
@@ -35,6 +35,9 @@ kernel before it stays in RECOVERY as the spare.
   dark after 15 s, one that was used 45 s after the last touch or key at the
   latest, also while an app keeps the session awake; not during
   an alarm or face unlock.
+- The screen stays off when the power key is pressed with a finger on the
+  glass (a swipe not yet over, the hand that holds the tablet). It came on
+  again at once, by the finger's next move, and stayed lit for 40 s.
 
 ### Overview
 
