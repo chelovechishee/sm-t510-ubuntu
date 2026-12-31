@@ -263,10 +263,15 @@ def read(path):
 
 
 def write(path, text):
-    """Write a sysfs file: None, or the error's name."""
+    """Write a sysfs file: None, or the error's name. One write(2): a file
+    object writes what was refused once more when it is closed, and the
+    kernel then sleeps after all, unseen and without the wakeup count."""
     try:
-        with open(path, 'w') as f:
-            f.write(text)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o644)
+        try:
+            os.write(fd, text.encode())
+        finally:
+            os.close(fd)
         return None
     except OSError as e:
         return errno.errorcode.get(e.errno, str(e.errno))

@@ -11,6 +11,7 @@ into the sleep against a kernel that counts wake events (class Kernel).
 --race: only the cases of the way into the sleep, all or those named, each
 reported (an older daemon fails some of them).
 """
+import errno
 import argparse
 import importlib.machinery
 import importlib.util
@@ -158,6 +159,21 @@ os.set_blocking(r, False)
 km.fd = r
 os.write(w, ('6,4711,1234567,-;' + MLME + '\n SUBSYSTEM=platform\n').encode())
 assert km.lines() == [MLME] and km.lines() == []
+
+# ---- a refused write goes to the kernel once (a file object's close writes again) ----
+tries, os_write = [], os.write
+
+
+def refuse(fd, data):
+    if data != b'mem':
+        return os_write(fd, data)
+    tries.append(data)
+    raise OSError(errno.EBUSY, 'busy')
+
+
+os.write = refuse
+assert m.write(tempfile.mkdtemp() + '/state', 'mem') == 'EBUSY' and tries == [b'mem'], tries
+os.write = os_write
 
 # ---- the sleep's mode: s2idle, or deep where the kernel offers it ----
 ms = tempfile.mkdtemp()
