@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 091/123] misc: samsung: scsc: wake the system for WLBT
+ interrupts in sleep
+
+In system sleep the GIC passes only wake-up interrupts. A host wake-up
+from the Maxwell (wakeup status INT_MBOX_WIFI_CR4) then brought the SoC
+out of SICD but no CPU; the firmware failed (panic 0x2a02, watchdog)
+and Wi-Fi and Bluetooth stayed down until reboot. The vendor's SLEEP
+mode boots the AP for this wake-up source.
+
+Arm the mailbox and watchdog interrupts for wake-up while suspended.
+The wake_on_wlbt parameter turns it off.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/misc/samsung/scsc/platform_mif.c | 24 ++++++++++++++++++++++++
+ 1 file changed, 24 insertions(+)
+
+diff --git a/drivers/misc/samsung/scsc/platform_mif.c b/drivers/misc/samsung/scsc/platform_mif.c
+index 042df2594..be27b8d14 100755
+--- a/drivers/misc/samsung/scsc/platform_mif.c
++++ b/drivers/misc/samsung/scsc/platform_mif.c
+@@ -89,6 +89,16 @@ static bool enable_platform_mif_arm_reset = true;
+ module_param(enable_platform_mif_arm_reset, bool, S_IRUGO | S_IWUSR);
+ MODULE_PARM_DESC(enable_platform_mif_arm_reset, "Enables WIFIBT ARM cores reset");
+ 
++/*
++ * In system sleep the GIC passes only wake-up interrupts. Without this a host
++ * wake-up from the Maxwell (a frame for the host) brought the SoC out of
++ * sleep but no CPU, and the firmware failed while waiting. The vendor's
++ * SLEEP mode boots the AP on such a wake-up; here the interrupt does it.
++ */
++static bool wake_on_wlbt = true;
++module_param(wake_on_wlbt, bool, 0644);
++MODULE_PARM_DESC(wake_on_wlbt, "Wake the system for the WLBT mailbox and watchdog interrupts");
++
+ struct platform_mif {
+ 	struct scsc_mif_abs    interface;
+ 	struct scsc_mbox_s     *mbox;
+@@ -106,6 +116,8 @@ struct platform_mif {
+ 	struct {
+ 		u32 irq_bit_mask;
+ 	} mif_preserve;
++	/* the MBOX and WDOG interrupts were armed for wake-up in suspend */
++	bool wake_armed;
+ 
+ 	/* register MBOX memory space */
+ 	size_t        reg_start;
+@@ -1539,6 +1551,12 @@ int platform_mif_suspend(struct scsc_mif_abs *interface)
+ 	 */
+ 	platform_mif_reg_save(platform);
+ 
++	if (!r && wake_on_wlbt) {
++		enable_irq_wake(platform->wlbt_irq[PLATFORM_MIF_MBOX].irq_num);
++		enable_irq_wake(platform->wlbt_irq[PLATFORM_MIF_WDOG].irq_num);
++		platform->wake_armed = true;
++	}
++
+ 	return r;
+ }
+ 
+@@ -1547,6 +1565,12 @@ void platform_mif_resume(struct scsc_mif_abs *interface)
+ 	struct platform_mif *platform = platform_mif_from_mif_abs(interface);
+ 	s32 ret;
+ 
++	if (platform->wake_armed) {
++		disable_irq_wake(platform->wlbt_irq[PLATFORM_MIF_WDOG].irq_num);
++		disable_irq_wake(platform->wlbt_irq[PLATFORM_MIF_MBOX].irq_num);
++		platform->wake_armed = false;
++	}
++
+ 	/* Restore the MIF registers.
+ 	 * This must be done first as the resume_handler may use the MIF.
+ 	 */
+-- 
+2.53.0
+

@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 121/123] drm/tiny: exynos7885-decon: keep the DSIM setup over
+ a failed start
+
+The DSIM's registers were saved at each sleep. If the link did not come
+back from one (its PLL not stable, say), the next sleep saved the
+half-written registers over the good ones, and the display was lost until a
+restart. They are the bootloader's and nothing changes them at run time, so
+save them once: every later sleep is then a fresh try to start the link.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/gpu/drm/tiny/exynos7885-decon.c | 21 ++++++++++++++++++---
+ 1 file changed, 18 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/tiny/exynos7885-decon.c b/drivers/gpu/drm/tiny/exynos7885-decon.c
+index d181a1d33..8ddd34244 100644
+--- a/drivers/gpu/drm/tiny/exynos7885-decon.c
++++ b/drivers/gpu/drm/tiny/exynos7885-decon.c
+@@ -180,6 +180,7 @@ struct decon7885 {
+ 	struct regmap *phy_iso;
+ 	unsigned int phy_iso_reg;
+ 	struct dsim_saved dsim_saved;
++	bool dsim_saved_valid;
+ 	bool sleep_decon_off;
+ 	bool sleep_dsim_off;
+ 
+@@ -495,12 +496,17 @@ static int dsim_sw_reset(struct decon7885 *decon)
+ 				  !(val & DSIM_SWRST_RESET), 10, 10000);
+ }
+ 
+-/* DECON is stopped: the lanes go to LP-11, then the clocks and the PHY off */
+-static void dsim_stop(struct decon7885 *decon)
++/*
++ * The bootloader's setup, which nothing changes at run time. Read once, before
++ * the first stop: after a start that failed the registers hold only a part.
++ */
++static void dsim_save(struct decon7885 *decon)
+ {
+ 	struct dsim_saved *s = &decon->dsim_saved;
+ 	unsigned int i;
+-	u32 val;
++
++	if (decon->dsim_saved_valid)
++		return;
+ 
+ 	s->clk_ctrl = readl(decon->dsim + DSIM_CLK_CTRL);
+ 	s->config = readl(decon->dsim + DSIM_CONFIG);
+@@ -509,6 +515,15 @@ static void dsim_stop(struct decon7885 *decon)
+ 		s->phy[i] = readl(decon->dsim + dsim_phy_regs[i]);
+ 	for (i = 0; i < ARRAY_SIZE(dsim_link_regs); i++)
+ 		s->link[i] = readl(decon->dsim + dsim_link_regs[i]);
++	decon->dsim_saved_valid = true;
++}
++
++/* DECON is stopped: the lanes go to LP-11, then the clocks and the PHY off */
++static void dsim_stop(struct decon7885 *decon)
++{
++	u32 val;
++
++	dsim_save(decon);
+ 
+ 	dsim_update(decon, DSIM_CLK_CTRL, DSIM_CLK_CTRL_HSCLK, 0);
+ 	if (readl_poll_timeout(decon->dsim + DSIM_LINK_STATUS2, val,
+-- 
+2.53.0
+

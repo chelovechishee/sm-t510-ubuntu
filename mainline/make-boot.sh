@@ -21,7 +21,9 @@ SRC=${1:-$M/initramfs-phase0}
 # FB_MARK=1: the shim paints a green bar when it gets control (bring-up)
 # t510.boot=normal: the shim makes it t510.boot=charge when S-Boot started
 # the kernel in its charging mode (initramfs/init: the charging screen)
-BASE="clk_ignore_unused pd_ignore_unused printk.devkmsg=on fbcon=font:TER16x32 panic=${PANIC:-10} t510.boot=normal"
+# mem_sleep_default=s2idle: deep sleep (SICD, README "System sleep") only
+# when asked for, as t510-sleepd does for each of its sleeps
+BASE="clk_ignore_unused pd_ignore_unused mem_sleep_default=s2idle printk.devkmsg=on fbcon=font:TER16x32 panic=${PANIC:-10} t510.boot=normal"
 if [ "${SPLASH:-0}" = 1 ]; then
 	CMDLINE="console=tty0 quiet loglevel=3 splash vt.global_cursor_default=0 $BASE"
 else

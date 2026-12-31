@@ -519,6 +519,286 @@ consumer — ACPM domains (`mif`, `int`, `aud`, `disp`…), the ABOX clocks (the
 driver runs the DSP around the clk API), bus gates of unused UART/SPI/I2C/USI.
 `pd_ignore_unused` changes nothing — there are no genpd domains.
 
+## System sleep (s2idle and deep)
+
+EL3 speaks PSCI 0.1 from the DT, without `SYSTEM_SUSPEND`, so mainline only
+offers s2idle: every core in C2, the SoC running (clocks, PLLs, buses, DRAM
+interface). With the screen off and patches 0079–0081 a night cost ~115 mA
+(70 → 33 % in 19.3 h). Samsung's 4.4 kernel takes the SoC down itself
+(`exynos-pm.c`, `exynos-powermode.c`, `cal-if/exynos7885/pmucal_system_*`):
+it programs the PMU's central sequencer for a system mode, offlines the
+other CPUs and calls `CPU_SUSPEND` with a vendor power state (`id << 0 |
+affinity << 24`: `0x1` SICD, `0x01000000` cluster, `0x03000000` SLEEP).
+Its suspend uses SLEEP (power domains, logic and the PMIC's rails down, ~290
+CMU registers saved and restored, every block re-initialised); its cpuidle
+uses SICD (System Idle Clock Down: domains and logic keep power and state,
+the APM takes the memory interface down, DRAM in self-refresh).
+
+The patches' numbers below are those of the series; the builds up to #119 were
+test kernels, never published. Patches 0084–0093 offer `deep` in `/sys/power/mem_sleep` with SICD
+(`drivers/soc/samsung/exynos7885-sleep.c`): an offline core is now powered
+down (its `CONFIGURATION` cleared in a hotplug DYING state), the boot CPU
+writes the SICD settings (SYS_PWR `0x1000`–`0x1418`, APM `0x8084`–`0x80c8`,
+bus and wake-up options), masks the PMU's IDLE_IP inputs (downstream drivers
+report "idle" there, ours do not) but the APM's DVFS one (IDLE_IP3 bit 0),
+arms the TOP and MIF sequencers (`0x200`/`0x240` bit 16 = 0) and calls
+`CPU_SUSPEND(0x1)`; a call that returns is an early wake-up (an interrupt
+was pending). The external wake-up mask is now written (`0x648`, gpa0 bits
+0–7, gpa1 8–15, gpa2 16–23), and the ACPM device shows how often the APM
+took the MIF down: `/sys/bus/platform/devices/firmware:power-management/mifdn_count` (framework
+header + `0x64`). s2idle stays the default (`mem_sleep_default=s2idle` in
+`make-boot.sh`); `echo deep > /sys/power/mem_sleep` tries the other one until
+the next boot. `exynos_pmu.sicd=0` sleeps in C2 only (other CPUs off, tick
+stopped); `exynos_pmu.lpm_init=1` applies at the next sleep the PMU part of
+downstream's one-time low-power setup (`pmucal_lpm_init`) where S-Boot left
+it different; the boot log lists those registers (`exynos7885-sleep:`), each
+sleep logs `WAKEUP_STAT`, the pending alive EINTs and, after an early
+wake-up, the pending GIC interrupts. SLEEP itself would need a cold start
+of the display and every other block after each night: not done.
+
+The first test (build #105) came back from `CPU_SUSPEND(0x1)` at once with
+`WAKEUP_STAT` 0 and no MIF down. `cpu_suspend()` reports a finisher that
+returns 0 (the monitor returning to its caller) as `-EOPNOTSUPP`, the same
+value as PSCI `NOT_SUPPORTED`, so 0089 logs the monitor's own answer, the
+time the call took and the PMU status of the cores, cluster sequencers
+(`0x2484 + 0x20 * Aff1`) and central/MIF/APM sequencers (`0x204`, `0x244`,
+`0x8004`). Downstream's system modes also always ran with the A73 pair and
+the second A53 pair powered down: its CPU_DYING arms the cluster's power
+down when the cluster's last CPU leaves, before that CPU's `CPU_OFF`. 0088
+does that while system sleep offlines the CPUs (`cpuhp_tasks_frozen`; the
+boot cluster never empties) and keeps the cluster on again when a CPU comes
+back; `exynos_pmu.cluster_off=0` turns it off, `exynos_pmu.psci_state=`
+replaces the power state of the system mode for tests. The GIC lines
+pending after that early wake-up were DECON's (SPI 113/114, 114 is our
+frame start), DSIM's (125) and the TEE's notification (223): none enabled
+in system sleep.
+
+The second test (build #106) slept in SICD for 510 s (monitor 0, resumed
+through `cpu_resume`, the non-boot clusters down) but did not wake for the
+RTC alarm, missed the first power-key press, and Wi-Fi and Bluetooth were
+dead after it. `WAKEUP_STAT` held bit 31 (not named downstream) and
+`WAKEUP_STAT2` bit 10, `INT_MBOX_WIFI_CR4`: the WLBT firmware asked for the
+host (a multicast SSDP frame, seconds into sleep), the PMU brought the SoC
+out of SICD, but no CPU came up (the GIC passes only wake-up interrupts in
+system sleep), and the firmware failed (panic `0x2a02`, its watchdog).
+No EINT bit, though the power key was pressed twice. Downstream switches
+the alive banks' EINT filters to analog for system sleep and back to
+digital on resume: 0090 does so. 0091 arms the WLBT mailbox and watchdog
+interrupts for wake-up in suspend (downstream's SLEEP boots the AP for
+this source; `scsc_platform_mif.wake_on_wlbt=0` turns it off). Android
+puts the Wi-Fi firmware in its host suspend mode (`SETSUSPENDMODE 1`,
+packet filters for a sleeping host) when the screen goes off; nothing did
+on Linux, so 0092 does it from a PM notifier for each system sleep
+(`scsc_wlan.sleep_host_suspend=0` turns it off). The MIF down count stayed
+0: 0093 logs PMU `CONNECT_REQ_STATUS` (`0xd4`, the masters' TCXO, power
+and MIF requests, which downstream logs when the MIF stays up) before and
+after each sleep, with `WIFI_CTRL_NS` and `WIFI_STAT`. The S2MPU08's
+interrupt count (`gpa2-0`, `rtc-alarm0`) stayed 0 after resume: whether
+its RTC alarm interrupt works at all is still to be checked awake.
+
+The third test (build #107) woke for the RTC alarm awake and from SICD
+(`WAKEUP_STAT` bit 0, EINT `gpa2` bit 0: the PMIC), and for the WLBT 15 s
+into sleep with Wi-Fi and Bluetooth alive after it (an
+`MLME_RECEIVED_FRAME_IND`, `0x230d`, carrying a DHCP frame). Two findings.
+The RTC read lagged the system clock by the time since the previous read,
+so `rtcwake -s 120` set its alarm 111 s too early: the S2MPU08 fills its
+read buffer some time after RUDR (downstream waits 1 ms after every
+update-register write) and the driver read at once, getting the previous
+read's time; 0094 waits. `CONNECT_REQ_STATUS` held bit 3 before every
+sleep, with Wi-Fi off too, and the MIF down count stayed 0; ABOX entered
+sleep with `SYSPOWER_CTRL` 1 (the DSP's DRAM request): `abox_enable()`
+sets it while it boots the DSP and downstream drops it when ABOX
+runtime-suspends, which it never does here. 0095 drops it for system sleep
+(`snd_soc_abox.sleep_dram_release=0` keeps it), 0096 logs CP, GNSS and the
+ABOX core state next to the connect requests, 0097 logs whether the Wi-Fi
+firmware took the host suspend mode.
+
+The fourth test (build #108), with the RTC alarm really two minutes away
+for the first time, did not come back at all: no RTC wake, no key, a
+forced restart; also with 0095 switched off. The sleeps of #107 had ended
+after 8 and 15 s through armed sources (the PMIC EINT, the WLBT mailbox).
+System sleep entered SICD with SICD's own wake-up masks, made for idle:
+they let nearly every source wake the PMU (USB PHY, timers, MMC, the APM,
+WLBT activity), while in system sleep the GIC passes only the wake-up
+interrupts, so such a source took the SoC out of SICD with no CPU to come
+up, as seen in #106. 0098 writes the masks of downstream's suspend
+(SLEEP: EINTs, modem, GNSS and WLBT mailboxes and resets) and logs them at
+each sleep (`exynos_pmu.idle_masks=1` brings back the idle ones,
+`exynos_pmu.log_masters=0` drops 0096's reads), 0099 can keep the digital
+EINT filter (`pinctrl_exynos.eint_analog=0`), and 0100 leaves the DSP's
+DRAM request in place by default (`snd_soc_abox.sleep_dram_release=1`
+drops it): a MIF power-down still lacks downstream's PMU settings
+(`exynos_pmu.lpm_init`) and the DSP's own suspend.
+
+The fifth test (build #109) hung the same way, with the radios blocked
+too. A bisection over the runtime switches, radios blocked, found it: with
+`exynos_pmu.log_masters=0` every 120 s sleep came back on the RTC alarm
+(SICD or not, analog filter, WLBT wake and host suspend on, cluster power
+down on), and switching only it on hung the next one. So the earlier
+"no wake" was a resume hanging in 0096's reads, not a missing wake-up.
+The likely culprit is the modem's `CP_CTRL_NS` and `CP_STAT`: the tablet
+has no modem and downstream reads them through the secure monitor on parts
+with one. 0101 drops them and leaves the line (GNSS, ABOX core) off.
+
+The sixth test (build #110) slept its full 120 s with the radios off and
+with Wi-Fi on (on USB); on battery a 600 s sleep ended after 10 s on a
+WLBT wake: an `MLME_RECEIVED_FRAME_IND` (`0x230d`) carrying an IPv4
+frame that was not DHCP. In the host suspend mode the firmware still opts
+in the multicast groups the interface is in (all-hosts 224.0.0.1 with the
+router's IGMP queries, all-nodes ff02::1 with its router advertisements);
+mDNS has its own filter. 0102 logs what such a frame is (protocol, ports,
+the group), 0103 leaves the groups out for a system sleep
+(`scsc_wlan.sleep_mc_groups=1` keeps them). `mifdn_count` stayed 0: the
+DSP keeps running and its DRAM request on. 0104 can suspend it as
+downstream does before its domain goes down (`ABOX_SUSPEND`, the core in
+WFI, the request dropped; `ABOX_RESUME` and its settings again at resume),
+`snd_soc_abox.sleep_dsp_suspend=1`, off by default; together with
+`exynos_pmu.lpm_init=1` that is the test for a MIF power-down.
+
+The seventh test (build #111, on battery, Wi-Fi on, sleeps looped to one
+alarm) woke nine times in eight minutes, each time through the WLBT
+mailbox for an IGMPv3 membership report of another host (to 224.0.0.22,
+0102's line), although the groups were off (0103) and such a frame should
+fall under the "all broadcast and multicast" filter; the firmware's IGMP
+offload is the likely path. 0105 adds a filter that drops IGMP for a
+system sleep and turns the offload off for it
+(`scsc_wlan.sleep_igmp_offload=1` keeps it). The tenth sleep never came
+back and nothing of its entry was in the journal; the ramoops record
+held only errors, as the console log level (4) applies to the ramoops
+console too. 0106 prints one line right before `cpu_suspend()`; with
+`printk.console_suspend=0` and `printk.ignore_loglevel=1` every line up to
+it lands in the ramoops console, which survived the forced reset.
+
+That last claim was wrong. Build #112 slept a night in deep sleep (rtcwake
+loop, 13.8 h, Wi-Fi associated all night) and then hung in an ordinary
+s2idle sleep, and every ramoops record turned out to come from a boot of
+about 3 s: Power + Volume Down is a reset that S-Boot answers with its
+charging mode, the shim makes that `t510.boot=charge`, `t510-charger` sees
+the power key still held and restarts, and nothing of the hung boot
+survives in RAM. The night's drain (2.4-2.5 %/h, the same with and without
+WLBT wake-ups) is no fair comparison with the s2idle nights (1.9 %/h): a
+sleep through logind takes Wi-Fi and Bluetooth down first
+(NetworkManager, the `t510-bluetooth` hook), so WLBT was off all through
+those, and on all through the rtcwake one. The hung sleep began as one
+from 19 Dec that had been given up: the hook's `bluetoothctl power off`
+returns before the HCI core calls the driver's close, and close, which
+stops the BT service and (with Wi-Fi already down) the whole WLBT core,
+was still running when the sleep began; the journal ends 80 ms later,
+with the stop's confirmation still missing.
+
+Build #113 (0107-0113): a sleep waits, up to 10 s, for a Bluetooth power
+change on its way (0110); the WLAN notifier holds WLAN's start/stop mutex
+for its requests and logs their time (0111); no VT switch at a sleep even
+with `printk.console_suspend=0`, which lit the screen up at each sleep
+(0107; `exynos_pmu.vt_switch=1` gives it back). The sleep guard (0108,
+0109) turns a sleep that hangs on its way down or back into a panic
+whose log ramoops keeps: past `exynos_pmu.sleep_guard` seconds (60, 0 for
+off) from the first PM notifier to the platform's last step before the
+sleep, or from its first step after the sleep to the last notifier, it
+logs the sleeping task's stack, the tasks in D state and the CPUs'
+backtraces and panics, and `panic=10` restarts with a warm reset; the
+watchdog, reset enabled, runs over the same steps with 20 s more for a
+hang with interrupts off. The fuel gauge logs RSOC (1/16384 of full) at
+each suspend and resume, and at resume the drop and the average current
+over the sleep (0112, `rsoc_raw` in its device directory); the CPU
+clusters sleep at their lowest levels (0113, `opp-suspend`).
+
+Where the ~110 mA of either sleep go is not measured yet, only narrowed
+down. Awake with the screen off the tablet takes ~127 mA, so a sleep saves
+no more than 15-20: the rest is hardware that stays on. Two things stand
+out. The rails of the memory interface (buck1, 743.75 mV) and of the buses
+(buck4, 793.75 mV) never move, at the levels the firmware's table has for
+the top rates (MIF 1794 or 1539 MHz, INT 533), as nothing here scales
+them; Samsung's kernel suspends them at 420 and 107 MHz. And DECON and the
+DSI link go on sending 60 frames a second to the sleeping panel.
+
+Build #114 (0114-0117) has a switch for each, all off by default, so the
+kernel sleeps as #113 does until one is set. They act in s2idle and in
+deep, only for the sleep itself:
+
+- `clk_acpm.sleep_rates` (0114), bits: 1 MIF 420 MHz, 2 INT 107 (only
+  with MIF), 4 DISP 167, 8 FSYS 100, 16 CAM 650, the rates of Samsung's
+  devfreq in suspend. The firmware picks the voltages; the log has both
+  rails before, in and after the sleep, which shows whether it followed.
+- `exynos7885_decon.sleep_stop` (0115, 0116): 1 stops DECON, 2 also the
+  DSI link, its PLL and the D-PHY. The panel keeps its supplies and setup.
+  How it takes a dead link in sleep mode is untested: if the screen stays
+  black after a wake-up, a restart sets it up again.
+- `exynos_pmu.sleep_domains` (0117), bits: 1 MFCMSCL, 2 CAM and ISP off,
+  their clock controllers saved and restored. Not DISPAUD (audio DSP,
+  display), G3D (the APM sets its PLL up) or FSYS (eMMC).
+
+The PMIC's rails were left alone: in SICD and s2idle the PMU keeps the
+PMIC in its normal mode, as Samsung's kernel does in SICD.
+
+Build #115 (0118, 0119) repairs two of these switches; all stay off by
+default.
+
+`snd_soc_abox.sleep_dsp_suspend` (0104) got no answer from the DSP on the
+tablet: `DSP did not suspend (-5, status 00000001)`. Once the last stream
+has closed the driver sets the audio PLL, the parent of the DSP's clock, to
+rate 0, and 0104 sent its message without raising it, where Samsung's
+kernel raises it first. 0118 does that, and follows the firmware (read from
+its code): it acknowledges the message in its idle loop, before it flushes
+its caches and enters WFI, and stops its four timers, which only the host
+starts again. So the DRAM request goes only once the core stays in WFI, and
+the resume starts the timers before `ABOX_RESUME`. With a stream open the
+DSP is left running. The log has each step (`samsung-abox ...: sleep: ...`).
+
+"Rate 0" is itself an accident, left as it is here: `pll_aud_rate_table` in
+`clk-exynos7885.c` has no empty last entry (nor has `pll_usb_rate_table`),
+so the clock driver reads on into the next object and programs what it finds
+there (P = 0). Samsung's kernel puts the PLL into bypass (26 MHz) instead. An
+empty entry alone would keep the PLL running when idle; it needs the bypass
+too.
+
+`clk_acpm.sleep_rates` (0114) set fixed rates on resume. The firmware's
+table names the boot rates (its `MINMAX` records: MIF 1794 MHz on every chip
+version, never 1539; INT 533, DISP 267 or 333, FSYS 267, CAM 690), and 0119
+reads the level each domain really stands at from its PLL, muxes and
+dividers, the way Samsung's kernel does, and sets that one again. The log
+shows the levels before, in and after the sleep. A domain at no level of the
+table is left alone; bit 8 (add 256) lowers it all the same and takes the
+table's boot rate for the way back.
+
+Measured with #115 on battery: s2idle 113.5 mA over 11.9 h; SICD with
+`clk_acpm.sleep_rates=31` and `exynos7885_decon.sleep_stop=2` 22.7 mA over
+10.0 h (SICD without them 107.6). In s2idle runs of a few minutes the rates
+and the display took 30 to 40 mA off each, `sleep_domains` nothing. The
+picture, touch, Wi-Fi and sound were fine after these sleeps.
+`sleep_dsp_suspend` still breaks the sound until a restart.
+
+Build #116 (0120-0123) has these two on by default, in s2idle and in deep;
+writing 0 to either in `/sys/module/*/parameters/` gives the old sleep back.
+s2idle stays the default, the other switches stay off. Made safe for daily
+use first:
+
+- 0120: a request to the APM without an answer no longer leaves a domain low
+  for good. The clock registers decide whether a rate is back; what is still
+  low is raised again in the normal resume phase and after the next sleep.
+  INT goes down only when the registers show MIF down.
+- 0121: the DSIM setup is saved once, not at each sleep, so a link that did
+  not start does not lose it and the next sleep starts it afresh.
+- 0122: a sleep waits for a screen that is just going on or off, whose
+  worker the freezer does not stop, before the link goes down.
+
+With #116 and `t510-sleepd` (docs/userspace.md) the tablet slept in SICD many
+times a day, Wi-Fi connected, and hung three times in about 190 sleeps: the
+journal ends at "PM: suspend entry (deep)", then the watchdog restarts the
+tablet. Patches 0082 and 0083 (the firmware does the transfers on SPEEDY, the
+ADC's clocks stay on) came with 1.0.3 for freezes awake and in s2idle, and
+both apply here: the driver of `clk_acpm.sleep_rates` reads the PMIC's rails
+right after it asked the firmware for other rates, in every sleep, and the
+ADC driver gated its clock in every sleep. Build #119 is #116 with the two.
+A run of 400 deep sleeps on it, Bluetooth turned off before every other one,
+was clean for its first 270 when this was written. That the two are the cause
+of the three hangs fits, but is not shown.
+
+Build #121 is the one of the release: the source of #119 and
+`CONFIG_UNIX_DIAG`. The kernel's own default stays s2idle, for a sleep that
+somebody else asks for (logind); `t510-sleepd` sets `deep` for each of its own
+sleeps and puts the default back after it.
+
 ## Wi-Fi: SCSC (Maxwell WLBT) and the scsc_wlan driver
 
 **Works**: `wlan0` comes up at boot and NetworkManager connects by itself

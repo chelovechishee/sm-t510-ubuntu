@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 39/81] power: supply: s2m-charger: OTG VBUS regulator for a CC
- controller
+Subject: [PATCH 039/123] power: supply: s2m-charger: OTG VBUS regulator for a
+ CC controller
 
 Boards without a MUIC node (Galaxy Tab A 10.1 2019) have the USB-C port
 behind a separate CC controller, so nothing turned on the OTG boost. An

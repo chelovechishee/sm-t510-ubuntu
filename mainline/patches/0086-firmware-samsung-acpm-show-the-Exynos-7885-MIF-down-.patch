@@ -1,0 +1,99 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 086/123] firmware: samsung: acpm: show the Exynos 7885 MIF
+ down count
+
+The Exynos 7885 ACPM framework header counts how often the APM took the
+memory interface down (DRAM in self-refresh, MIF clocks stopped), which
+only happens in the SoC's system power modes. Show it read-only as
+mifdn_count on the ACPM device, so that a suspend can be checked for
+having reached one without debugfs.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/firmware/samsung/exynos-acpm.c | 35 ++++++++++++++++++++++++++
+ 1 file changed, 35 insertions(+)
+
+diff --git a/drivers/firmware/samsung/exynos-acpm.c b/drivers/firmware/samsung/exynos-acpm.c
+index 5d16edbd1..35753e4c6 100644
+--- a/drivers/firmware/samsung/exynos-acpm.c
++++ b/drivers/firmware/samsung/exynos-acpm.c
+@@ -60,6 +60,8 @@
+ #define ACPM_PLUGIN_STAY_ATTACHED	36
+ #define ACPM_PLUGIN_FW_NAME		40
+ #define ACPM_PLUGIN_FW_NAME_MAX		64
++/* framework header, Exynos 7885: times the APM took the MIF block down */
++#define ACPM_FW_MIFDN_COUNT		0x64
+ #define ACPM_PROTOCOL_PLUGIN_ID		GENMASK(28, 26)
+ #define ACPM_PROTOCOL_DP_ATTACH		BIT(25)
+ 
+@@ -208,12 +210,14 @@ struct acpm_info {
+  * @plugin_chan:	channel of the framework to attach dynamic plugins on, or
+  *			0 when the firmware has none to attach.
+  * @pmic_chan:	channel for the registers of a PMIC on the SPEEDY bus, or 0.
++ * @mifdn_count:	the framework header has the MIF down counter.
+  */
+ struct acpm_match_data {
+ 	loff_t initdata_base;
+ 	const char *acpm_clk_dev_name;
+ 	unsigned int plugin_chan;
+ 	unsigned int pmic_chan;
++	bool mifdn_count;
+ };
+ 
+ #define client_to_acpm_chan(c) container_of(c, struct acpm_chan, cl)
+@@ -835,6 +839,30 @@ static int acpm_attach_plugins(struct acpm_info *acpm, unsigned int chan)
+ 	return 0;
+ }
+ 
++/*
++ * How often the APM powered the memory interface down (DRAM in self-refresh,
++ * MIF clocks off): it only does in the SoC's system power modes, so the
++ * counter tells whether a suspend reached one.
++ */
++static ssize_t mifdn_count_show(struct device *dev,
++				struct device_attribute *attr, char *buf)
++{
++	struct acpm_info *acpm = dev_get_drvdata(dev);
++	void __iomem *initdata = (void __iomem *)acpm->shmem;
++
++	return sysfs_emit(buf, "%u\n", readl(initdata + ACPM_FW_MIFDN_COUNT));
++}
++static DEVICE_ATTR_RO(mifdn_count);
++
++static struct attribute *acpm_mifdn_attrs[] = {
++	&dev_attr_mifdn_count.attr,
++	NULL
++};
++
++static const struct attribute_group acpm_mifdn_group = {
++	.attrs = acpm_mifdn_attrs,
++};
++
+ static void acpm_pmic_bus_release(void *data)
+ {
+ 	exynos_speedy_hand_over(NULL, 0);
+@@ -904,6 +932,12 @@ static int acpm_probe(struct platform_device *pdev)
+ 			return ret;
+ 	}
+ 
++	if (match_data->mifdn_count) {
++		ret = devm_device_add_group(dev, &acpm_mifdn_group);
++		if (ret)
++			dev_warn(dev, "no mifdn_count: %d\n", ret);
++	}
++
+ 	acpm_clk_pdev = platform_device_register_data(dev,
+ 						match_data->acpm_clk_dev_name,
+ 						PLATFORM_DEVID_NONE, NULL, 0);
+@@ -1048,6 +1082,7 @@ static const struct acpm_match_data acpm_exynos7885 = {
+ 	.acpm_clk_dev_name = "exynos7885-acpm-clk",
+ 	.plugin_chan = 4,
+ 	.pmic_chan = 2,
++	.mifdn_count = true,
+ };
+ 
+ static const struct of_device_id acpm_match[] = {
+-- 
+2.53.0
+

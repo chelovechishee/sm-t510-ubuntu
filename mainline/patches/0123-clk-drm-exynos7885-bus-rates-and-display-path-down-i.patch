@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 123/123] clk, drm: exynos7885: bus rates and display path down
+ in sleep by default
+
+Measured on the tablet with both switches (clk_acpm.sleep_rates=31 and
+exynos7885_decon.sleep_stop=2): 22.7 mA over a sleep of 10 h in SICD, where
+SICD alone took 107.6 mA; s2idle without them takes 113.5 mA. In short s2idle
+runs each took 30 to 40 mA off. The picture, touch, Wi-Fi and sound were fine
+after every such sleep.
+
+So make them the default. Both can still be set at run time, and 0 gives the
+old behaviour. mem_sleep, sleep_domains, sleep_dsp_suspend and lpm_init keep
+their defaults.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/clk/samsung/clk-acpm.c          |  4 ++--
+ drivers/gpu/drm/tiny/exynos7885-decon.c | 10 +++++-----
+ 2 files changed, 7 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/clk/samsung/clk-acpm.c b/drivers/clk/samsung/clk-acpm.c
+index ea8cf5044..43ab4ef11 100644
+--- a/drivers/clk/samsung/clk-acpm.c
++++ b/drivers/clk/samsung/clk-acpm.c
+@@ -269,9 +269,9 @@ static const struct acpm_clk_driver_data acpm_clk_exynos7885 = {
+ /* take the table's boot rate for a domain whose level is not recognised */
+ #define ACPM_CLK_SLEEP_FORCE	BIT(8)
+ 
+-static uint sleep_rates;
++static uint sleep_rates = 31;
+ module_param(sleep_rates, uint, 0644);
+-MODULE_PARM_DESC(sleep_rates, "Exynos 7885: lower bus domains in system sleep, bits 0 MIF, 1 INT (needs MIF), 2 DISP, 3 FSYS, 4 CAM, 8 also those at an unknown level (default 0: none)");
++MODULE_PARM_DESC(sleep_rates, "Exynos 7885: lower bus domains in system sleep, bits 0 MIF, 1 INT (needs MIF), 2 DISP, 3 FSYS, 4 CAM, 8 also those at an unknown level (default 31: all five; 0: none)");
+ 
+ static unsigned long acpm_clk_recalc_rate(struct clk_hw *hw,
+ 					  unsigned long parent_rate)
+diff --git a/drivers/gpu/drm/tiny/exynos7885-decon.c b/drivers/gpu/drm/tiny/exynos7885-decon.c
+index 9fa038ef3..78fe72ea6 100644
+--- a/drivers/gpu/drm/tiny/exynos7885-decon.c
++++ b/drivers/gpu/drm/tiny/exynos7885-decon.c
+@@ -19,9 +19,9 @@
+  * go on as before, which keeps the panel's command path (packets sent in
+  * blanking, see gta3xl_bl) working.
+  *
+- * They go on in system sleep too, 60 frames a second to a sleeping panel.
+- * sleep_stop (off by default, for tests) stops them there: DECON at a frame
+- * boundary, and with sleep_stop=2 also the DSIM link, its PLL and its D-PHY.
++ * In system sleep that would be 60 frames a second to a sleeping panel, so
++ * they stop there: DECON at a frame boundary, then the DSIM link, its PLL and
++ * its D-PHY (sleep_stop=1 stops DECON only, 0 nothing).
+  * All drivers' suspend callbacks have run by then, the one that puts the
+  * panel to sleep among them, and it comes back before their resume
+  * callbacks. The panel keeps its supplies, reset line and setup, so nothing
+@@ -127,9 +127,9 @@ static bool stop_dma = true;
+ module_param(stop_dma, bool, 0644);
+ MODULE_PARM_DESC(stop_dma, "Show a colour instead of reading the framebuffer while the display is off (default: on)");
+ 
+-static uint sleep_stop;
++static uint sleep_stop = 2;
+ module_param(sleep_stop, uint, 0644);
+-MODULE_PARM_DESC(sleep_stop, "In system sleep stop: 0 nothing (default), 1 DECON, 2 DECON, the DSIM link and its D-PHY");
++MODULE_PARM_DESC(sleep_stop, "In system sleep stop: 0 nothing, 1 DECON, 2 DECON, the DSIM link and its D-PHY (default)");
+ 
+ /*
+  * The DSIM registers the bootloader set, in the order they are written back:
+-- 
+2.53.0
+

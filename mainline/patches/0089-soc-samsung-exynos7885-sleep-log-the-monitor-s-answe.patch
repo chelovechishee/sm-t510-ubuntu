@@ -1,0 +1,257 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 089/123] soc: samsung: exynos7885-sleep: log the monitor's
+ answer
+
+cpu_suspend() turns a finisher returning 0 into -EOPNOTSUPP, the same
+value the monitor's PSCI NOT_SUPPORTED gives: an early wake-up and a
+refused power state look alike. Keep the value CPU_SUSPEND itself
+returned, the time the call took and the PMU's status of every core,
+cluster sequencer and the central, MIF and APM sequencers, and log them
+with the wake-up. Clusters without an online CPU are waited for (2 ms at
+most) before the sequencer is armed.
+
+psci_state= (module parameter of exynos_pmu) replaces the power state of
+the system mode, for tests of the vendor states.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/soc/samsung/exynos7885-sleep.c | 109 ++++++++++++++++++++++---
+ 1 file changed, 98 insertions(+), 11 deletions(-)
+
+diff --git a/drivers/soc/samsung/exynos7885-sleep.c b/drivers/soc/samsung/exynos7885-sleep.c
+index da9ef4251..0517f6019 100644
+--- a/drivers/soc/samsung/exynos7885-sleep.c
++++ b/drivers/soc/samsung/exynos7885-sleep.c
+@@ -9,14 +9,18 @@
+  * the monitor for a vendor power state through CPU_SUSPEND.
+  *
+  * This does the lightest of those system modes, SICD: with the other CPUs
+- * offline (and powered off, exynos7885-pmu.c), the boot CPU arms the central
+- * sequencer and powers itself down with power state 0x1. The sequencer then
++ * offline (and powered off, their clusters too, exynos7885-pmu.c), the boot
++ * CPU arms the central sequencer and powers itself down with power state 0x1
++ * (downstream PSCI_SYSTEM_IDLE; psci_state=, module parameter of exynos_pmu,
++ * replaces it for tests). The sequencer then
+  * takes the SoC's clocks down and the APM the memory interface (DRAM in
+  * self-refresh); power domains and logic keep their power and state, so no
+  * driver loses its registers. Any interrupt the GIC delivers (only
+  * wake-up sources are left unmasked in system sleep) runs the sequence
+  * backwards. If one is already pending, the monitor returns at once ("early
+- * wake-up") and only the sequencer is disarmed.
++ * wake-up") and only the sequencer is disarmed. Either return shows the same
++ * -EOPNOTSUPP from cpu_suspend(), so the monitor's own answer, the time it
++ * took and the PMU's view of the cores and clusters are logged with it.
+  *
+  * The PMU's IDLE_IP inputs are written by downstream drivers ("my block is
+  * idle"); none of ours does, and in system sleep all of them are suspended,
+@@ -31,13 +35,21 @@
+ #include <linux/array_size.h>
+ #include <linux/bits.h>
+ #include <linux/cpu_pm.h>
++#include <linux/cpumask.h>
+ #include <linux/io.h>
++#include <linux/iopoll.h>
++#include <linux/math64.h>
+ #include <linux/moduleparam.h>
+ #include <linux/printk.h>
+ #include <linux/psci.h>
+ #include <linux/soc/samsung/exynos-pmu.h>
+ #include <linux/suspend.h>
+ 
++#include <clocksource/arm_arch_timer.h>
++
++#include <asm/arch_timer.h>
++#include <asm/cputype.h>
++#include <asm/smp_plat.h>
+ #include <asm/suspend.h>
+ 
+ #include "exynos-pmu.h"
+@@ -50,6 +62,16 @@
+ #define CENTRAL_SEQ_MIF_CONFIGURATION	0x0240
+ #define CENTRAL_SEQ_APM_CONFIGURATION	0x8000
+ #define CENTRAL_SEQ_PWR_UP		BIT(16)
++#define CENTRAL_SEQ_STATUS		0x0204
++#define CENTRAL_SEQ_MIF_STATUS		0x0244
++#define CENTRAL_SEQ_APM_STATUS		0x8004
++
++/* per MPIDR Aff1: the cluster's first core configuration, its sequencer */
++#define CLUSTERS			3
++#define CLUSTER_SEQ_STATUS(cl)		(0x2484 + (cl) * 0x20)
++#define CLUSTER_SEQ_STATUS_ON		BIT(0)
++#define CPU_STATUS(cl, core)		(cluster_cpu_cfg[cl] + (core) * 0x80 + 4)
++#define CPU_STATUS_ON			GENMASK(3, 0)
+ 
+ #define IDLE_IP(n)			(0x03e0 + (n) * 4)
+ #define IDLE_IP_MASK(n)			(0x03f0 + (n) * 4)
+@@ -210,10 +232,17 @@ static const u16 power_domains[] = {
+ 	0x4020, 0x4040, 0x4060, 0x4080, 0x40a0, 0x40c0,
+ };
+ 
++static const u16 cluster_cpu_cfg[CLUSTERS] = { 0x2000, 0x2200, 0x2100 };
++static const u8 cluster_cores[CLUSTERS] = { 2, 4, 2 };
++
+ static bool sicd = true;
+ module_param(sicd, bool, 0644);
+ MODULE_PARM_DESC(sicd, "deep sleep enters the SoC's SICD mode (else CPU C2 only)");
+ 
++static uint psci_state = PSCI_EXYNOS_SYSTEM_IDLE;
++module_param(psci_state, uint, 0644);
++MODULE_PARM_DESC(psci_state, "CPU_SUSPEND power state of the system mode (test)");
++
+ static bool lpm_init;
+ module_param(lpm_init, bool, 0644);
+ MODULE_PARM_DESC(lpm_init, "apply the downstream PMU low-power settings at the next deep sleep");
+@@ -221,6 +250,7 @@ MODULE_PARM_DESC(lpm_init, "apply the downstream PMU low-power settings at the n
+ static void __iomem *eint_pend;
+ static void __iomem *gicd_ispendr;
+ static unsigned int sleep_count;
++static int psci_ret;
+ 
+ static void pmu_write_fields(const struct exynos7885_pmu_field *f,
+ 			     unsigned int n)
+@@ -266,6 +296,49 @@ static u32 power_domains_on(void)
+ 	return on;
+ }
+ 
++/* cores per cluster as bits (1: on), clusters A73, A53 x4, A53 x2 */
++static void exynos7885_sleep_show_cpus(const char *when)
++{
++	unsigned int cl, core;
++	u32 cpus[CLUSTERS] = { };
++	u32 seq[CLUSTERS];
++
++	for (cl = 0; cl < CLUSTERS; cl++) {
++		for (core = 0; core < cluster_cores[cl]; core++)
++			if (pmu_raw_readl(CPU_STATUS(cl, core)) & CPU_STATUS_ON)
++				cpus[cl] |= BIT(core);
++		seq[cl] = pmu_raw_readl(CLUSTER_SEQ_STATUS(cl));
++	}
++
++	pr_info("exynos7885-sleep: %s: cores on %x %x %x, cluster seq %08x %08x %08x, central %08x mif %08x apm %08x\n",
++		when, cpus[0], cpus[1], cpus[2], seq[0], seq[1], seq[2],
++		pmu_raw_readl(CENTRAL_SEQ_STATUS),
++		pmu_raw_readl(CENTRAL_SEQ_MIF_STATUS),
++		pmu_raw_readl(CENTRAL_SEQ_APM_STATUS));
++}
++
++/* a cluster armed to power down takes a moment after its last CPU_OFF */
++static void exynos7885_sleep_wait_clusters(void)
++{
++	unsigned int cl, cpu;
++	bool online[CLUSTERS] = { };
++	u32 val;
++
++	for_each_online_cpu(cpu)
++		online[MPIDR_AFFINITY_LEVEL(cpu_logical_map(cpu), 1)] = true;
++
++	for (cl = 0; cl < CLUSTERS; cl++) {
++		if (online[cl])
++			continue;
++		if (read_poll_timeout_atomic(pmu_raw_readl, val,
++					     !(val & CLUSTER_SEQ_STATUS_ON),
++					     10, 2000, false,
++					     CLUSTER_SEQ_STATUS(cl)))
++			pr_info("exynos7885-sleep: cluster %u still on: %08x\n",
++				cl, val);
++	}
++}
++
+ static void exynos7885_sleep_show_state(const char *when)
+ {
+ 	pr_info("exynos7885-sleep: %s: seq cfg %08x mif %08x apm %08x opt %08x bus %08x %08x\n",
+@@ -287,19 +360,23 @@ static void exynos7885_sleep_show_state(const char *when)
+ 		power_domains_on());
+ }
+ 
+-static void exynos7885_sleep_show_wakeup(int ret)
++static void exynos7885_sleep_show_wakeup(int ret, u64 us)
+ {
+ 	unsigned int i;
+ 
+-	pr_info("exynos7885-sleep: #%u %s (%d): wakeup stat %08x %08x %08x %08x eint pend %02x %02x %02x\n",
++	pr_info("exynos7885-sleep: #%u %s (%d, monitor %d) after %llu us: wakeup stat %08x %08x %08x %08x eint pend %02x %02x %02x\n",
+ 		sleep_count, ret ? "early wake-up" : "resumed", ret,
++		ret ? psci_ret : 0, us,
+ 		pmu_raw_readl(WAKEUP_STAT(0)), pmu_raw_readl(WAKEUP_STAT(1)),
+ 		pmu_raw_readl(WAKEUP_STAT(2)), pmu_raw_readl(WAKEUP_STAT2),
+ 		eint_pend ? readl(eint_pend) : 0,
+ 		eint_pend ? readl(eint_pend + 4) : 0,
+ 		eint_pend ? readl(eint_pend + 8) : 0);
+ 
+-	if (!ret || !gicd_ispendr)
++	if (!ret)
++		return;
++	exynos7885_sleep_show_cpus("early wake-up");
++	if (!gicd_ispendr)
+ 		return;
+ 	for (i = 0; i < GICD_ISPENDR_REGS; i++) {
+ 		u32 pend = readl(gicd_ispendr + i * 4);
+@@ -314,7 +391,9 @@ static noinstr int exynos7885_sleep_finisher(unsigned long state)
+ {
+ 	phys_addr_t pa_cpu_resume = __pa_symbol_nodebug((unsigned long)cpu_resume);
+ 
+-	return psci_ops.cpu_suspend(state, pa_cpu_resume);
++	/* only reached when the monitor returns: its answer, for the log */
++	psci_ret = psci_ops.cpu_suspend(state, pa_cpu_resume);
++	return psci_ret;
+ }
+ 
+ static int exynos7885_sleep_enter(suspend_state_t state)
+@@ -322,6 +401,7 @@ static int exynos7885_sleep_enter(suspend_state_t state)
+ 	u32 idle_ip_mask[IDLE_IP_REGS];
+ 	bool sys = sicd;
+ 	unsigned int i;
++	u64 t0, t1;
+ 	int ret;
+ 
+ 	sleep_count++;
+@@ -342,19 +422,24 @@ static int exynos7885_sleep_enter(suspend_state_t state)
+ 		pmu_raw_writel(0, WAKEUP_MASK2);
+ 		pmu_raw_writel(0, WAKEUP_MASK3);
+ 		pmu_raw_writel(0, WAKEUP_MASK4);
+-		if (sleep_count == 1)
++		exynos7885_sleep_wait_clusters();
++		if (sleep_count == 1) {
+ 			exynos7885_sleep_show_state("first sleep");
++			exynos7885_sleep_show_cpus("first sleep");
++		}
+ 		pmu_write_fields(sicd_sys_pwr, ARRAY_SIZE(sicd_sys_pwr));
+ 		pmu_write_fields(sicd_enter, ARRAY_SIZE(sicd_enter));
+ 	}
+ 
++	psci_ret = 0;
++	t0 = __arch_counter_get_cntvct();
+ 	ret = cpu_pm_enter();
+ 	if (!ret) {
+-		ret = cpu_suspend(sys ? PSCI_EXYNOS_SYSTEM_IDLE :
+-					PSCI_EXYNOS_CPU_C2,
++		ret = cpu_suspend(sys ? psci_state : PSCI_EXYNOS_CPU_C2,
+ 				  exynos7885_sleep_finisher);
+ 		cpu_pm_exit();
+ 	}
++	t1 = __arch_counter_get_cntvct();
+ 
+ 	if (sys) {
+ 		pmu_write_fields(sicd_disarm, ARRAY_SIZE(sicd_disarm));
+@@ -364,7 +449,8 @@ static int exynos7885_sleep_enter(suspend_state_t state)
+ 			pmu_raw_writel(idle_ip_mask[i], IDLE_IP_MASK(i));
+ 	}
+ 
+-	exynos7885_sleep_show_wakeup(ret);
++	exynos7885_sleep_show_wakeup(ret, div_u64((t1 - t0) * USEC_PER_SEC,
++						  arch_timer_get_rate() ?: 1));
+ 
+ 	/* an early wake-up is a wake-up: the interrupt is handled on resume */
+ 	return 0;
+@@ -388,6 +474,7 @@ void exynos7885_sleep_init(void)
+ 	gicd_ispendr = ioremap(GICD_ISPENDR, GICD_ISPENDR_REGS * 4);
+ 
+ 	exynos7885_sleep_show_state("boot");
++	exynos7885_sleep_show_cpus("boot");
+ 	differ = pmu_fields_differ(lpm_settings, ARRAY_SIZE(lpm_settings), true);
+ 	pr_info("exynos7885-sleep: %u of %zu downstream low-power settings differ\n",
+ 		differ, ARRAY_SIZE(lpm_settings));
+-- 
+2.53.0
+

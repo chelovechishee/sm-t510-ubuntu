@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 084/123] soc: samsung: exynos7885-pmu: power offline CPUs down
+
+PSCI CPU_OFF on the Exynos 7885 EL3 monitor ends in WFI and leaves the PMU
+alone, like CPU_SUSPEND: the core keeps its power unless its
+CLUSTERx_CPUy_CONFIGURATION local power request is cleared first. Clear it
+in a hotplug STARTING/DYING state, on the CPU itself after it left the
+scheduler, and set it again when the core starts. A core taken offline, by
+hand or by system suspend, is then really off.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/soc/samsung/exynos7885-pmu.c | 26 +++++++++++++++++++++++++-
+ include/linux/cpuhotplug.h           |  1 +
+ 2 files changed, 26 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/soc/samsung/exynos7885-pmu.c b/drivers/soc/samsung/exynos7885-pmu.c
+index 91766d29c..cd0b91f2e 100644
+--- a/drivers/soc/samsung/exynos7885-pmu.c
++++ b/drivers/soc/samsung/exynos7885-pmu.c
+@@ -7,7 +7,9 @@
+  * its CLUSTERx_CPUy_CONFIGURATION local power request is cleared before
+  * (downstream exynos-powermode cpu_disable()). The register must be set again
+  * on wakeup, otherwise the next plain WFI powers the core down without its
+- * context saved.
++ * context saved. CPU_OFF behaves the same: an offline core only stops in WFI,
++ * powered, unless its request is cleared on the way out (downstream does it
++ * in CPU_DYING); it is set again when the core comes back.
+  *
+  * S-Boot leaves the A73 and the second A53 cluster with automatic cluster
+  * power down armed: once both cores sleep, the PMU cuts the cluster with its
+@@ -25,6 +27,7 @@
+ #include <linux/array_size.h>
+ #include <linux/bits.h>
+ #include <linux/cpu_pm.h>
++#include <linux/cpuhotplug.h>
+ #include <linux/cpumask.h>
+ #include <linux/notifier.h>
+ #include <linux/reboot.h>
+@@ -95,6 +98,22 @@ static struct notifier_block exynos7885_cpu_pm_nb = {
+ 	.priority = INT_MIN,
+ };
+ 
++/*
++ * Hotplug, on the CPU itself with interrupts off: dying runs after the core
++ * left the scheduler, nothing on it executes WFI before PSCI CPU_OFF.
++ */
++static int exynos7885_cpu_starting(unsigned int cpu)
++{
++	exynos7885_cpu_set_power(cpu, true);
++	return 0;
++}
++
++static int exynos7885_cpu_dying(unsigned int cpu)
++{
++	exynos7885_cpu_set_power(cpu, false);
++	return 0;
++}
++
+ static int exynos7885_reboot_notify(struct notifier_block *nb,
+ 				    unsigned long action, void *cmd)
+ {
+@@ -121,6 +140,11 @@ static void exynos7885_pmu_init(void)
+ 	}
+ 
+ 	cpu_pm_register_notifier(&exynos7885_cpu_pm_nb);
++	if (cpuhp_setup_state_nocalls(CPUHP_AP_EXYNOS7885_PMU_STARTING,
++				      "soc/exynos7885-pmu:starting",
++				      exynos7885_cpu_starting,
++				      exynos7885_cpu_dying))
++		pr_warn("exynos7885-pmu: offline CPUs stay powered\n");
+ 	register_reboot_notifier(&exynos7885_reboot_nb);
+ }
+ 
+diff --git a/include/linux/cpuhotplug.h b/include/linux/cpuhotplug.h
+index feb32949a..fe21e3ddd 100644
+--- a/include/linux/cpuhotplug.h
++++ b/include/linux/cpuhotplug.h
+@@ -134,6 +134,7 @@ enum cpuhp_state {
+ 	CPUHP_AP_SCHED_STARTING,
+ 	CPUHP_AP_RCUTREE_DYING,
+ 	CPUHP_AP_CPU_PM_STARTING,
++	CPUHP_AP_EXYNOS7885_PMU_STARTING,
+ 	CPUHP_AP_IRQ_GIC_STARTING,
+ 	CPUHP_AP_IRQ_HIP04_STARTING,
+ 	CPUHP_AP_IRQ_APPLE_AIC_STARTING,
+-- 
+2.53.0
+

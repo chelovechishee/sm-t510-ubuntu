@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 43/81] misc: add the SCSC Bluetooth service with a BlueZ front
- end
+Subject: [PATCH 043/123] misc: add the SCSC Bluetooth service with a BlueZ
+ front end
 
 Bluetooth of the Samsung SCSC (Maxwell) WLBT subsystem: the BT service
 and its shared-memory H4 transport (BSMHCP transfer rings) from the

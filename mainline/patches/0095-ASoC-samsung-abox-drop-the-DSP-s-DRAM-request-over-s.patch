@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 095/123] ASoC: samsung: abox: drop the DSP's DRAM request over
+ system sleep
+
+abox_enable() sets SYSPOWER_CTRL while it boots the DSP; downstream the
+request goes when ABOX runtime-suspends, or, after an early wake-up,
+once the DSP is back. ABOX is kept runtime-active here, so the request
+stayed set for good and was still set entering sleep (SYSPOWER_CTRL 1,
+STATUS 1), holding the memory interface up. Drop it from
+PM_SUSPEND_PREPARE to PM_POST_SUSPEND; in SICD the DSP's own accesses
+may wake the memory interface. snd_soc_abox.sleep_dram_release=0 keeps
+the old behaviour.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ sound/soc/samsung/abox/abox.c | 41 ++++++++++++++++++++++++++++++++---
+ sound/soc/samsung/abox/abox.h |  1 +
+ 2 files changed, 39 insertions(+), 3 deletions(-)
+
+diff --git a/sound/soc/samsung/abox/abox.c b/sound/soc/samsung/abox/abox.c
+index 13fe9312f..03340e7f9 100644
+--- a/sound/soc/samsung/abox/abox.c
++++ b/sound/soc/samsung/abox/abox.c
+@@ -5632,19 +5632,54 @@ static int abox_resume(struct device *dev)
+ }
+ 
+ 
++/*
++ * abox_enable() asks for DRAM (SYSPOWER_CTRL) while it boots the DSP; the
++ * downstream kernel drops that request when ABOX runtime-suspends or, after
++ * an early wake-up, once the DSP is back. Kept on here, it holds the MIF up
++ * through system sleep. In SICD the DSP's own accesses wake the MIF.
++ */
++static bool sleep_dram_release = true;
++module_param(sleep_dram_release, bool, 0644);
++MODULE_PARM_DESC(sleep_dram_release,
++		 "drop the DSP's DRAM request over system sleep (default on)");
++
++static bool abox_dram_requested(struct abox_data *data, void *id)
++{
++	struct abox_dram_request *request;
++
++	for (request = data->dram_requests;
++			request - data->dram_requests <
++			ARRAY_SIZE(data->dram_requests) && request->id;
++			request++) {
++		if (request->id == id)
++			return request->on;
++	}
++
++	return false;
++}
++
+ static int abox_pm_notifier(struct notifier_block *nb,
+ 		unsigned long action, void *nb_data)
+ {
+ 	struct abox_data *data = container_of(nb, struct abox_data, pm_nb);
++	struct device *dev = &data->pdev->dev;
+ 
+-	dev_dbg(&data->pdev->dev, "%s(%lu)\n", __func__, action);
++	dev_dbg(dev, "%s(%lu)\n", __func__, action);
+ 
+ 	switch (action) {
+ 	case PM_SUSPEND_PREPARE:
+-		pm_runtime_put_sync(&data->pdev->dev);
++		pm_runtime_put_sync(dev);
++		if (sleep_dram_release && abox_dram_requested(data, dev)) {
++			abox_request_dram_on(data->pdev, dev, false);
++			data->sleep_dram_released = true;
++		}
+ 		break;
+ 	case PM_POST_SUSPEND:
+-		pm_runtime_get_sync(&data->pdev->dev);
++		if (data->sleep_dram_released) {
++			data->sleep_dram_released = false;
++			abox_request_dram_on(data->pdev, dev, true);
++		}
++		pm_runtime_get_sync(dev);
+ 		break;
+ 	}
+ 	return NOTIFY_OK;
+diff --git a/sound/soc/samsung/abox/abox.h b/sound/soc/samsung/abox/abox.h
+index 78c1e385b..c22c8ee0a 100644
+--- a/sound/soc/samsung/abox/abox.h
++++ b/sound/soc/samsung/abox/abox.h
+@@ -653,6 +653,7 @@ struct abox_data {
+ 	struct abox_l2c_request l2c_requests[8];
+ 	struct work_struct l2c_work;
+ 	struct notifier_block pm_nb;
++	bool sleep_dram_released;
+ 	struct notifier_block modem_nb;
+ 	struct notifier_block itmon_nb;
+ 	int pm_qos_int[5];
+-- 
+2.53.0
+

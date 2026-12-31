@@ -1,0 +1,178 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 120/123] clk: samsung: acpm: a failed request must not leave a
+ domain low
+
+What went wrong in the sleep rates when a request failed:
+
+- A request that lowers a domain and gets no answer may still be taken.
+  The one that puts the rate back was sent, but its own result ignored: a
+  domain left low this way was not known as lowered, and no resume raised
+  it. Now the resume does.
+- INT was lowered on MIF's bit from an earlier sleep, or on an answer that
+  said nothing about the rate. Now MIF has to stand at its sleep rate.
+- A rate that did not come back on resume was judged by the firmware's
+  answer alone. An answer lost on the way kept MIF at 420 MHz because INT
+  "was not up", and an answer without the rate went unnoticed. The clock
+  registers that tell the level before the sleep decide now, and a request
+  without effect is sent once more.
+- A domain still low stayed so until the next sleep. The normal resume
+  phase tries again.
+
+Nothing changes while the firmware answers and follows.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/clk/samsung/clk-acpm.c | 67 ++++++++++++++++++++++++++++------
+ 1 file changed, 56 insertions(+), 11 deletions(-)
+
+diff --git a/drivers/clk/samsung/clk-acpm.c b/drivers/clk/samsung/clk-acpm.c
+index 9bdae6149..ea8cf5044 100644
+--- a/drivers/clk/samsung/clk-acpm.c
++++ b/drivers/clk/samsung/clk-acpm.c
+@@ -14,6 +14,7 @@
+ #include <linux/err.h>
+ #include <linux/firmware/samsung/exynos-acpm-protocol.h>
+ #include <linux/io.h>
++#include <linux/iopoll.h>
+ #include <linux/module.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm.h>
+@@ -331,6 +332,24 @@ static unsigned long acpm_clk_sleep_get(struct acpm_clk_drvdata *dd,
+ 	return 0;
+ }
+ 
++/*
++ * The firmware's answer to a request may be lost, or come without the rate
++ * (its status is not passed on): where the registers tell, they decide.
++ */
++static int acpm_clk_sleep_check(struct acpm_clk_drvdata *dd, unsigned int i,
++				unsigned long rate, int ret)
++{
++	unsigned long now;
++
++	if (!dd->cmu[i])
++		return ret;
++	if (!read_poll_timeout(acpm_clk_sleep_get, now, now == rate, 50, 2000,
++			       false, dd, i))
++		return 0;
++
++	return now ? (ret ?: -EIO) : ret;
++}
++
+ /* the registers and the rails tell whether the firmware followed */
+ static void acpm_clk_show(struct device *dev, const char *when)
+ {
+@@ -371,9 +390,9 @@ static int acpm_clk_suspend_late(struct device *dev)
+ 	struct acpm_clk_drvdata *dd = dev_get_drvdata(dev);
+ 	const struct acpm_clk_driver_data *data = dd->data;
+ 	u32 want = READ_ONCE(sleep_rates);
++	bool force, mif_low = false;
+ 	unsigned long rate;
+ 	unsigned int i;
+-	bool force;
+ 	int ret;
+ 
+ 	/* dd->lowered still has what an earlier resume could not raise */
+@@ -386,8 +405,7 @@ static int acpm_clk_suspend_late(struct device *dev)
+ 	for (i = 0; i < data->nr_sleep_rates; i++) {
+ 		if (!(want & BIT(i)))
+ 			continue;
+-		if (i == EXYNOS7885_SLEEP_INT &&
+-		    !(dd->lowered & BIT(EXYNOS7885_SLEEP_MIF))) {
++		if (i == EXYNOS7885_SLEEP_INT && !mif_low) {
+ 			dev_warn(dev, "int stays up: mif is not lowered\n");
+ 			continue;
+ 		}
+@@ -406,15 +424,27 @@ static int acpm_clk_suspend_late(struct device *dev)
+ 			}
+ 			dd->run_rate[i] = rate ?: data->sleep_rates[i].boot_rate;
+ 		}
+-		ret = acpm_clk_sleep_set(dd, i, data->sleep_rates[i].sleep_rate);
++		rate = data->sleep_rates[i].sleep_rate;
++		ret = acpm_clk_sleep_set(dd, i, rate);
++		if (ret)
++			ret = acpm_clk_sleep_check(dd, i, rate, ret);
+ 		if (ret) {
+ 			dev_warn(dev, "%s not lowered: %d\n",
+ 				 data->sleep_rates[i].name, ret);
+-			/* the request may have been taken all the same */
+-			acpm_clk_sleep_set(dd, i, dd->run_rate[i]);
++			/* the request may still be taken: this one comes after */
++			ret = acpm_clk_sleep_set(dd, i, dd->run_rate[i]);
++			if (ret)
++				ret = acpm_clk_sleep_check(dd, i,
++							   dd->run_rate[i], ret);
++			/* where it stands is not known: the resume raises it */
++			if (ret)
++				dd->lowered |= BIT(i);
+ 			continue;
+ 		}
+ 		dd->lowered |= BIT(i);
++		/* an answer alone is not enough to lower INT */
++		if (i == EXYNOS7885_SLEEP_MIF)
++			mif_low = !acpm_clk_sleep_check(dd, i, rate, 0);
+ 	}
+ 	dev_info(dev, "sleep rates set: %#x of %#x\n", dd->lowered, want);
+ 	acpm_clk_show(dev, "in sleep");
+@@ -422,15 +452,15 @@ static int acpm_clk_suspend_late(struct device *dev)
+ 	return 0;
+ }
+ 
+-static int acpm_clk_resume_early(struct device *dev)
++static void acpm_clk_raise(struct device *dev)
+ {
+ 	struct acpm_clk_drvdata *dd = dev_get_drvdata(dev);
+ 	const struct acpm_clk_driver_data *data = dd->data;
+ 	u32 lowered = dd->lowered;
+-	int i, ret;
++	int i, ret, tries;
+ 
+ 	if (!lowered)
+-		return 0;
++		return;
+ 
+ 	for (i = data->nr_sleep_rates - 1; i >= 0; i--) {
+ 		if (!(lowered & BIT(i)))
+@@ -440,9 +470,12 @@ static int acpm_clk_resume_early(struct device *dev)
+ 			dev_err(dev, "mif stays at its sleep rate: int is not up\n");
+ 			continue;
+ 		}
+-		ret = acpm_clk_sleep_set(dd, i, dd->run_rate[i]);
+-		if (ret)
++		for (tries = 0; tries < 2; tries++) {
+ 			ret = acpm_clk_sleep_set(dd, i, dd->run_rate[i]);
++			ret = acpm_clk_sleep_check(dd, i, dd->run_rate[i], ret);
++			if (!ret)
++				break;
++		}
+ 		if (ret)
+ 			dev_err(dev, "%s not raised again: %d\n",
+ 				data->sleep_rates[i].name, ret);
+@@ -450,11 +483,23 @@ static int acpm_clk_resume_early(struct device *dev)
+ 			dd->lowered &= ~BIT(i);
+ 	}
+ 	acpm_clk_show(dev, "after sleep");
++}
+ 
++static int acpm_clk_resume_early(struct device *dev)
++{
++	acpm_clk_raise(dev);
++	return 0;
++}
++
++/* a domain left low makes the whole system slow: once more, a little later */
++static int acpm_clk_resume(struct device *dev)
++{
++	acpm_clk_raise(dev);
+ 	return 0;
+ }
+ 
+ static const struct dev_pm_ops acpm_clk_pm_ops = {
++	SYSTEM_SLEEP_PM_OPS(NULL, acpm_clk_resume)
+ 	LATE_SYSTEM_SLEEP_PM_OPS(acpm_clk_suspend_late, acpm_clk_resume_early)
+ };
+ 
+-- 
+2.53.0
+

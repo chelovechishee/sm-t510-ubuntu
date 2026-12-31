@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 103/123] net: wireless: scsc: no multicast groups in system
+ sleep
+
+In the host suspend mode the firmware drops broadcast and multicast,
+but opts in the groups the interface is in: the all-hosts and all-nodes
+groups (IGMP queries, router advertisements) and any group joined by an
+application. Such a frame wakes the system for nothing; an IPv4 frame
+that was not DHCP woke it 10 s into a sleep on battery, likely one of
+these. For a system sleep, remove their filters (sleep_mc_groups=1 keeps
+them); the mode's own filters and the screen-off case are unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/net/wireless/scsc/dev.c | 22 ++++++++++++++++++++--
+ drivers/net/wireless/scsc/dev.h |  1 +
+ drivers/net/wireless/scsc/mgt.c |  3 +++
+ 3 files changed, 24 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/net/wireless/scsc/dev.c b/drivers/net/wireless/scsc/dev.c
+index f0afc26c7..ce9b14f2a 100755
+--- a/drivers/net/wireless/scsc/dev.c
++++ b/drivers/net/wireless/scsc/dev.c
+@@ -305,6 +305,19 @@ static bool sleep_host_suspend = true;
+ module_param(sleep_host_suspend, bool, 0644);
+ MODULE_PARM_DESC(sleep_host_suspend, "Host suspend mode (packet filters) in system sleep");
+ 
++/*
++ * In that mode the firmware still passes the frames to the multicast groups
++ * the interface is in: the all-hosts and all-nodes groups (224.0.0.1 with
++ * the router's IGMP queries, ff02::1 with its router advertisements) and
++ * any group an application joined (mDNS has its own filter). Each wakes the
++ * system for nothing while it sleeps; with this off they are not opted in
++ * for a system sleep, and the "all broadcast and multicast" filter of the
++ * mode drops them.
++ */
++static bool sleep_mc_groups;
++module_param(sleep_mc_groups, bool, 0644);
++MODULE_PARM_DESC(sleep_mc_groups, "pass the joined multicast groups in system sleep (default off)");
++
+ static int slsi_dev_pm_notifier(struct notifier_block *nb, unsigned long event, void *arg)
+ {
+ 	struct slsi_dev   *sdev = container_of(nb, struct slsi_dev, pm_notifier);
+@@ -327,14 +340,19 @@ static int slsi_dev_pm_notifier(struct notifier_block *nb, unsigned long event,
+ 		return NOTIFY_DONE;
+ 
+ 	if (event == PM_SUSPEND_PREPARE) {
++		sdev->sleep_mc_quiet = !sleep_mc_groups;
+ 		ret = slsi_set_host_suspend_mode(sdev, dev, 1);
+ 		if (!ret)
+ 			sdev->pm_host_suspend = true;
++		else
++			sdev->sleep_mc_quiet = false;
+ 	} else {
+ 		ret = slsi_set_host_suspend_mode(sdev, dev, 0);
++		sdev->sleep_mc_quiet = false;
+ 	}
+-	SLSI_INFO(sdev, "host suspend mode %s for sleep: %d\n",
+-		  event == PM_SUSPEND_PREPARE ? "on" : "off", ret);
++	SLSI_INFO(sdev, "host suspend mode %s for sleep: %d%s\n",
++		  event == PM_SUSPEND_PREPARE ? "on" : "off", ret,
++		  sdev->sleep_mc_quiet ? ", without the multicast groups" : "");
+ 	return NOTIFY_DONE;
+ }
+ 
+diff --git a/drivers/net/wireless/scsc/dev.h b/drivers/net/wireless/scsc/dev.h
+index f47d5c8b2..19c6a01b8 100755
+--- a/drivers/net/wireless/scsc/dev.h
++++ b/drivers/net/wireless/scsc/dev.h
+@@ -1181,6 +1181,7 @@ struct slsi_dev {
+ 	/* system sleep: the host suspend mode set for it (dev.c) */
+ 	struct notifier_block      pm_notifier;
+ 	bool                       pm_host_suspend;
++	bool                       sleep_mc_quiet;
+ #ifndef CONFIG_SCSC_WLAN_BLOCK_IPV6
+ 	struct notifier_block      inet6addr_notifier;
+ #endif
+diff --git a/drivers/net/wireless/scsc/mgt.c b/drivers/net/wireless/scsc/mgt.c
+index 9ab46c920..6682dfb0f 100755
+--- a/drivers/net/wireless/scsc/mgt.c
++++ b/drivers/net/wireless/scsc/mgt.c
+@@ -3601,6 +3601,9 @@ int  slsi_set_multicast_packet_filters(struct slsi_dev *sdev, struct net_device
+ 	SLSI_NET_DBG2(dev, SLSI_MLME, "Set mc filters ,regd mc addr count =%d\n", ndev_vif->sta.regd_mc_addr_count);
+ 
+ 	mc_filter_count = ndev_vif->sta.regd_mc_addr_count;
++	/* system sleep without the groups: their filters are removed (dev.c) */
++	if (sdev->sleep_mc_quiet)
++		mc_filter_count = 0;
+ 	pkt_filter_elem = kmalloc(((SLSI_MC_ADDR_ENTRY_MAX + 1) * sizeof(struct slsi_mlme_pkt_filter_elem)), GFP_KERNEL);
+ 	if (!pkt_filter_elem) {
+ 		SLSI_NET_ERR(dev, "ERROR Memory allocation failure\n");
+-- 
+2.53.0
+

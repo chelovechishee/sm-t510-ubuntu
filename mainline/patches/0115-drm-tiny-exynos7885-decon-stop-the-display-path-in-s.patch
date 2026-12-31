@@ -1,0 +1,379 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 115/123] drm/tiny: exynos7885-decon: stop the display path in
+ system sleep
+
+With the display off DECON and the DSIM link went on sending 60 frames
+of black a second to a panel in sleep mode, in system sleep too, with
+the D-PHY and its PLL running for it.
+
+sleep_stop (default 0) stops that in late suspend: 1 stops DECON at a
+frame boundary, 2 also takes the DSIM link down, its PLL off and the
+D-PHY into isolation. Early resume brings the DSIM back from the
+registers saved before, then DECON. The panel keeps its supplies and
+setup; its sleep out comes after, from gta3xl_bl's resume. A display path
+that does not stop goes on and does not fail the sleep.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/gpu/drm/tiny/exynos7885-decon.c | 284 ++++++++++++++++++++++++
+ 1 file changed, 284 insertions(+)
+
+diff --git a/drivers/gpu/drm/tiny/exynos7885-decon.c b/drivers/gpu/drm/tiny/exynos7885-decon.c
+index e4f147445..d181a1d33 100644
+--- a/drivers/gpu/drm/tiny/exynos7885-decon.c
++++ b/drivers/gpu/drm/tiny/exynos7885-decon.c
+@@ -18,18 +18,31 @@
+  * memory 60 times a second; the timing generator and the DSIM video stream
+  * go on as before, which keeps the panel's command path (packets sent in
+  * blanking, see gta3xl_bl) working.
++ *
++ * They go on in system sleep too, 60 frames a second to a sleeping panel.
++ * sleep_stop (off by default, for tests) stops them there: DECON at a frame
++ * boundary, and with sleep_stop=2 also the DSIM link, its PLL and its D-PHY.
++ * All drivers' suspend callbacks have run by then, the one that puts the
++ * panel to sleep among them, and it comes back before their resume
++ * callbacks. The panel keeps its supplies, reset line and setup, so nothing
++ * has to be initialised but the DSIM, from the registers saved on the way
++ * down.
+  */
+ 
+ #include <linux/aperture.h>
+ #include <linux/backlight.h>
++#include <linux/delay.h>
+ #include <linux/dma-mapping.h>
+ #include <linux/interrupt.h>
+ #include <linux/io.h>
+ #include <linux/iopoll.h>
++#include <linux/mfd/syscon.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/of_address.h>
+ #include <linux/platform_device.h>
++#include <linux/pm.h>
++#include <linux/regmap.h>
+ 
+ #include <drm/clients/drm_client_setup.h>
+ #include <drm/drm_atomic_helper.h>
+@@ -50,6 +63,8 @@
+ /* DECON0 */
+ #define GLOBAL_CONTROL			0x0000
+ #define GLOBAL_CONTROL_RUN_STATUS	BIT(4)
++#define GLOBAL_CONTROL_EN		BIT(1)
++#define GLOBAL_CONTROL_EN_F		BIT(0)	/* taken at a frame boundary */
+ #define INTERRUPT_ENABLE		0x0040
+ #define INT_EN				BIT(0)
+ #define FRAME_START_INT_EN		BIT(12)
+@@ -74,12 +89,76 @@
+ #define IDMA_SRC_SIZE_W(v)		((v) & 0x3fff)
+ #define IDMA_IN_BASE_ADDR_Y		0x0040
+ 
++/* DSIM, the MIPI DSI link */
++#define DSIM_SWRST			0x0004
++#define DSIM_SWRST_DPHY_RELEASE		BIT(16)
++#define DSIM_SWRST_RESET		BIT(0)
++#define DSIM_LINK_STATUS2		0x0010
++#define DSIM_LINK_STATUS2_CLK_LANE	GENMASK(5, 4)	/* 0: not in HS */
++#define DSIM_LINK_STATUS3		0x0014
++#define DSIM_LINK_STATUS3_PLL_STABLE	BIT(0)
++#define DSIM_DPHY_STATUS		0x001c
++#define DSIM_DPHY_STATUS_HS_CLK_READY	BIT(10)
++#define DSIM_CLK_CTRL			0x0020
++#define DSIM_CLK_CTRL_NONCONT		BIT(25)
++#define DSIM_CLK_CTRL_HSCLK		BIT(20)
++#define DSIM_CLK_CTRL_WORDCLK		BIT(17)
++#define DSIM_CLK_CTRL_ESCCLK		BIT(16)
++#define DSIM_CLK_CTRL_LANE_ESCCLK	GENMASK(12, 8)
++#define DSIM_CLK_CTRL_ESC_PRESCALER	GENMASK(7, 0)
++#define DSIM_CONFIG			0x004c
++#define DSIM_CONFIG_LANES		GENMASK(4, 0)
++#define DSIM_INTSRC			0x0050
++#define DSIM_PLLCTRL			0x00a0
++#define DSIM_PLLCTRL_PLL_EN		BIT(23)
++#define DSIM_PLL_CTRL1			0x00a4
++#define DSIM_PLL_CTRL2			0x00a8
++
++#define DSIM_PHY_ISO_BYPASS		BIT(0)
++
++#define DECON_PANEL_SLEEP_MS		120
++
+ #define SHADOW_UPDATE	(SHADOW_REG_UPDATE_REQ_GLOBAL | SHADOW_REG_UPDATE_REQ_WINS)
+ 
+ static bool stop_dma = true;
+ module_param(stop_dma, bool, 0644);
+ MODULE_PARM_DESC(stop_dma, "Show a colour instead of reading the framebuffer while the display is off (default: on)");
+ 
++static uint sleep_stop;
++module_param(sleep_stop, uint, 0644);
++MODULE_PARM_DESC(sleep_stop, "In system sleep stop: 0 nothing (default), 1 DECON, 2 DECON, the DSIM link and its D-PHY");
++
++/*
++ * The DSIM registers the bootloader set, in the order they are written back:
++ * those the PLL and the D-PHY need before the PLL starts, then the link's.
++ * SWRST, CLK_CTRL, CONFIG and PLLCTRL have steps of their own.
++ */
++static const u16 dsim_phy_regs[] = {
++	0xd0, 0xd4, 0xd8,		/* PHY_TIMING, 1, 2 */
++	0xa4, 0xa8,			/* PLL_CTRL1, 2 */
++	0xb0, 0xb4, 0xb8, 0xbc,		/* PHYCTRL_B1..4 */
++	0xc0, 0xc4, 0xc8, 0xcc,		/* PHYCTRL_M1..4 */
++	0xac,				/* PLLTMR */
++};
++
++static const u16 dsim_link_regs[] = {
++	0x24, 0x28, 0x2c, 0x30, 0x34, 0x38,	/* DESKEW .. THRESHOLD */
++	0x3c, 0x40, 0x44, 0x48,			/* RESOL, porches, SYNC */
++	0x54,					/* INTMSK */
++	0x74, 0x78, 0x7c,			/* CPRS_CTRL, SLICE */
++	0x80, 0x84, 0x88, 0x90,			/* CMD_*, VIDEO_TIMER */
++	0x9c,					/* CSIS_LB: PPI mode */
++	0x64,					/* SFR_CTRL: shadowing, last */
++};
++
++struct dsim_saved {
++	u32 clk_ctrl;
++	u32 config;
++	u32 pllctrl;
++	u32 phy[ARRAY_SIZE(dsim_phy_regs)];
++	u32 link[ARRAY_SIZE(dsim_link_regs)];
++};
++
+ struct decon7885 {
+ 	struct drm_device drm;
+ 	struct drm_simple_display_pipe pipe;
+@@ -96,6 +175,14 @@ struct decon7885 {
+ 	u32 mapcolor;
+ 	bool dma_checked;
+ 
++	/* system sleep; dsim and phy_iso are optional */
++	void __iomem *dsim;
++	struct regmap *phy_iso;
++	unsigned int phy_iso_reg;
++	struct dsim_saved dsim_saved;
++	bool sleep_decon_off;
++	bool sleep_dsim_off;
++
+ 	/* flip completion, sent at the frame start that latched it */
+ 	struct drm_pending_vblank_event *event;	/* under drm.event_lock */
+ 	bool vblank_enabled;
+@@ -392,6 +479,200 @@ static void decon_init_mode(struct decon7885 *decon, u32 width, u32 height)
+ 	drm_mode_set_name(mode);
+ }
+ 
++/* ---- system sleep ------------------------------------------------------- */
++
++static void dsim_update(struct decon7885 *decon, u32 reg, u32 mask, u32 val)
++{
++	writel((readl(decon->dsim + reg) & ~mask) | val, decon->dsim + reg);
++}
++
++static int dsim_sw_reset(struct decon7885 *decon)
++{
++	u32 val;
++
++	dsim_update(decon, DSIM_SWRST, DSIM_SWRST_RESET, DSIM_SWRST_RESET);
++	return readl_poll_timeout(decon->dsim + DSIM_SWRST, val,
++				  !(val & DSIM_SWRST_RESET), 10, 10000);
++}
++
++/* DECON is stopped: the lanes go to LP-11, then the clocks and the PHY off */
++static void dsim_stop(struct decon7885 *decon)
++{
++	struct dsim_saved *s = &decon->dsim_saved;
++	unsigned int i;
++	u32 val;
++
++	s->clk_ctrl = readl(decon->dsim + DSIM_CLK_CTRL);
++	s->config = readl(decon->dsim + DSIM_CONFIG);
++	s->pllctrl = readl(decon->dsim + DSIM_PLLCTRL);
++	for (i = 0; i < ARRAY_SIZE(dsim_phy_regs); i++)
++		s->phy[i] = readl(decon->dsim + dsim_phy_regs[i]);
++	for (i = 0; i < ARRAY_SIZE(dsim_link_regs); i++)
++		s->link[i] = readl(decon->dsim + dsim_link_regs[i]);
++
++	dsim_update(decon, DSIM_CLK_CTRL, DSIM_CLK_CTRL_HSCLK, 0);
++	if (readl_poll_timeout(decon->dsim + DSIM_LINK_STATUS2, val,
++			       !(val & DSIM_LINK_STATUS2_CLK_LANE), 10, 10000))
++		dev_warn(decon->drm.dev, "sleep: DSI clock lane still in HS: %#x\n",
++			 val);
++	dsim_update(decon, DSIM_CONFIG, DSIM_CONFIG_LANES, 0);
++	usleep_range(400, 500);
++	dsim_update(decon, DSIM_CLK_CTRL, DSIM_CLK_CTRL_LANE_ESCCLK, 0);
++	writel(0, decon->dsim + DSIM_PLL_CTRL1);
++	writel(0, decon->dsim + DSIM_PLL_CTRL2);
++	dsim_update(decon, DSIM_CLK_CTRL,
++		    DSIM_CLK_CTRL_ESCCLK | DSIM_CLK_CTRL_ESC_PRESCALER,
++		    DSIM_CLK_CTRL_ESC_PRESCALER);
++	dsim_update(decon, DSIM_PLLCTRL, DSIM_PLLCTRL_PLL_EN, 0);
++	if (dsim_sw_reset(decon))
++		dev_warn(decon->drm.dev, "sleep: DSIM reset not done\n");
++	regmap_update_bits(decon->phy_iso, decon->phy_iso_reg,
++			   DSIM_PHY_ISO_BYPASS, 0);
++}
++
++static int dsim_start(struct decon7885 *decon)
++{
++	const struct dsim_saved *s = &decon->dsim_saved;
++	unsigned int i;
++	u32 val;
++	int ret;
++
++	regmap_update_bits(decon->phy_iso, decon->phy_iso_reg,
++			   DSIM_PHY_ISO_BYPASS, DSIM_PHY_ISO_BYPASS);
++	dsim_update(decon, DSIM_SWRST, DSIM_SWRST_DPHY_RELEASE, 0);
++	dsim_update(decon, DSIM_SWRST, DSIM_SWRST_DPHY_RELEASE,
++		    DSIM_SWRST_DPHY_RELEASE);
++	ret = dsim_sw_reset(decon);
++	if (ret)
++		return ret;
++
++	/* escape clock, D-PHY timing, PLL */
++	dsim_update(decon, DSIM_CLK_CTRL,
++		    DSIM_CLK_CTRL_ESCCLK | DSIM_CLK_CTRL_ESC_PRESCALER,
++		    s->clk_ctrl & (DSIM_CLK_CTRL_ESCCLK |
++				   DSIM_CLK_CTRL_ESC_PRESCALER));
++	for (i = 0; i < ARRAY_SIZE(dsim_phy_regs); i++)
++		writel(s->phy[i], decon->dsim + dsim_phy_regs[i]);
++	writel(s->pllctrl & ~DSIM_PLLCTRL_PLL_EN, decon->dsim + DSIM_PLLCTRL);
++	writel(s->pllctrl, decon->dsim + DSIM_PLLCTRL);
++	ret = readl_poll_timeout(decon->dsim + DSIM_LINK_STATUS3, val,
++				 val & DSIM_LINK_STATUS3_PLL_STABLE, 10, 10000);
++	if (ret)
++		return ret;
++
++	/* lanes to LP-11, their escape clocks, the word clock */
++	dsim_update(decon, DSIM_CONFIG, DSIM_CONFIG_LANES,
++		    s->config & DSIM_CONFIG_LANES);
++	usleep_range(400, 500);
++	writel(s->clk_ctrl & ~DSIM_CLK_CTRL_HSCLK, decon->dsim + DSIM_CLK_CTRL);
++
++	writel(s->config, decon->dsim + DSIM_CONFIG);
++	for (i = 0; i < ARRAY_SIZE(dsim_link_regs); i++)
++		writel(s->link[i], decon->dsim + dsim_link_regs[i]);
++
++	/* the panel wants LP-11 for a while before the first HS clock */
++	usleep_range(1000, 1500);
++	writel(~0U, decon->dsim + DSIM_INTSRC);
++	writel(s->clk_ctrl, decon->dsim + DSIM_CLK_CTRL);
++	if (s->clk_ctrl & DSIM_CLK_CTRL_NONCONT)
++		return 0;
++	return readl_poll_timeout(decon->dsim + DSIM_DPHY_STATUS, val,
++				  val & DSIM_DPHY_STATUS_HS_CLK_READY, 10, 10000);
++}
++
++static int decon_run(struct decon7885 *decon)
++{
++	u32 val = readl(decon->regs + GLOBAL_CONTROL);
++
++	writel(val | GLOBAL_CONTROL_EN | GLOBAL_CONTROL_EN_F,
++	       decon->regs + GLOBAL_CONTROL);
++	writel(SHADOW_UPDATE, decon->regs + SHADOW_REG_UPDATE_REQ);
++	return readl_poll_timeout(decon->regs + GLOBAL_CONTROL, val,
++				  val & GLOBAL_CONTROL_RUN_STATUS, 100, 50000);
++}
++
++/* A display that does not stop goes on; it never fails the sleep. */
++static int decon_suspend_late(struct device *dev)
++{
++	struct decon7885 *decon = to_decon((struct drm_device *)dev_get_drvdata(dev));
++	unsigned int stop = READ_ONCE(sleep_stop);
++	u32 val;
++
++	if (!stop)
++		return 0;
++
++	/* the panel may have gone to sleep just now: it wants 120 ms of video */
++	msleep(DECON_PANEL_SLEEP_MS);
++
++	val = readl(decon->regs + GLOBAL_CONTROL);
++	writel(val & ~GLOBAL_CONTROL_EN_F, decon->regs + GLOBAL_CONTROL);
++	writel(SHADOW_REG_UPDATE_REQ_GLOBAL, decon->regs + SHADOW_REG_UPDATE_REQ);
++	if (readl_poll_timeout(decon->regs + GLOBAL_CONTROL, val,
++			       !(val & GLOBAL_CONTROL_RUN_STATUS), 100, 50000)) {
++		dev_warn(dev, "sleep: DECON did not stop: %#x\n", val);
++		decon_run(decon);
++		return 0;
++	}
++	decon->sleep_decon_off = true;
++
++	if (stop > 1 && decon->dsim && decon->phy_iso) {
++		dsim_stop(decon);
++		decon->sleep_dsim_off = true;
++	}
++	dev_info(dev, "sleep: DECON stopped%s\n",
++		 decon->sleep_dsim_off ? ", DSIM and D-PHY off" : "");
++
++	return 0;
++}
++
++static int decon_resume_early(struct device *dev)
++{
++	struct decon7885 *decon = to_decon((struct drm_device *)dev_get_drvdata(dev));
++	int ret;
++
++	if (decon->sleep_dsim_off) {
++		ret = dsim_start(decon);
++		if (ret) {
++			dev_warn(dev, "sleep: DSIM start failed (%d), once more\n",
++				 ret);
++			ret = dsim_start(decon);
++		}
++		if (ret)
++			dev_err(dev, "sleep: DSIM is not back: %d\n", ret);
++		decon->sleep_dsim_off = false;
++	}
++	if (decon->sleep_decon_off) {
++		ret = decon_run(decon);
++		dev_info(dev, "sleep: DECON started: %d\n", ret);
++		decon->sleep_decon_off = false;
++	}
++
++	return 0;
++}
++
++static const struct dev_pm_ops decon_pm_ops = {
++	LATE_SYSTEM_SLEEP_PM_OPS(decon_suspend_late, decon_resume_early)
++};
++
++/* the DSIM belongs to gta3xl_bl: mapped here without claiming it */
++static void decon_map_dsim(struct platform_device *pdev, struct decon7885 *decon)
++{
++	struct device *dev = &pdev->dev;
++	struct resource *res;
++	struct regmap *iso;
++
++	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "dsim");
++	iso = syscon_regmap_lookup_by_phandle_args(dev->of_node,
++						   "samsung,pmu-syscon", 1,
++						   &decon->phy_iso_reg);
++	if (!res || IS_ERR(iso)) {
++		dev_info(dev, "no DSIM description: it stays on in sleep\n");
++		return;
++	}
++	decon->phy_iso = iso;
++	decon->dsim = devm_ioremap(dev, res->start, resource_size(res));
++}
++
+ static int decon_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+@@ -415,6 +696,8 @@ static int decon_probe(struct platform_device *pdev)
+ 	if (IS_ERR(decon->idma))
+ 		return PTR_ERR(decon->idma);
+ 
++	decon_map_dsim(pdev, decon);
++
+ 	if (!(readl(decon->regs + GLOBAL_CONTROL) & GLOBAL_CONTROL_RUN_STATUS))
+ 		return dev_err_probe(dev, -ENODEV, "DECON is not running\n");
+ 	size = readl(decon->idma + IDMA_SRC_SIZE);
+@@ -522,6 +805,7 @@ static struct platform_driver decon_platform_driver = {
+ 	.driver = {
+ 		.name = "exynos7885-decon",
+ 		.of_match_table = decon_of_match,
++		.pm = pm_sleep_ptr(&decon_pm_ops),
+ 	},
+ 	.probe = decon_probe,
+ 	.remove = decon_remove,
+-- 
+2.53.0
+

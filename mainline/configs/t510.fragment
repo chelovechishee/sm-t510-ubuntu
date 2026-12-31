@@ -38,6 +38,9 @@ CONFIG_EFI_PARTITION=y
 CONFIG_MSDOS_PARTITION=y
 CONFIG_EXT4_FS=y
 CONFIG_UNIX=y
+# who is connected to which Unix socket (ss -x, sock_diag): for services that
+# must know whether a process is still being talked to
+CONFIG_UNIX_DIAG=y
 CONFIG_NET=y
 CONFIG_TTY=y
 CONFIG_VT=y

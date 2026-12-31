@@ -1,6 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 79/81] backlight: gta3xl: put the panel to sleep while blanked
+Subject: [PATCH 079/123] backlight: gta3xl: put the panel to sleep while
+ blanked
 
 With the screen off the HX8279D kept driving the panel: the display
 controller only turned the backlight off and scanned out a black

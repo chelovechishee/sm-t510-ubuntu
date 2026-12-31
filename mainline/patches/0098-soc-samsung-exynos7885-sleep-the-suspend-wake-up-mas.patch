@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 098/123] soc: samsung: exynos7885-sleep: the suspend wake-up
+ masks in system sleep
+
+System sleep entered SICD with SICD's wake-up masks, made for idle: they
+let nearly every source (USB PHY, timers, MMC, the APM, WLBT activity)
+wake the PMU, while in system sleep the GIC passes only the wake-up
+interrupts. Such a source took the SoC out of SICD with no CPU to come
+up: the likely reason two-minute sleeps did not come back. Write the
+masks of the downstream suspend (SLEEP) instead: EINTs, modem, GNSS
+and WLBT mailboxes and resets. exynos_pmu.idle_masks=1 brings the idle
+masks back for tests. Log the masks written at each sleep;
+exynos_pmu.log_masters=0 skips the CP, GNSS and ABOX reads on resume.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/soc/samsung/exynos7885-sleep.c | 48 ++++++++++++++++++++------
+ 1 file changed, 38 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/soc/samsung/exynos7885-sleep.c b/drivers/soc/samsung/exynos7885-sleep.c
+index 8c33f041a..d375d3e45 100644
+--- a/drivers/soc/samsung/exynos7885-sleep.c
++++ b/drivers/soc/samsung/exynos7885-sleep.c
+@@ -89,8 +89,22 @@
+ #define WAKEUP_MASK_MIF			0x0628
+ #define WAKEUP_MASK_APM			0x8400
+ 
+-/* SICD's wake-up sources: all but a few internal ones */
+-#define WAKEUP_MASK_SICD		0x400201c0
++/*
++ * Wake-up masks (WAKEUP_MASK, 2, 3, 4) of the downstream modes. SICD's, made
++ * for idle, let nearly every source wake the PMU; in system sleep the GIC
++ * passes only the wake-up interrupts, so such a source took the SoC out of
++ * SICD with no CPU to come up. The downstream suspend (SLEEP) masks leave
++ * the EINTs, the modem, GNSS and WLBT mailboxes and resets.
++ */
++static const u32 wakeup_masks_idle[4] = {
++	0x400201c0, 0x00000000, 0x00000000, 0x00000000,
++};
++static const u32 wakeup_masks_sleep[4] = {
++	0x500f7e7e, 0xffff02ff, 0xffff00ff, 0x00000000,
++};
++static const u16 wakeup_mask_regs[4] = {
++	0x064c, 0x0650, 0x0654, 0x0644,
++};
+ 
+ /* the masters' TCXO, power and MIF requests; the vendor logs it when MIF stays up */
+ #define CONNECT_REQ_STATUS		0x00d4
+@@ -258,6 +272,14 @@ static bool lpm_init;
+ module_param(lpm_init, bool, 0644);
+ MODULE_PARM_DESC(lpm_init, "apply the downstream PMU low-power settings at the next deep sleep");
+ 
++static bool idle_masks;
++module_param(idle_masks, bool, 0644);
++MODULE_PARM_DESC(idle_masks, "SICD with the idle wake-up masks instead of the suspend ones (test)");
++
++static bool log_masters = true;
++module_param(log_masters, bool, 0644);
++MODULE_PARM_DESC(log_masters, "log CP, GNSS and ABOX core state on resume");
++
+ static void __iomem *eint_pend;
+ static void __iomem *gicd_ispendr;
+ static unsigned int sleep_count;
+@@ -387,10 +409,11 @@ static void exynos7885_sleep_show_wakeup(int ret, u64 us)
+ 	pr_info("exynos7885-sleep: #%u connect requests %08x before, %08x after; wlbt ctrl %08x stat %08x\n",
+ 		sleep_count, conn_req, pmu_raw_readl(CONNECT_REQ_STATUS),
+ 		pmu_raw_readl(WIFI_CTRL_NS), pmu_raw_readl(WIFI_STAT));
+-	pr_info("exynos7885-sleep: #%u cp ctrl %08x stat %08x; gnss ctrl %08x stat %08x; abox cpu %08x\n",
+-		sleep_count, pmu_raw_readl(CP_CTRL_NS), pmu_raw_readl(CP_STAT),
+-		pmu_raw_readl(GNSS_CTRL_NS), pmu_raw_readl(GNSS_STAT),
+-		pmu_raw_readl(ABOX_CPU_STATUS));
++	if (log_masters)
++		pr_info("exynos7885-sleep: #%u cp ctrl %08x stat %08x; gnss ctrl %08x stat %08x; abox cpu %08x\n",
++			sleep_count, pmu_raw_readl(CP_CTRL_NS),
++			pmu_raw_readl(CP_STAT), pmu_raw_readl(GNSS_CTRL_NS),
++			pmu_raw_readl(GNSS_STAT), pmu_raw_readl(ABOX_CPU_STATUS));
+ 
+ 	if (!ret)
+ 		return;
+@@ -418,6 +441,7 @@ static noinstr int exynos7885_sleep_finisher(unsigned long state)
+ static int exynos7885_sleep_enter(suspend_state_t state)
+ {
+ 	u32 idle_ip_mask[IDLE_IP_REGS];
++	const u32 *masks;
+ 	bool sys = sicd;
+ 	unsigned int i;
+ 	u64 t0, t1;
+@@ -437,10 +461,14 @@ static int exynos7885_sleep_enter(suspend_state_t state)
+ 			pmu_raw_writel(i == 3 ? ~IDLE_IP3_ACPM_DVFS : ~0U,
+ 				       IDLE_IP_MASK(i));
+ 		}
+-		pmu_raw_writel(WAKEUP_MASK_SICD, WAKEUP_MASK);
+-		pmu_raw_writel(0, WAKEUP_MASK2);
+-		pmu_raw_writel(0, WAKEUP_MASK3);
+-		pmu_raw_writel(0, WAKEUP_MASK4);
++		masks = idle_masks ? wakeup_masks_idle : wakeup_masks_sleep;
++		for (i = 0; i < ARRAY_SIZE(wakeup_mask_regs); i++)
++			pmu_raw_writel(masks[i], wakeup_mask_regs[i]);
++		pr_info("exynos7885-sleep: #%u %s wake-up masks %08x %08x %08x %08x eint %08x\n",
++			sleep_count, idle_masks ? "idle" : "suspend",
++			pmu_raw_readl(WAKEUP_MASK), pmu_raw_readl(WAKEUP_MASK2),
++			pmu_raw_readl(WAKEUP_MASK3), pmu_raw_readl(WAKEUP_MASK4),
++			pmu_raw_readl(EINT_WAKEUP_MASK));
+ 		exynos7885_sleep_wait_clusters();
+ 		if (sleep_count == 1) {
+ 			exynos7885_sleep_show_state("first sleep");
+-- 
+2.53.0
+

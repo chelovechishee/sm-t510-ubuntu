@@ -1,0 +1,498 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 087/123] soc: samsung: exynos7885: system sleep through the
+ PMU's SICD mode
+
+The Exynos 7885 EL3 monitor implements PSCI 0.1 without SYSTEM_SUSPEND,
+so only s2idle was offered: all cores in C2, but the SoC with its clocks,
+PLLs, buses and DRAM interface running all night. Samsung's kernel takes
+the SoC down itself: it programs the PMU's central sequencer for a system
+mode, then asks the monitor for a vendor power state with CPU_SUSPEND.
+
+Offer "deep" in /sys/power/mem_sleep with the lightest such mode, SICD
+(System Idle Clock Down): with the other CPUs offline, the boot CPU writes
+the sequencer's SICD settings (SYS_PWR registers, bus and wake-up
+options, as downstream programs them), arms the TOP and MIF sequencers,
+saves its context and calls CPU_SUSPEND with power state 0x1. Power
+domains and logic keep their power, so drivers resume as from s2idle;
+the APM takes the memory interface down (DRAM in self-refresh). On the way
+back the sequencer is disarmed and the options restored; a CPU_SUSPEND
+that returns (an interrupt was pending) is an early wake-up and only
+disarms. The PMU's IDLE_IP inputs, written by downstream drivers and by
+none of ours, are masked but the APM's own DVFS input.
+
+The module parameters of exynos_pmu help the bring-up: sicd=0 sleeps in
+C2 only (other CPUs off, tick stopped); lpm_init=1 applies at the next
+sleep the PMU part of downstream's one-time low-power setup where it
+differs from what S-Boot left, which the boot log lists. Each sleep logs
+the PMU wake-up status, the pending alive EINTs and, after an early
+wake-up, the pending GIC interrupts; the first one also the sequencer's
+state. With these ops "deep" becomes the default; the boot image keeps
+s2idle with mem_sleep_default=s2idle until deep sleep is proven.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/soc/samsung/Makefile           |   3 +
+ drivers/soc/samsung/exynos-pmu.h       |   6 +
+ drivers/soc/samsung/exynos7885-pmu.c   |   3 +
+ drivers/soc/samsung/exynos7885-sleep.c | 396 +++++++++++++++++++++++++
+ 4 files changed, 408 insertions(+)
+ create mode 100644 drivers/soc/samsung/exynos7885-sleep.c
+
+diff --git a/drivers/soc/samsung/Makefile b/drivers/soc/samsung/Makefile
+index 79131154d..f2f4210c0 100644
+--- a/drivers/soc/samsung/Makefile
++++ b/drivers/soc/samsung/Makefile
+@@ -9,6 +9,9 @@ obj-$(CONFIG_EXYNOS_USI)	+= exynos-usi.o
+ obj-$(CONFIG_EXYNOS_PMU)	+= exynos_pmu.o
+ exynos_pmu-y			+= exynos-pmu.o gs101-pmu.o
+ exynos_pmu-$(CONFIG_ARM64)	+= exynos7885-pmu.o
++ifdef CONFIG_SUSPEND
++exynos_pmu-$(CONFIG_ARM64)	+= exynos7885-sleep.o
++endif
+ 
+ obj-$(CONFIG_EXYNOS_PMU_ARM_DRIVERS)	+= exynos3250-pmu.o exynos4-pmu.o \
+ 					exynos5250-pmu.o exynos5420-pmu.o
+diff --git a/drivers/soc/samsung/exynos-pmu.h b/drivers/soc/samsung/exynos-pmu.h
+index 82281c8c9..7502eb95b 100644
+--- a/drivers/soc/samsung/exynos-pmu.h
++++ b/drivers/soc/samsung/exynos-pmu.h
+@@ -73,6 +73,12 @@ extern const struct exynos_pmu_data exynos5420_pmu_data;
+ extern const struct exynos_pmu_data gs101_pmu_data;
+ #ifdef CONFIG_ARM64
+ extern const struct exynos_pmu_data exynos7885_pmu_data;
++
++#if defined(CONFIG_ARM64) && defined(CONFIG_SUSPEND)
++void exynos7885_sleep_init(void);
++#else
++static inline void exynos7885_sleep_init(void) { }
++#endif
+ #endif
+ 
+ extern void pmu_raw_writel(u32 val, u32 offset);
+diff --git a/drivers/soc/samsung/exynos7885-pmu.c b/drivers/soc/samsung/exynos7885-pmu.c
+index cd0b91f2e..11a144187 100644
+--- a/drivers/soc/samsung/exynos7885-pmu.c
++++ b/drivers/soc/samsung/exynos7885-pmu.c
+@@ -22,6 +22,8 @@
+  * when it is told to power off on a charger: S-Boot then starts the kernel
+  * in its charging mode (androidboot.mode=charger), and the initramfs shows
+  * the charging screen instead of starting the system.
++ *
++ * System sleep through the PMU's system modes: exynos7885-sleep.c.
+  */
+ 
+ #include <linux/array_size.h>
+@@ -146,6 +148,7 @@ static void exynos7885_pmu_init(void)
+ 				      exynos7885_cpu_dying))
+ 		pr_warn("exynos7885-pmu: offline CPUs stay powered\n");
+ 	register_reboot_notifier(&exynos7885_reboot_nb);
++	exynos7885_sleep_init();
+ }
+ 
+ const struct exynos_pmu_data exynos7885_pmu_data = {
+diff --git a/drivers/soc/samsung/exynos7885-sleep.c b/drivers/soc/samsung/exynos7885-sleep.c
+new file mode 100644
+index 000000000..da9ef4251
+--- /dev/null
++++ b/drivers/soc/samsung/exynos7885-sleep.c
+@@ -0,0 +1,396 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Exynos 7885/7904 system sleep ("deep" in /sys/power/mem_sleep)
++ *
++ * The EL3 monitor speaks PSCI 0.1 without SYSTEM_SUSPEND, so the kernel only
++ * offered s2idle: every core in its C2 state, but the SoC itself running,
++ * clocks, PLLs, buses and DRAM interface included. Samsung's kernel gets the
++ * SoC down by programming the PMU's central sequencer itself and then asking
++ * the monitor for a vendor power state through CPU_SUSPEND.
++ *
++ * This does the lightest of those system modes, SICD: with the other CPUs
++ * offline (and powered off, exynos7885-pmu.c), the boot CPU arms the central
++ * sequencer and powers itself down with power state 0x1. The sequencer then
++ * takes the SoC's clocks down and the APM the memory interface (DRAM in
++ * self-refresh); power domains and logic keep their power and state, so no
++ * driver loses its registers. Any interrupt the GIC delivers (only
++ * wake-up sources are left unmasked in system sleep) runs the sequence
++ * backwards. If one is already pending, the monitor returns at once ("early
++ * wake-up") and only the sequencer is disarmed.
++ *
++ * The PMU's IDLE_IP inputs are written by downstream drivers ("my block is
++ * idle"); none of ours does, and in system sleep all of them are suspended,
++ * so every configurable input is masked; the APM's own DVFS input stays
++ * looked at. sicd=0 (module parameter of exynos_pmu) keeps the system mode
++ * out: the boot CPU then only enters C2, as in s2idle but with the other CPUs
++ * off and the tick stopped. lpm_init=1 applies, at the next sleep, the PMU's
++ * one-time low-power settings of Samsung's kernel that S-Boot left different
++ * (they are listed at boot).
++ */
++
++#include <linux/array_size.h>
++#include <linux/bits.h>
++#include <linux/cpu_pm.h>
++#include <linux/io.h>
++#include <linux/moduleparam.h>
++#include <linux/printk.h>
++#include <linux/psci.h>
++#include <linux/soc/samsung/exynos-pmu.h>
++#include <linux/suspend.h>
++
++#include <asm/suspend.h>
++
++#include "exynos-pmu.h"
++
++#define PSCI_EXYNOS_SYSTEM_IDLE		0x00000001
++#define PSCI_EXYNOS_CPU_C2		0x00010000
++
++#define CENTRAL_SEQ_CONFIGURATION	0x0200
++#define CENTRAL_SEQ_OPTION		0x0208
++#define CENTRAL_SEQ_MIF_CONFIGURATION	0x0240
++#define CENTRAL_SEQ_APM_CONFIGURATION	0x8000
++#define CENTRAL_SEQ_PWR_UP		BIT(16)
++
++#define IDLE_IP(n)			(0x03e0 + (n) * 4)
++#define IDLE_IP_MASK(n)			(0x03f0 + (n) * 4)
++#define IDLE_IP_REGS			4
++/* IDLE_IP3 bit 0: the APM's DVFS, kept looked at */
++#define IDLE_IP3_ACPM_DVFS		BIT(0)
++
++#define WAKEUP_STAT(n)			(0x0600 + (n) * 4)	/* 0..2 */
++#define WAKEUP_STAT2			0x0640
++#define WAKEUP_MASK			0x064c
++#define WAKEUP_MASK2			0x0650
++#define WAKEUP_MASK3			0x0654
++#define WAKEUP_MASK4			0x0644
++#define EINT_WAKEUP_MASK		0x0648
++#define WAKEUP_MASK_MIF			0x0628
++#define WAKEUP_MASK_APM			0x8400
++
++/* SICD's wake-up sources: all but a few internal ones */
++#define WAKEUP_MASK_SICD		0x400201c0
++
++#define TOP_BUS_OPTION			0x2c08
++#define TOP_BUS_MIF_OPTION		0x2c88
++
++/* local power domains: configuration, status, option */
++#define PD_STATUS(base)			((base) + 0x4)
++
++#define ALIVE_EINT_PEND			0x11cb0a00
++#define GICD_ISPENDR			0x12301200
++#define GICD_ISPENDR_REGS		8
++
++struct exynos7885_pmu_field {
++	u16 offset;
++	u32 mask;
++	u32 val;
++};
++
++/*
++ * The SYS_PWR registers, what each block does while the sequencer has the
++ * SoC down, with the values downstream uses for SICD (System Idle Clock
++ * Down): power domains, cluster logic, L2 and logic keep their power and
++ * state, the PMIC and the TCXO stay in normal mode; clocks, PLLs, buses and
++ * the DRAM PHY take their low-power settings.
++ */
++static const struct exynos7885_pmu_field sicd_sys_pwr[] = {
++	/* cores (their local power request decides), their central IRQ path */
++	{ 0x1000, 0xf, 0xf }, { 0x1008, 0x1, 0x0 },
++	{ 0x1010, 0xf, 0xf }, { 0x1018, 0x1, 0x0 },
++	{ 0x1020, 0xf, 0xf }, { 0x1028, 0x1, 0x0 },
++	{ 0x1030, 0xf, 0xf }, { 0x1038, 0x1, 0x0 },
++	{ 0x1040, 0xf, 0xf }, { 0x1048, 0x1, 0x0 },
++	{ 0x1050, 0xf, 0xf }, { 0x1058, 0x1, 0x0 },
++	{ 0x1060, 0xf, 0xf }, { 0x1068, 0x1, 0x0 },
++	{ 0x1070, 0xf, 0xf }, { 0x1078, 0x1, 0x0 },
++	/* cluster logic, the audio DSP's core and its IRQ paths, L2 */
++	{ 0x1080, 0xf, 0xf }, { 0x1084, 0xf, 0xf }, { 0x1088, 0xf, 0xf },
++	{ 0x10a4, 0x1, 0x0 }, { 0x10a8, 0x1, 0x0 }, { 0x10ac, 0x1, 0x0 },
++	{ 0x10c0, 0x1, 0x1 }, { 0x10c4, 0x1, 0x1 }, { 0x10c8, 0x1, 0x1 },
++	{ 0x10d0, 0x3, 0x0 },
++	/* TOP and MIF clock stop, auto clock gating, CMU resets */
++	{ 0x1100, 0x1, 0x1 }, { 0x1104, 0x1, 0x1 }, { 0x110c, 0x3, 0x3 },
++	{ 0x1114, 0x3, 0x3 }, { 0x1118, 0x3, 0x3 }, { 0x111c, 0x3, 0x3 },
++	{ 0x1120, 0x1, 0x1 }, { 0x1124, 0x1, 0x1 }, { 0x112c, 0x3, 0x3 },
++	/* DRAM PHY clock stop and DLL, PLLs, LPI residuals */
++	{ 0x1130, 0x1, 0x1 }, { 0x113c, 0x1, 0x0 }, { 0x1140, 0x1, 0x0 },
++	{ 0x1148, 0x3, 0x3 }, { 0x1158, 0x1, 0x1 }, { 0x115c, 0x1, 0x0 },
++	{ 0x1160, 0x1, 0x0 }, { 0x1164, 0x1, 0x0 }, { 0x116c, 0x1, 0x1 },
++	/* buses, PSCDC, logic and sleep resets, oscillator */
++	{ 0x1180, 0x7, 0x0 }, { 0x1190, 0x7, 0x0 }, { 0x119c, 0x3, 0x0 },
++	{ 0x11a0, 0x3, 0x3 }, { 0x11a8, 0x3, 0x3 }, { 0x11ac, 0x1, 0x1 },
++	{ 0x11b0, 0x3, 0x3 }, { 0x11b8, 0x3, 0x3 }, { 0x11bc, 0x1, 0x1 },
++	{ 0x11cc, 0x3, 0x3 }, { 0x11dc, 0x3, 0x3 }, { 0x11e8, 0x1, 0x1 },
++	{ 0x11f0, 0x3, 0x3 },
++	/* pad retention, isolation and alive select */
++	{ 0x1200, 0x1, 0x1 }, { 0x1204, 0x1, 0x1 }, { 0x1208, 0x1, 0x1 },
++	{ 0x120c, 0x1, 0x1 }, { 0x1210, 0x1, 0x1 }, { 0x1214, 0x1, 0x1 },
++	{ 0x121c, 0x1, 0x1 }, { 0x1220, 0x1, 0x1 }, { 0x1230, 0x1, 0x1 },
++	{ 0x1234, 0x1, 0x1 }, { 0x1240, 0x1, 0x1 }, { 0x1250, 0x1, 0x1 },
++	{ 0x1260, 0x1, 0x1 },
++	/* PMIC power enables, GPIO mode */
++	{ 0x12c0, 0x1, 0x1 }, { 0x12c4, 0x1, 0x1 },
++	{ 0x1300, 0x1, 0x1 }, { 0x1304, 0x1, 0x1 }, { 0x1308, 0x1, 0x1 },
++	/* power domains DISPAUD, MFCMSCL, ISP, CAM, G3D, FSYS stay on */
++	{ 0x1404, 0xf, 0xf }, { 0x1408, 0xf, 0xf }, { 0x140c, 0xf, 0xf },
++	{ 0x1410, 0xf, 0xf }, { 0x1414, 0xf, 0xf }, { 0x1418, 0xf, 0xf },
++	/* APM block: clocks, bus, memory, TCXO, its Cortex-M0 */
++	{ 0x8084, 0x1, 0x1 }, { 0x8088, 0x7, 0x7 }, { 0x808c, 0x1, 0x1 },
++	{ 0x8094, 0x1, 0x1 }, { 0x80a0, 0x1, 0x1 }, { 0x80a4, 0x3, 0x3 },
++	{ 0x80bc, 0x1, 0x1 }, { 0x80c8, 0x1, 0x1 },
++};
++
++/* the sequence's options for SICD, then arming it (TOP and MIF) */
++static const struct exynos7885_pmu_field sicd_enter[] = {
++	{ TOP_BUS_MIF_OPTION, 0xf, 0x3 },
++	{ TOP_BUS_OPTION, 0xf, 0x7 },
++	/* level-triggered wake-up; Wi-Fi, GNSS, CP, audio may wake the MIF */
++	{ WAKEUP_MASK, BIT(30), BIT(30) },
++	{ WAKEUP_MASK_MIF, BIT(30) | GENMASK(7, 4), BIT(30) },
++	{ WAKEUP_MASK_APM, BIT(30) | BIT(29) | GENMASK(4, 0), BIT(30) | BIT(29) },
++	{ 0x0024, 0x3, 0x0 },			/* SFR access control */
++	/* the domains' emulation bits */
++	{ 0x4028, BIT(31), BIT(31) }, { 0x4048, BIT(31), BIT(31) },
++	{ 0x4068, BIT(31), 0 }, { 0x4088, BIT(31), 0 },
++	{ 0x40a8, BIT(31), 0 }, { 0x40c8, BIT(31), 0 },
++	{ 0x82c8, BIT(31), 0 },
++	{ CENTRAL_SEQ_OPTION, GENMASK(31, 16), 0x00ff0000 },
++	{ 0x3648, GENMASK(31, 29), 0 },		/* EXT_REGULATOR_SHARED_OPTION */
++	{ 0x4ac0, 0x3, 0x3 },			/* MEMORY_FSYS_CONFIGURATION */
++	{ 0x0dcc, BIT(21) | BIT(20), 0 },	/* PPC_FSYS */
++	{ CENTRAL_SEQ_CONFIGURATION, CENTRAL_SEQ_PWR_UP, 0 },
++	{ CENTRAL_SEQ_MIF_CONFIGURATION, CENTRAL_SEQ_PWR_UP, 0 },
++};
++
++static const struct exynos7885_pmu_field sicd_disarm[] = {
++	{ CENTRAL_SEQ_CONFIGURATION, CENTRAL_SEQ_PWR_UP, CENTRAL_SEQ_PWR_UP },
++	{ CENTRAL_SEQ_MIF_CONFIGURATION, CENTRAL_SEQ_PWR_UP, CENTRAL_SEQ_PWR_UP },
++	{ CENTRAL_SEQ_APM_CONFIGURATION, CENTRAL_SEQ_PWR_UP, CENTRAL_SEQ_PWR_UP },
++};
++
++/* after a real SICD: the options back to running values */
++static const struct exynos7885_pmu_field sicd_exit[] = {
++	{ TOP_BUS_MIF_OPTION, 0xf, 0x0 },
++	{ TOP_BUS_OPTION, 0xf, 0x0 },
++	{ WAKEUP_MASK, BIT(30), 0 },
++	{ WAKEUP_MASK_MIF, BIT(30) | GENMASK(7, 4), 0 },
++	{ WAKEUP_MASK_APM, BIT(30) | BIT(29) | GENMASK(4, 0), 0 },
++	{ 0x4028, BIT(31), BIT(31) }, { 0x4048, BIT(31), BIT(31) },
++	{ 0x4068, BIT(31), 0 }, { 0x40a8, BIT(31), 0 },
++	{ 0x40c8, BIT(31), 0 }, { 0x82c8, BIT(31), 0 },
++	{ 0x3648, GENMASK(31, 29), 0 },
++	{ 0x4ac0, 0x3, 0x3 },
++	{ 0x0dcc, BIT(21) | BIT(20), 0 },
++};
++
++/*
++ * The PMU part of the one-time low-power setup of Samsung's kernel that
++ * concerns the system modes (core, cluster and clock gating settings left
++ * out): bus and memory power options, the APM interface, the sequencer's
++ * scheduler and timeouts, the shared regulator option.
++ */
++static const struct exynos7885_pmu_field lpm_settings[] = {
++	{ 0x2c48, 0x3, 0x2 },			/* TOP_PWR_OPTION */
++	{ 0x2cc8, 0x3, 0x2 },			/* TOP_PWR_MIF_OPTION */
++	{ 0x82c8, 0x3, 0x2 },			/* TOP_PWR_APM_OPTION */
++	{ 0x2e08, 0x3, 0x2 },			/* MEMORY_TOP_OPTION */
++	{ 0x2f28, 0x3, 0x2 },			/* MEMORY_MIF_TOP_OPTION */
++	{ 0x8228, 0x3, 0x2 },			/* MEMORY_APM_TOP_OPTION */
++	{ 0x4a28, 0x3, 0x2 }, { 0x4a48, 0x3, 0x2 }, { 0x4a68, 0x3, 0x2 },
++	{ 0x4a88, 0x3, 0x2 }, { 0x4aa8, 0x3, 0x2 },	/* MEMORY_<pd>_OPTION */
++	{ 0x0120, 0x7, 0x7 },			/* UP_SCHEDULER */
++	{ 0x0420, GENMASK(31, 16) | BIT(0), 0x00200001 }, /* RESET_LPI_TIMEOUT */
++	{ 0x00d0, 0x1ff, 0x1fe },		/* APM_MASK_PMU_IF */
++	{ 0x3648, BIT(2) | BIT(0), BIT(0) },	/* EXT_REGULATOR_SHARED_OPTION */
++	{ 0x0418, BIT(0), BIT(0) },		/* WDTRESET_LPI */
++};
++
++/* configuration offsets of DISPAUD, MFCMSCL, ISP, CAM, G3D, FSYS */
++static const u16 power_domains[] = {
++	0x4020, 0x4040, 0x4060, 0x4080, 0x40a0, 0x40c0,
++};
++
++static bool sicd = true;
++module_param(sicd, bool, 0644);
++MODULE_PARM_DESC(sicd, "deep sleep enters the SoC's SICD mode (else CPU C2 only)");
++
++static bool lpm_init;
++module_param(lpm_init, bool, 0644);
++MODULE_PARM_DESC(lpm_init, "apply the downstream PMU low-power settings at the next deep sleep");
++
++static void __iomem *eint_pend;
++static void __iomem *gicd_ispendr;
++static unsigned int sleep_count;
++
++static void pmu_write_fields(const struct exynos7885_pmu_field *f,
++			     unsigned int n)
++{
++	unsigned int i;
++	u32 val;
++
++	for (i = 0; i < n; i++) {
++		val = pmu_raw_readl(f[i].offset);
++		val = (val & ~f[i].mask) | (f[i].val & f[i].mask);
++		pmu_raw_writel(val, f[i].offset);
++	}
++}
++
++static unsigned int pmu_fields_differ(const struct exynos7885_pmu_field *f,
++				      unsigned int n, bool print)
++{
++	unsigned int i, differ = 0;
++	u32 val;
++
++	for (i = 0; i < n; i++) {
++		val = pmu_raw_readl(f[i].offset);
++		if ((val & f[i].mask) == (f[i].val & f[i].mask))
++			continue;
++		differ++;
++		if (print)
++			pr_info("exynos7885-sleep: lpm 0x%04x = 0x%08x, downstream 0x%x under 0x%x\n",
++				f[i].offset, val, f[i].val, f[i].mask);
++	}
++
++	return differ;
++}
++
++static u32 power_domains_on(void)
++{
++	unsigned int i;
++	u32 on = 0;
++
++	for (i = 0; i < ARRAY_SIZE(power_domains); i++)
++		if ((pmu_raw_readl(PD_STATUS(power_domains[i])) & 0xf) == 0xf)
++			on |= BIT(i);
++
++	return on;
++}
++
++static void exynos7885_sleep_show_state(const char *when)
++{
++	pr_info("exynos7885-sleep: %s: seq cfg %08x mif %08x apm %08x opt %08x bus %08x %08x\n",
++		when, pmu_raw_readl(CENTRAL_SEQ_CONFIGURATION),
++		pmu_raw_readl(CENTRAL_SEQ_MIF_CONFIGURATION),
++		pmu_raw_readl(CENTRAL_SEQ_APM_CONFIGURATION),
++		pmu_raw_readl(CENTRAL_SEQ_OPTION),
++		pmu_raw_readl(TOP_BUS_OPTION), pmu_raw_readl(TOP_BUS_MIF_OPTION));
++	pr_info("exynos7885-sleep: %s: wakeup mask %08x %08x %08x %08x eint %08x mif %08x apm %08x\n",
++		when, pmu_raw_readl(WAKEUP_MASK), pmu_raw_readl(WAKEUP_MASK2),
++		pmu_raw_readl(WAKEUP_MASK3), pmu_raw_readl(WAKEUP_MASK4),
++		pmu_raw_readl(EINT_WAKEUP_MASK), pmu_raw_readl(WAKEUP_MASK_MIF),
++		pmu_raw_readl(WAKEUP_MASK_APM));
++	pr_info("exynos7885-sleep: %s: idle-ip %08x %08x %08x %08x mask %08x %08x %08x %08x domains on 0x%02x (dispaud mfcmscl isp cam g3d fsys)\n",
++		when, pmu_raw_readl(IDLE_IP(0)), pmu_raw_readl(IDLE_IP(1)),
++		pmu_raw_readl(IDLE_IP(2)), pmu_raw_readl(IDLE_IP(3)),
++		pmu_raw_readl(IDLE_IP_MASK(0)), pmu_raw_readl(IDLE_IP_MASK(1)),
++		pmu_raw_readl(IDLE_IP_MASK(2)), pmu_raw_readl(IDLE_IP_MASK(3)),
++		power_domains_on());
++}
++
++static void exynos7885_sleep_show_wakeup(int ret)
++{
++	unsigned int i;
++
++	pr_info("exynos7885-sleep: #%u %s (%d): wakeup stat %08x %08x %08x %08x eint pend %02x %02x %02x\n",
++		sleep_count, ret ? "early wake-up" : "resumed", ret,
++		pmu_raw_readl(WAKEUP_STAT(0)), pmu_raw_readl(WAKEUP_STAT(1)),
++		pmu_raw_readl(WAKEUP_STAT(2)), pmu_raw_readl(WAKEUP_STAT2),
++		eint_pend ? readl(eint_pend) : 0,
++		eint_pend ? readl(eint_pend + 4) : 0,
++		eint_pend ? readl(eint_pend + 8) : 0);
++
++	if (!ret || !gicd_ispendr)
++		return;
++	for (i = 0; i < GICD_ISPENDR_REGS; i++) {
++		u32 pend = readl(gicd_ispendr + i * 4);
++
++		if (pend)
++			pr_info("exynos7885-sleep: GIC pending %u-%u: %08x\n",
++				i * 32, i * 32 + 31, pend);
++	}
++}
++
++static noinstr int exynos7885_sleep_finisher(unsigned long state)
++{
++	phys_addr_t pa_cpu_resume = __pa_symbol_nodebug((unsigned long)cpu_resume);
++
++	return psci_ops.cpu_suspend(state, pa_cpu_resume);
++}
++
++static int exynos7885_sleep_enter(suspend_state_t state)
++{
++	u32 idle_ip_mask[IDLE_IP_REGS];
++	bool sys = sicd;
++	unsigned int i;
++	int ret;
++
++	sleep_count++;
++
++	if (lpm_init && pmu_fields_differ(lpm_settings,
++					  ARRAY_SIZE(lpm_settings), false)) {
++		pmu_write_fields(lpm_settings, ARRAY_SIZE(lpm_settings));
++		pr_info("exynos7885-sleep: downstream low-power settings applied\n");
++	}
++
++	if (sys) {
++		for (i = 0; i < IDLE_IP_REGS; i++) {
++			idle_ip_mask[i] = pmu_raw_readl(IDLE_IP_MASK(i));
++			pmu_raw_writel(i == 3 ? ~IDLE_IP3_ACPM_DVFS : ~0U,
++				       IDLE_IP_MASK(i));
++		}
++		pmu_raw_writel(WAKEUP_MASK_SICD, WAKEUP_MASK);
++		pmu_raw_writel(0, WAKEUP_MASK2);
++		pmu_raw_writel(0, WAKEUP_MASK3);
++		pmu_raw_writel(0, WAKEUP_MASK4);
++		if (sleep_count == 1)
++			exynos7885_sleep_show_state("first sleep");
++		pmu_write_fields(sicd_sys_pwr, ARRAY_SIZE(sicd_sys_pwr));
++		pmu_write_fields(sicd_enter, ARRAY_SIZE(sicd_enter));
++	}
++
++	ret = cpu_pm_enter();
++	if (!ret) {
++		ret = cpu_suspend(sys ? PSCI_EXYNOS_SYSTEM_IDLE :
++					PSCI_EXYNOS_CPU_C2,
++				  exynos7885_sleep_finisher);
++		cpu_pm_exit();
++	}
++
++	if (sys) {
++		pmu_write_fields(sicd_disarm, ARRAY_SIZE(sicd_disarm));
++		if (!ret)
++			pmu_write_fields(sicd_exit, ARRAY_SIZE(sicd_exit));
++		for (i = 0; i < IDLE_IP_REGS; i++)
++			pmu_raw_writel(idle_ip_mask[i], IDLE_IP_MASK(i));
++	}
++
++	exynos7885_sleep_show_wakeup(ret);
++
++	/* an early wake-up is a wake-up: the interrupt is handled on resume */
++	return 0;
++}
++
++static const struct platform_suspend_ops exynos7885_sleep_ops = {
++	.valid = suspend_valid_only_mem,
++	.enter = exynos7885_sleep_enter,
++};
++
++void exynos7885_sleep_init(void)
++{
++	unsigned int differ;
++
++	if (!psci_ops.cpu_suspend) {
++		pr_warn("exynos7885-sleep: no PSCI CPU_SUSPEND, no deep sleep\n");
++		return;
++	}
++
++	eint_pend = ioremap(ALIVE_EINT_PEND, 0x10);
++	gicd_ispendr = ioremap(GICD_ISPENDR, GICD_ISPENDR_REGS * 4);
++
++	exynos7885_sleep_show_state("boot");
++	differ = pmu_fields_differ(lpm_settings, ARRAY_SIZE(lpm_settings), true);
++	pr_info("exynos7885-sleep: %u of %zu downstream low-power settings differ\n",
++		differ, ARRAY_SIZE(lpm_settings));
++
++	suspend_set_ops(&exynos7885_sleep_ops);
++}
+-- 
+2.53.0
+

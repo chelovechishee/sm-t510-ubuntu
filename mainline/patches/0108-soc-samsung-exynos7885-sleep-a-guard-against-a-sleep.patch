@@ -1,0 +1,352 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 108/123] soc: samsung: exynos7885-sleep: a guard against a
+ sleep that hangs
+
+A system sleep that hangs on its way down or back leaves the tablet dark
+with no way in. The only way out, Power + Volume Down, is a reset that
+S-Boot answers with its charging mode, whose initramfs restarts at once
+while the key is still held (the "3 s boot" in the pstore records), and
+nothing of the hung boot survives it, ramoops included: every record
+starts in that short boot.
+
+So the steps of a sleep run against a clock, s2idle and deep sleep
+alike: from the first PM notifier (PM_SUSPEND_PREPARE, priority INT_MAX)
+to the platform's last step before the sleep (prepare_late, through
+s2idle ops in s2idle), and from its first step after it (restore_early,
+wake) to the last notifier (PM_POST_SUSPEND, INT_MIN). Past
+exynos_pmu.sleep_guard seconds (60; 0 turns it off) a timer shows the
+sleeping task's stack, the tasks in D state and the CPUs' backtraces and
+panics; ramoops keeps the panic's log and panic=10 restarts the tablet
+with a warm reset. A hang with interrupts off is left to a hardware
+watchdog that a driver can register (exynos7885_sleep_set_watchdog()):
+the guard runs it with a timeout 20 s longer, and in deep sleep only
+stops it right around cpu_suspend().
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/soc/samsung/exynos7885-sleep.c | 230 +++++++++++++++++++++++++
+ include/linux/soc/samsung/exynos-pmu.h |  21 +++
+ 2 files changed, 251 insertions(+)
+
+diff --git a/drivers/soc/samsung/exynos7885-sleep.c b/drivers/soc/samsung/exynos7885-sleep.c
+index 8c57f9246..c862a156c 100644
+--- a/drivers/soc/samsung/exynos7885-sleep.c
++++ b/drivers/soc/samsung/exynos7885-sleep.c
+@@ -30,18 +30,27 @@
+  * off and the tick stopped. lpm_init=1 applies, at the next sleep, the PMU's
+  * one-time low-power settings of Samsung's kernel that S-Boot left different
+  * (they are listed at boot).
++ *
++ * The sleep guard (below) turns a sleep that hangs on its way down or back
++ * into a panic, whose log ramoops keeps, for s2idle as for deep sleep.
+  */
+ 
+ #include <linux/array_size.h>
+ #include <linux/bits.h>
+ #include <linux/cpu_pm.h>
+ #include <linux/cpumask.h>
++#include <linux/hrtimer.h>
+ #include <linux/io.h>
+ #include <linux/iopoll.h>
+ #include <linux/math64.h>
+ #include <linux/moduleparam.h>
+ #include <linux/printk.h>
++#include <linux/nmi.h>
++#include <linux/notifier.h>
++#include <linux/panic.h>
+ #include <linux/psci.h>
++#include <linux/sched/debug.h>
++#include <linux/sched/task.h>
+ #include <linux/soc/samsung/exynos-pmu.h>
+ #include <linux/suspend.h>
+ 
+@@ -461,6 +470,215 @@ static void exynos7885_sleep_show_wakeup(int ret, u64 us)
+ 	}
+ }
+ 
++/*
++ * The sleep guard. A system sleep that hangs on its way down or back (in a
++ * driver's callback, a PM notifier, the freezer) leaves the tablet dark
++ * with no way in; the only way out, Power + Volume Down, is a reset that
++ * S-Boot answers with its charging mode, and nothing of the hung boot's
++ * log survives it, ramoops included. So the steps of a sleep run against
++ * a clock: from the first PM notifier (PM_SUSPEND_PREPARE) to the platform's
++ * last step before the sleep itself, and from the platform's first step
++ * after it to the last notifier (PM_POST_SUSPEND). Past sleep_guard
++ * seconds a timer shows the sleeping task's stack, every task in D state
++ * and the CPUs' backtraces, then panics: the panic's log goes to ramoops,
++ * and panic=10 restarts the tablet, with a warm reset that keeps it
++ * (/var/lib/systemd/pstore after the next boot). A hang with interrupts
++ * off on that CPU is left to the watchdog, which the guard runs with
++ * reset enabled and a timeout 20 s longer (as far as it goes, ~80 s), if
++ * its driver registered it and userspace does not use it. The sleep
++ * itself is not timed. sleep_guard=0 turns the guard off.
++ */
++static uint sleep_guard = 60;
++module_param(sleep_guard, uint, 0644);
++MODULE_PARM_DESC(sleep_guard, "seconds a system sleep may take to go down or to come back before a panic (0: off)");
++
++#define GUARD_WDT_EXTRA			20
++
++static struct exynos_sleep_watchdog *guard_wdt_reg;
++static struct exynos_sleep_watchdog *guard_wdt;
++static struct hrtimer guard_timer;
++static struct task_struct *guard_task;
++static ktime_t guard_timeout;
++static const char *guard_step;
++static bool guard_armed;
++static bool guard_paused;
++static bool guard_notified;
++static unsigned int guard_count;
++
++void exynos7885_sleep_set_watchdog(struct exynos_sleep_watchdog *w)
++{
++	WRITE_ONCE(guard_wdt_reg, w);
++}
++EXPORT_SYMBOL_GPL(exynos7885_sleep_set_watchdog);
++
++static enum hrtimer_restart exynos7885_guard_fire(struct hrtimer *t)
++{
++	pr_emerg("exynos7885-sleep: system sleep %u stuck for %u s %s; the sleeping task:\n",
++		 guard_count, sleep_guard, guard_step);
++	if (guard_task)
++		sched_show_task(guard_task);
++	pr_emerg("exynos7885-sleep: tasks in D state:\n");
++	show_state_filter(TASK_UNINTERRUPTIBLE);
++	trigger_all_cpu_backtrace();
++	panic("system sleep stuck %s", guard_step);
++	return HRTIMER_NORESTART;
++}
++
++static void exynos7885_guard_start(const char *step)
++{
++	guard_step = step;
++	hrtimer_start(&guard_timer, guard_timeout, HRTIMER_MODE_REL_HARD);
++}
++
++/* PM_SUSPEND_PREPARE, the first notifier: start both clocks */
++static void exynos7885_guard_arm(void)
++{
++	struct exynos_sleep_watchdog *w = READ_ONCE(guard_wdt_reg);
++	unsigned int secs = READ_ONCE(sleep_guard);
++	int wdt = 0;
++
++	if (guard_armed || !secs)
++		return;
++
++	guard_count++;
++	guard_timeout = ktime_set(secs, 0);
++	guard_task = get_task_struct(current);
++	guard_wdt = NULL;
++	if (w) {
++		wdt = w->arm(w, secs + GUARD_WDT_EXTRA);
++		if (wdt > 0)
++			guard_wdt = w;
++	}
++	guard_armed = true;
++	guard_paused = false;
++	exynos7885_guard_start("going down");
++	if (wdt > 0)
++		pr_info("exynos7885-sleep: guard %u: panic after %u s, watchdog reset after %d s\n",
++			guard_count, secs, wdt);
++	else
++		pr_info("exynos7885-sleep: guard %u: panic after %u s, no watchdog (%d)\n",
++			guard_count, secs, wdt);
++}
++
++/* PM_POST_SUSPEND, the last notifier, or a failed PM_SUSPEND_PREPARE */
++static void exynos7885_guard_disarm(void)
++{
++	if (!guard_armed)
++		return;
++
++	hrtimer_cancel(&guard_timer);
++	if (guard_wdt)
++		guard_wdt->disarm(guard_wdt);
++	guard_wdt = NULL;
++	put_task_struct(guard_task);
++	guard_task = NULL;
++	guard_armed = false;
++}
++
++/* the platform's last step before the sleep: neither clock runs in it */
++static void exynos7885_guard_pause(bool wdt)
++{
++	if (!guard_armed || guard_paused)
++		return;
++
++	hrtimer_cancel(&guard_timer);
++	if (wdt && guard_wdt)
++		guard_wdt->pause(guard_wdt);
++	guard_paused = true;
++}
++
++static void exynos7885_guard_resume(bool wdt)
++{
++	if (!guard_armed || !guard_paused)
++		return;
++
++	if (wdt && guard_wdt)
++		guard_wdt->resume(guard_wdt);
++	exynos7885_guard_start("coming back");
++	guard_paused = false;
++}
++
++/*
++ * Two notifiers: the first one of PM_SUSPEND_PREPARE arms the guard, the
++ * last one of PM_POST_SUSPEND disarms it. When a notifier in between fails
++ * PM_SUSPEND_PREPARE, only those before it see PM_POST_SUSPEND, so the
++ * first notifier disarms then, as the last one never saw the preparation.
++ */
++static int exynos7885_guard_first(struct notifier_block *nb,
++				  unsigned long event, void *unused)
++{
++	switch (event) {
++	case PM_SUSPEND_PREPARE:
++		guard_notified = false;
++		exynos7885_guard_arm();
++		break;
++	case PM_POST_SUSPEND:
++		if (!guard_notified)
++			exynos7885_guard_disarm();
++		break;
++	}
++	return NOTIFY_DONE;
++}
++
++static int exynos7885_guard_last(struct notifier_block *nb,
++				 unsigned long event, void *unused)
++{
++	switch (event) {
++	case PM_SUSPEND_PREPARE:
++		guard_notified = true;
++		break;
++	case PM_POST_SUSPEND:
++		guard_notified = false;
++		exynos7885_guard_disarm();
++		break;
++	}
++	return NOTIFY_DONE;
++}
++
++static struct notifier_block exynos7885_guard_first_nb = {
++	.notifier_call = exynos7885_guard_first,
++	.priority = INT_MAX,
++};
++
++static struct notifier_block exynos7885_guard_last_nb = {
++	.notifier_call = exynos7885_guard_last,
++	.priority = INT_MIN,
++};
++
++/*
++ * s2idle: the platform's last step is prepare_late (after the noirq
++ * suspend of devices), its first one restore_early. Deep: the timer stops
++ * at prepare_late, the watchdog runs on until right before the CPU goes
++ * down (offlining the other CPUs, syscore), and the timer starts again
++ * at wake (after the other CPUs are back).
++ */
++static int exynos7885_s2idle_prepare_late(void)
++{
++	exynos7885_guard_pause(true);
++	return 0;
++}
++
++static void exynos7885_s2idle_restore_early(void)
++{
++	exynos7885_guard_resume(true);
++}
++
++static const struct platform_s2idle_ops exynos7885_s2idle_ops = {
++	.prepare_late = exynos7885_s2idle_prepare_late,
++	.restore_early = exynos7885_s2idle_restore_early,
++};
++
++static int exynos7885_sleep_prepare_late(void)
++{
++	exynos7885_guard_pause(false);
++	return 0;
++}
++
++static void exynos7885_sleep_wake(void)
++{
++	exynos7885_guard_resume(false);
++}
++
+ static noinstr int exynos7885_sleep_finisher(unsigned long state)
+ {
+ 	phys_addr_t pa_cpu_resume = __pa_symbol_nodebug((unsigned long)cpu_resume);
+@@ -521,6 +739,8 @@ static int exynos7885_sleep_enter(suspend_state_t state)
+ 	pr_info("exynos7885-sleep: #%u entering: connect requests %08x, wlbt stat %08x, gic pend2 %08x\n",
+ 		sleep_count, conn_req, pmu_raw_readl(WIFI_STAT),
+ 		gicd_ispendr ? readl(gicd_ispendr + 2 * 4) : 0);
++	if (guard_armed && guard_wdt)
++		guard_wdt->pause(guard_wdt);
+ 	t0 = __arch_counter_get_cntvct();
+ 	ret = cpu_pm_enter();
+ 	if (!ret) {
+@@ -529,6 +749,8 @@ static int exynos7885_sleep_enter(suspend_state_t state)
+ 		cpu_pm_exit();
+ 	}
+ 	t1 = __arch_counter_get_cntvct();
++	if (guard_armed && guard_wdt)
++		guard_wdt->resume(guard_wdt);
+ 
+ 	if (sys) {
+ 		pmu_write_fields(sicd_disarm, ARRAY_SIZE(sicd_disarm));
+@@ -547,7 +769,9 @@ static int exynos7885_sleep_enter(suspend_state_t state)
+ 
+ static const struct platform_suspend_ops exynos7885_sleep_ops = {
+ 	.valid = suspend_valid_only_mem,
++	.prepare_late = exynos7885_sleep_prepare_late,
+ 	.enter = exynos7885_sleep_enter,
++	.wake = exynos7885_sleep_wake,
+ };
+ 
+ void exynos7885_sleep_init(void)
+@@ -571,5 +795,11 @@ void exynos7885_sleep_init(void)
+ 	pm_set_vt_switch(vt_switch);
+ 	WRITE_ONCE(vt_switch_ready, true);
+ 
++	hrtimer_setup(&guard_timer, exynos7885_guard_fire, CLOCK_MONOTONIC,
++		      HRTIMER_MODE_REL_HARD);
++	register_pm_notifier(&exynos7885_guard_first_nb);
++	register_pm_notifier(&exynos7885_guard_last_nb);
++	s2idle_set_ops(&exynos7885_s2idle_ops);
++
+ 	suspend_set_ops(&exynos7885_sleep_ops);
+ }
+diff --git a/include/linux/soc/samsung/exynos-pmu.h b/include/linux/soc/samsung/exynos-pmu.h
+index 2bd9d12d9..598c5d84b 100644
+--- a/include/linux/soc/samsung/exynos-pmu.h
++++ b/include/linux/soc/samsung/exynos-pmu.h
+@@ -37,4 +37,25 @@ static inline struct regmap *exynos_get_pmu_regmap_by_phandle(struct device_node
+ }
+ #endif
+ 
++/*
++ * A hardware watchdog that the Exynos 7885 sleep guard (exynos7885-sleep.c)
++ * runs while a system sleep goes down and comes back: arm() starts it with
++ * a timeout in seconds and returns the timeout it got (or an error, e.g.
++ * when userspace has the watchdog), pause() stops it for the sleep itself,
++ * resume() starts it again with the full timeout, disarm() stops it and
++ * gives it back to its driver.
++ */
++struct exynos_sleep_watchdog {
++	int (*arm)(struct exynos_sleep_watchdog *w, unsigned int timeout);
++	void (*pause)(struct exynos_sleep_watchdog *w);
++	void (*resume)(struct exynos_sleep_watchdog *w);
++	void (*disarm)(struct exynos_sleep_watchdog *w);
++};
++
++#if defined(CONFIG_EXYNOS_PMU) && defined(CONFIG_ARM64) && defined(CONFIG_SUSPEND)
++void exynos7885_sleep_set_watchdog(struct exynos_sleep_watchdog *w);
++#else
++static inline void exynos7885_sleep_set_watchdog(struct exynos_sleep_watchdog *w) { }
++#endif
++
+ #endif /* __LINUX_SOC_EXYNOS_PMU_H */
+-- 
+2.53.0
+

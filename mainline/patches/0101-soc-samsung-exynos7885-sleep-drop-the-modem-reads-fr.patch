@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 101/123] soc: samsung: exynos7885-sleep: drop the modem reads
+ from the resume log
+
+With the modem, GNSS and ABOX core line on, every resume from system
+sleep hung; with it off (all else the same) the tablet came back on the
+RTC alarm. The likely culprit is the modem's control and status: the
+tablet has no modem and downstream reads those through the secure
+monitor on parts with one. Drop them, keep GNSS control and status and
+the ABOX core status (downstream reads both from Linux directly), and
+leave the line off by default.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/soc/samsung/exynos7885-sleep.c | 20 ++++++++++++--------
+ 1 file changed, 12 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/soc/samsung/exynos7885-sleep.c b/drivers/soc/samsung/exynos7885-sleep.c
+index d375d3e45..195537707 100644
+--- a/drivers/soc/samsung/exynos7885-sleep.c
++++ b/drivers/soc/samsung/exynos7885-sleep.c
+@@ -110,9 +110,7 @@ static const u16 wakeup_mask_regs[4] = {
+ #define CONNECT_REQ_STATUS		0x00d4
+ #define WIFI_CTRL_NS			0x0140
+ #define WIFI_STAT			0x0148
+-/* the other masters that may hold it: modem, GNSS, the audio DSP's core */
+-#define CP_CTRL_NS			0x0030
+-#define CP_STAT				0x0038
++/* the other masters that may hold it: GNSS, the audio DSP's core */
+ #define GNSS_CTRL_NS			0x0040
+ #define GNSS_STAT			0x0048
+ #define ABOX_CPU_STATUS			0x2524
+@@ -276,9 +274,16 @@ static bool idle_masks;
+ module_param(idle_masks, bool, 0644);
+ MODULE_PARM_DESC(idle_masks, "SICD with the idle wake-up masks instead of the suspend ones (test)");
+ 
+-static bool log_masters = true;
++/*
++ * Off by default (test): with this line on, every resume hung. The likely
++ * reason is the modem's control and status reads, which downstream does
++ * through the secure monitor on parts with a modem (this tablet has none);
++ * they are gone. Downstream reads GNSS control and the ABOX core status
++ * from Linux directly.
++ */
++static bool log_masters;
+ module_param(log_masters, bool, 0644);
+-MODULE_PARM_DESC(log_masters, "log CP, GNSS and ABOX core state on resume");
++MODULE_PARM_DESC(log_masters, "log GNSS and ABOX core state on resume (test, default off)");
+ 
+ static void __iomem *eint_pend;
+ static void __iomem *gicd_ispendr;
+@@ -410,9 +415,8 @@ static void exynos7885_sleep_show_wakeup(int ret, u64 us)
+ 		sleep_count, conn_req, pmu_raw_readl(CONNECT_REQ_STATUS),
+ 		pmu_raw_readl(WIFI_CTRL_NS), pmu_raw_readl(WIFI_STAT));
+ 	if (log_masters)
+-		pr_info("exynos7885-sleep: #%u cp ctrl %08x stat %08x; gnss ctrl %08x stat %08x; abox cpu %08x\n",
+-			sleep_count, pmu_raw_readl(CP_CTRL_NS),
+-			pmu_raw_readl(CP_STAT), pmu_raw_readl(GNSS_CTRL_NS),
++		pr_info("exynos7885-sleep: #%u gnss ctrl %08x stat %08x; abox cpu %08x\n",
++			sleep_count, pmu_raw_readl(GNSS_CTRL_NS),
+ 			pmu_raw_readl(GNSS_STAT), pmu_raw_readl(ABOX_CPU_STATUS));
+ 
+ 	if (!ret)
+-- 
+2.53.0
+

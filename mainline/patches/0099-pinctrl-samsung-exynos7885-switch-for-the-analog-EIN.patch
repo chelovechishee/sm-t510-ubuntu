@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 099/123] pinctrl: samsung: exynos7885: switch for the analog
+ EINT filter in sleep
+
+pinctrl_exynos.eint_analog=0 keeps the digital filter on the wake-up
+EINTs in system sleep, for tests.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/pinctrl/samsung/pinctrl-exynos.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/pinctrl/samsung/pinctrl-exynos.c b/drivers/pinctrl/samsung/pinctrl-exynos.c
+index 9ac9cbd44..f6b791355 100644
+--- a/drivers/pinctrl/samsung/pinctrl-exynos.c
++++ b/drivers/pinctrl/samsung/pinctrl-exynos.c
+@@ -18,6 +18,7 @@
+ #include <linux/interrupt.h>
+ #include <linux/irqdomain.h>
+ #include <linux/irq.h>
++#include <linux/moduleparam.h>
+ #include <linux/irqchip/chained_irq.h>
+ #include <linux/of.h>
+ #include <linux/of_irq.h>
+@@ -952,11 +953,16 @@ void exynos_pinctrl_suspend(struct samsung_pin_bank *bank)
+  * Exynos7885: as the vendor kernel, the wake-up EINTs sleep with the analog
+  * filter and go back to the digital one on resume. The digital filter is
+  * clocked, and in system sleep (SICD) a key press behind it was missed.
++ * pinctrl_exynos.eint_analog=0 keeps the digital filter (test).
+  */
++static bool eint_analog = true;
++module_param(eint_analog, bool, 0644);
++MODULE_PARM_DESC(eint_analog, "Exynos7885: analog filter on the wake-up EINTs in sleep");
++
+ void exynos7885_pinctrl_suspend(struct samsung_pin_bank *bank)
+ {
+ 	exynos_pinctrl_suspend(bank);
+-	if (bank->eint_type == EINT_TYPE_WKUP)
++	if (bank->eint_type == EINT_TYPE_WKUP && eint_analog)
+ 		exynos_eint_set_filter(bank, EXYNOS_FLTCON_ANALOG);
+ }
+ 
+-- 
+2.53.0
+

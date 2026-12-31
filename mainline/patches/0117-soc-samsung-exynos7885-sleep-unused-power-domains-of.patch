@@ -1,0 +1,273 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 117/123] soc: samsung: exynos7885-sleep: unused power domains
+ off in sleep
+
+All power domains stay on, as S-Boot leaves them. sleep_domains (default
+0) switches off for each sleep those that sleep does not need: bit 0
+MFCMSCL (no driver uses it), bit 1 CAM and ISP (skipped while a camera's
+D-PHY is on). Their clock controllers have no driver, so S-Boot's settings
+are saved before and written back after. The steps run inside the sleep
+guard's windows.
+
+DISPAUD, G3D and FSYS are left on: the audio DSP and the display path,
+the GPU's PLL that the APM sets up, the eMMC.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/soc/samsung/exynos7885-sleep.c | 197 +++++++++++++++++++++++++
+ 1 file changed, 197 insertions(+)
+
+diff --git a/drivers/soc/samsung/exynos7885-sleep.c b/drivers/soc/samsung/exynos7885-sleep.c
+index c862a156c..19b79677f 100644
+--- a/drivers/soc/samsung/exynos7885-sleep.c
++++ b/drivers/soc/samsung/exynos7885-sleep.c
+@@ -31,6 +31,9 @@
+  * one-time low-power settings of Samsung's kernel that S-Boot left different
+  * (they are listed at boot).
+  *
++ * The power domains of blocks that sleep does not need stay on, as S-Boot
++ * leaves them; sleep_domains= switches some of them off for each sleep.
++ *
+  * The sleep guard (below) turns a sleep that hangs on its way down or back
+  * into a panic, whose log ramoops keeps, for s2idle as for deep sleep.
+  */
+@@ -322,6 +325,86 @@ static const struct kernel_param_ops vt_switch_ops = {
+ module_param_cb(vt_switch, &vt_switch_ops, &vt_switch, 0644);
+ MODULE_PARM_DESC(vt_switch, "let a system sleep switch the VT (as console_suspend=0 asks; default off)");
+ 
++/*
++ * The power domains nothing uses in system sleep: MFCMSCL (video codec,
++ * scaler, JPEG, G2D) and ISP have no driver here, CAM (the CSIS receivers) is
++ * only used while a camera streams. S-Boot leaves them on with their clocks
++ * running. The camera's domain hangs under the ISP's downstream, hence one
++ * bit for both. Not here: DISPAUD (the audio DSP and the display path are in
++ * it), G3D (its PLL is the APM's to set up again) and FSYS (eMMC).
++ *
++ * A domain that goes off loses its registers. Its clock controller has no
++ * driver either, so the settings S-Boot made are saved before and written
++ * back after, in the order downstream does; the blocks behind it are set up
++ * by their drivers at each use.
++ */
++#define SLEEP_DOMAIN_MFCMSCL		BIT(0)
++#define SLEEP_DOMAIN_CAMISP		BIT(1)
++
++static uint sleep_domains;
++module_param(sleep_domains, uint, 0644);
++MODULE_PARM_DESC(sleep_domains, "power domains off in system sleep, bits 0 MFCMSCL, 1 CAM and ISP (default 0: none)");
++
++#define PD_CFG_ON			0xf
++#define PD_TIMEOUT_US			2000
++/* the CSIS D-PHYs' isolation: a set bit means a camera streams */
++#define CSIS_PHY_ISO(n)			(0x067c + (n) * 4)
++
++/* what the PMU does to the domain when it goes off; + 4 per domain */
++static const struct exynos7885_pmu_field pd_off_sys_pwr[] = {
++	{ 0x13c8, 0x3, 0x3 },			/* CLKSTOP_OPEN_CMU */
++	{ 0x1448, 0x1, 0x0 },			/* FORCE_AUTOCLKGATE_CMU */
++	{ 0x1488, 0x1, 0x0 },			/* CLKSTOP_CMU */
++	{ 0x14c8, 0x1, 0x0 },			/* DISABLE_PLL_CMU */
++	{ 0x1508, 0x3, 0x0 },			/* RESET_LOGIC */
++	{ 0x1548, 0x3, 0x0 },			/* MEMORY */
++	{ 0x1588, 0x3, 0x0 },			/* RESET_CMU */
++	{ 0x1608, 0x1, 0x0 },			/* LPI_RESIDUAL_CMU */
++};
++
++#define PD_MAX_REGS			20
++#define PD_SYSREG			BIT(15)	/* offset in the second block */
++
++struct exynos7885_pd {
++	const char *name;
++	u16 cfg;
++	u8 index;				/* of its SYS_PWR registers */
++	u32 cmu_base;
++	u32 sysreg_base;
++	u16 regs[PD_MAX_REGS];			/* 0 ends the list */
++
++	void __iomem *cmu;
++	void __iomem *sysreg;
++	bool off;
++	u32 saved[PD_MAX_REGS];
++	u32 saved_sys_pwr[ARRAY_SIZE(pd_off_sys_pwr)];
++};
++
++static struct exynos7885_pd pd_mfcmscl = {
++	.name = "mfcmscl", .cfg = 0x4040, .index = 0,
++	.cmu_base = 0x12cb0000, .sysreg_base = 0x12ca3000,
++	/* divider, input muxes, Q-channels, controller option, DRCG */
++	.regs = { 0x1800, 0x0100, 0x0120, 0x3024, 0x3020, 0x301c, 0x3018,
++		  0x3014, 0x3010, 0x300c, 0x3008, 0x3004, 0x3000, 0x0800,
++		  PD_SYSREG },
++};
++
++static struct exynos7885_pd pd_isp = {
++	.name = "isp", .cfg = 0x4060, .index = 1,
++	.cmu_base = 0x14700000, .sysreg_base = 0x14711000,
++	.regs = { 0x1800, 0x0100, 0x0120, 0x0140, 0x3034, 0x3030, 0x302c,
++		  0x3028, 0x3024, 0x3020, 0x301c, 0x3010, 0x300c, 0x3008,
++		  0x3004, 0x3000, 0x0800, PD_SYSREG },
++};
++
++static struct exynos7885_pd pd_cam = {
++	.name = "cam", .cfg = 0x4080, .index = 2,
++	.cmu_base = 0x14500000, .sysreg_base = 0x14511000,
++	.regs = { 0x1800, 0x0100, 0x3038, 0x3034, 0x3030, 0x302c, 0x3024,
++		  0x3020, 0x301c, 0x3018, 0x3014, 0x3010, 0x300c, 0x3008,
++		  0x3004, 0x0800, PD_SYSREG },
++};
++
+ static void __iomem *eint_pend;
+ static void __iomem *gicd_ispendr;
+ static unsigned int sleep_count;
+@@ -645,6 +728,116 @@ static struct notifier_block exynos7885_guard_last_nb = {
+ 	.priority = INT_MIN,
+ };
+ 
++static void __iomem *exynos7885_pd_reg(struct exynos7885_pd *pd, unsigned int i)
++{
++	if (pd->regs[i] & PD_SYSREG)
++		return pd->sysreg + (pd->regs[i] & ~PD_SYSREG);
++	return pd->cmu + pd->regs[i];
++}
++
++static int exynos7885_pd_wait(struct exynos7885_pd *pd, u32 state)
++{
++	u32 val;
++
++	return read_poll_timeout_atomic(pmu_raw_readl, val,
++					(val & PD_CFG_ON) == state,
++					10, PD_TIMEOUT_US, false,
++					PD_STATUS(pd->cfg));
++}
++
++static void exynos7885_pd_on(struct exynos7885_pd *pd)
++{
++	unsigned int i;
++	int ret;
++
++	if (!pd->off)
++		return;
++
++	pmu_raw_writel(PD_CFG_ON, pd->cfg);
++	ret = exynos7885_pd_wait(pd, PD_CFG_ON);
++	if (ret) {
++		/* its registers would not answer: leave them alone */
++		pr_err("exynos7885-sleep: domain %s does not come back: %08x\n",
++		       pd->name, pmu_raw_readl(PD_STATUS(pd->cfg)));
++		return;
++	}
++	pd->off = false;
++
++	for (i = 0; i < PD_MAX_REGS && pd->regs[i]; i++)
++		writel(pd->saved[i], exynos7885_pd_reg(pd, i));
++	for (i = 0; i < ARRAY_SIZE(pd_off_sys_pwr); i++)
++		pmu_raw_writel(pd->saved_sys_pwr[i],
++			       pd_off_sys_pwr[i].offset + pd->index * 4);
++}
++
++static bool exynos7885_pd_off(struct exynos7885_pd *pd)
++{
++	unsigned int i;
++	u32 val;
++
++	if (pd->off || (pmu_raw_readl(PD_STATUS(pd->cfg)) & PD_CFG_ON) != PD_CFG_ON)
++		return false;
++	if (!pd->cmu)
++		pd->cmu = ioremap(pd->cmu_base, 0x4000);
++	if (!pd->sysreg)
++		pd->sysreg = ioremap(pd->sysreg_base, 0x4);
++	if (!pd->cmu || !pd->sysreg)
++		return false;
++
++	for (i = 0; i < PD_MAX_REGS && pd->regs[i]; i++)
++		pd->saved[i] = readl(exynos7885_pd_reg(pd, i));
++	for (i = 0; i < ARRAY_SIZE(pd_off_sys_pwr); i++) {
++		u32 offset = pd_off_sys_pwr[i].offset + pd->index * 4;
++
++		val = pmu_raw_readl(offset);
++		pd->saved_sys_pwr[i] = val;
++		val &= ~pd_off_sys_pwr[i].mask;
++		pmu_raw_writel(val | pd_off_sys_pwr[i].val, offset);
++	}
++
++	pd->off = true;
++	pmu_raw_writel(0, pd->cfg);
++	if (exynos7885_pd_wait(pd, 0)) {
++		pr_warn("exynos7885-sleep: domain %s does not go off: %08x\n",
++			pd->name, pmu_raw_readl(PD_STATUS(pd->cfg)));
++		exynos7885_pd_on(pd);
++		return false;
++	}
++	return true;
++}
++
++static void exynos7885_domains_off(void)
++{
++	unsigned int want = READ_ONCE(sleep_domains);
++
++	if (!want)
++		return;
++
++	if (want & SLEEP_DOMAIN_MFCMSCL)
++		exynos7885_pd_off(&pd_mfcmscl);
++	if (want & SLEEP_DOMAIN_CAMISP) {
++		if ((pmu_raw_readl(CSIS_PHY_ISO(0)) |
++		     pmu_raw_readl(CSIS_PHY_ISO(1))) & BIT(0))
++			pr_info("exynos7885-sleep: a camera is on, CAM and ISP stay on\n");
++		else if (exynos7885_pd_off(&pd_cam))
++			exynos7885_pd_off(&pd_isp);
++	}
++	pr_info("exynos7885-sleep: domains on in sleep 0x%02x\n",
++		power_domains_on());
++}
++
++static void exynos7885_domains_on(void)
++{
++	if (!pd_mfcmscl.off && !pd_isp.off && !pd_cam.off)
++		return;
++
++	exynos7885_pd_on(&pd_mfcmscl);
++	exynos7885_pd_on(&pd_isp);
++	exynos7885_pd_on(&pd_cam);
++	pr_info("exynos7885-sleep: domains on after sleep 0x%02x\n",
++		power_domains_on());
++}
++
+ /*
+  * s2idle: the platform's last step is prepare_late (after the noirq
+  * suspend of devices), its first one restore_early. Deep: the timer stops
+@@ -654,6 +847,7 @@ static struct notifier_block exynos7885_guard_last_nb = {
+  */
+ static int exynos7885_s2idle_prepare_late(void)
+ {
++	exynos7885_domains_off();
+ 	exynos7885_guard_pause(true);
+ 	return 0;
+ }
+@@ -661,6 +855,7 @@ static int exynos7885_s2idle_prepare_late(void)
+ static void exynos7885_s2idle_restore_early(void)
+ {
+ 	exynos7885_guard_resume(true);
++	exynos7885_domains_on();
+ }
+ 
+ static const struct platform_s2idle_ops exynos7885_s2idle_ops = {
+@@ -670,6 +865,7 @@ static const struct platform_s2idle_ops exynos7885_s2idle_ops = {
+ 
+ static int exynos7885_sleep_prepare_late(void)
+ {
++	exynos7885_domains_off();
+ 	exynos7885_guard_pause(false);
+ 	return 0;
+ }
+@@ -677,6 +873,7 @@ static int exynos7885_sleep_prepare_late(void)
+ static void exynos7885_sleep_wake(void)
+ {
+ 	exynos7885_guard_resume(false);
++	exynos7885_domains_on();
+ }
+ 
+ static noinstr int exynos7885_sleep_finisher(unsigned long state)
+-- 
+2.53.0
+

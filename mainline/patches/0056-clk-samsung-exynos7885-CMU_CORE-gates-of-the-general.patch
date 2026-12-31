@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 56/81] clk: samsung: exynos7885: CMU_CORE gates of the general
- purpose ADC
+Subject: [PATCH 056/123] clk: samsung: exynos7885: CMU_CORE gates of the
+ general purpose ADC
 
 The thermistors of the battery, the AP, the RF part and the board sit
 on the general purpose ADC (WRAP_ADC_IF, 0x120a0000), whose APB clock

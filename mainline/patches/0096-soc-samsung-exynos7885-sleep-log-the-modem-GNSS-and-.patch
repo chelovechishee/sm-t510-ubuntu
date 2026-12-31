@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 096/123] soc: samsung: exynos7885-sleep: log the modem, GNSS
+ and audio DSP state
+
+Next to the connect requests, log CP and GNSS control and status and
+the ABOX core status on each resume, to tell which master holds the
+memory interface up.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/soc/samsung/exynos7885-sleep.c | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/drivers/soc/samsung/exynos7885-sleep.c b/drivers/soc/samsung/exynos7885-sleep.c
+index 49e50dc5e..8c33f041a 100644
+--- a/drivers/soc/samsung/exynos7885-sleep.c
++++ b/drivers/soc/samsung/exynos7885-sleep.c
+@@ -96,6 +96,12 @@
+ #define CONNECT_REQ_STATUS		0x00d4
+ #define WIFI_CTRL_NS			0x0140
+ #define WIFI_STAT			0x0148
++/* the other masters that may hold it: modem, GNSS, the audio DSP's core */
++#define CP_CTRL_NS			0x0030
++#define CP_STAT				0x0038
++#define GNSS_CTRL_NS			0x0040
++#define GNSS_STAT			0x0048
++#define ABOX_CPU_STATUS			0x2524
+ 
+ #define TOP_BUS_OPTION			0x2c08
+ #define TOP_BUS_MIF_OPTION		0x2c88
+@@ -381,6 +387,10 @@ static void exynos7885_sleep_show_wakeup(int ret, u64 us)
+ 	pr_info("exynos7885-sleep: #%u connect requests %08x before, %08x after; wlbt ctrl %08x stat %08x\n",
+ 		sleep_count, conn_req, pmu_raw_readl(CONNECT_REQ_STATUS),
+ 		pmu_raw_readl(WIFI_CTRL_NS), pmu_raw_readl(WIFI_STAT));
++	pr_info("exynos7885-sleep: #%u cp ctrl %08x stat %08x; gnss ctrl %08x stat %08x; abox cpu %08x\n",
++		sleep_count, pmu_raw_readl(CP_CTRL_NS), pmu_raw_readl(CP_STAT),
++		pmu_raw_readl(GNSS_CTRL_NS), pmu_raw_readl(GNSS_STAT),
++		pmu_raw_readl(ABOX_CPU_STATUS));
+ 
+ 	if (!ret)
+ 		return;
+-- 
+2.53.0
+

@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 093/123] soc: samsung: exynos7885-sleep: log the connect
+ requests and WLBT state
+
+The vendor logs PMU CONNECT_REQ_STATUS (0xd4), the masters' TCXO, power
+and MIF requests, when the MIF did not go down in sleep. Log it before
+and after each sleep, with WIFI_CTRL_NS and WIFI_STAT.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/soc/samsung/exynos7885-sleep.c | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/drivers/soc/samsung/exynos7885-sleep.c b/drivers/soc/samsung/exynos7885-sleep.c
+index 0517f6019..49e50dc5e 100644
+--- a/drivers/soc/samsung/exynos7885-sleep.c
++++ b/drivers/soc/samsung/exynos7885-sleep.c
+@@ -92,6 +92,11 @@
+ /* SICD's wake-up sources: all but a few internal ones */
+ #define WAKEUP_MASK_SICD		0x400201c0
+ 
++/* the masters' TCXO, power and MIF requests; the vendor logs it when MIF stays up */
++#define CONNECT_REQ_STATUS		0x00d4
++#define WIFI_CTRL_NS			0x0140
++#define WIFI_STAT			0x0148
++
+ #define TOP_BUS_OPTION			0x2c08
+ #define TOP_BUS_MIF_OPTION		0x2c88
+ 
+@@ -251,6 +256,7 @@ static void __iomem *eint_pend;
+ static void __iomem *gicd_ispendr;
+ static unsigned int sleep_count;
+ static int psci_ret;
++static u32 conn_req;
+ 
+ static void pmu_write_fields(const struct exynos7885_pmu_field *f,
+ 			     unsigned int n)
+@@ -372,6 +378,9 @@ static void exynos7885_sleep_show_wakeup(int ret, u64 us)
+ 		eint_pend ? readl(eint_pend) : 0,
+ 		eint_pend ? readl(eint_pend + 4) : 0,
+ 		eint_pend ? readl(eint_pend + 8) : 0);
++	pr_info("exynos7885-sleep: #%u connect requests %08x before, %08x after; wlbt ctrl %08x stat %08x\n",
++		sleep_count, conn_req, pmu_raw_readl(CONNECT_REQ_STATUS),
++		pmu_raw_readl(WIFI_CTRL_NS), pmu_raw_readl(WIFI_STAT));
+ 
+ 	if (!ret)
+ 		return;
+@@ -432,6 +441,7 @@ static int exynos7885_sleep_enter(suspend_state_t state)
+ 	}
+ 
+ 	psci_ret = 0;
++	conn_req = pmu_raw_readl(CONNECT_REQ_STATUS);
+ 	t0 = __arch_counter_get_cntvct();
+ 	ret = cpu_pm_enter();
+ 	if (!ret) {
+-- 
+2.53.0
+

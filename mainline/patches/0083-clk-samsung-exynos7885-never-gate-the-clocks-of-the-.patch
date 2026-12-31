@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Expatrocious <92207774+Expatrocious@users.noreply.github.com>
-Subject: [PATCH 83/83] clk: samsung: exynos7885: never gate the clocks of the
- ADC
+Subject: [PATCH 083/123] clk: samsung: exynos7885: never gate the clocks of
+ the ADC
 
 The ADC has two APB ports. S0 is the kernel's (thermistors, headset jack).
 S1 has another reader, by all signs the firmware of the wireless chip: with
@@ -58,5 +58,5 @@ index ea9eb199d..75a382ccf 100644
  
  static const struct samsung_cmu_info core_cmu_info __initconst = {
 -- 
-2.56.1
+2.53.0
 

@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 097/123] net: wireless: scsc: log the host suspend mode for
+ system sleep
+
+Log the result of setting and clearing the host suspend mode around
+system sleep; the firmware's answer was only visible at debug level.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/net/wireless/scsc/dev.c | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/net/wireless/scsc/dev.c b/drivers/net/wireless/scsc/dev.c
+index 2254e0934..f0afc26c7 100755
+--- a/drivers/net/wireless/scsc/dev.c
++++ b/drivers/net/wireless/scsc/dev.c
+@@ -309,6 +309,7 @@ static int slsi_dev_pm_notifier(struct notifier_block *nb, unsigned long event,
+ {
+ 	struct slsi_dev   *sdev = container_of(nb, struct slsi_dev, pm_notifier);
+ 	struct net_device *dev;
++	int ret;
+ 
+ 	if (event != PM_SUSPEND_PREPARE && event != PM_POST_SUSPEND)
+ 		return NOTIFY_DONE;
+@@ -326,11 +327,14 @@ static int slsi_dev_pm_notifier(struct notifier_block *nb, unsigned long event,
+ 		return NOTIFY_DONE;
+ 
+ 	if (event == PM_SUSPEND_PREPARE) {
+-		if (!slsi_set_host_suspend_mode(sdev, dev, 1))
++		ret = slsi_set_host_suspend_mode(sdev, dev, 1);
++		if (!ret)
+ 			sdev->pm_host_suspend = true;
+ 	} else {
+-		slsi_set_host_suspend_mode(sdev, dev, 0);
++		ret = slsi_set_host_suspend_mode(sdev, dev, 0);
+ 	}
++	SLSI_INFO(sdev, "host suspend mode %s for sleep: %d\n",
++		  event == PM_SUSPEND_PREPARE ? "on" : "off", ret);
+ 	return NOTIFY_DONE;
+ }
+ 
+-- 
+2.53.0
+

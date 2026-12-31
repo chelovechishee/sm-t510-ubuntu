@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 106/123] soc: samsung: exynos7885-sleep: log the last step
+ before the CPU goes down
+
+A sleep on battery never came back after nine short ones, and nothing of
+its entry reached the journal. Print one line right before cpu_suspend()
+with the connect requests, the WLBT status and the GIC pending bits of
+the WLBT mailbox: with console_suspend=0 and ignore_loglevel it lands in
+the ramoops console and survives the forced reset.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/soc/samsung/exynos7885-sleep.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/drivers/soc/samsung/exynos7885-sleep.c b/drivers/soc/samsung/exynos7885-sleep.c
+index 195537707..157b81b2f 100644
+--- a/drivers/soc/samsung/exynos7885-sleep.c
++++ b/drivers/soc/samsung/exynos7885-sleep.c
+@@ -484,6 +484,15 @@ static int exynos7885_sleep_enter(suspend_state_t state)
+ 
+ 	psci_ret = 0;
+ 	conn_req = pmu_raw_readl(CONNECT_REQ_STATUS);
++	/*
++	 * The last line before the CPU goes down: with console_suspend=0 and
++	 * ignore_loglevel it reaches the ramoops console, so a sleep that never
++	 * comes back shows how far it got. GICD_ISPENDR2 holds the WLBT
++	 * mailbox (SPI 57, bit 25).
++	 */
++	pr_info("exynos7885-sleep: #%u entering: connect requests %08x, wlbt stat %08x, gic pend2 %08x\n",
++		sleep_count, conn_req, pmu_raw_readl(WIFI_STAT),
++		gicd_ispendr ? readl(gicd_ispendr + 2 * 4) : 0);
+ 	t0 = __arch_counter_get_cntvct();
+ 	ret = cpu_pm_enter();
+ 	if (!ret) {
+-- 
+2.53.0
+

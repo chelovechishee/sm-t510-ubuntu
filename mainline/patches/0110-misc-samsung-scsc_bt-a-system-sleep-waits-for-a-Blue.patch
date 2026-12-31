@@ -1,0 +1,195 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 110/123] misc: samsung: scsc_bt: a system sleep waits for a
+ Bluetooth power change
+
+The sleep hook turns Bluetooth off before a sleep with "bluetoothctl
+power off". The HCI core tells bluetoothd that the controller is off,
+which answers the hook, before it calls the driver's close; close stops
+the BT service and, Wi-Fi being down already for the sleep, the whole
+WLBT core. The HCI core's own sleep notifier skips a controller that is
+no longer up, so that stop ran into the sleep: in one sleep (20 Dec) the
+stop's confirmation was still missing 80 ms later, at the last line the
+journal got, and the tablet never came back; in an earlier one (19 Dec)
+mxman_close() shut the core down while the core's device suspended
+(mxman_suspend() waited for its mutex) and the sleep was given up.
+
+A PM notifier now waits, up to 10 s, while open or close runs, or the
+controller is down but not yet closed; it logs how long it waited, and
+gives the sleep up (-EBUSY) if close still runs then.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/misc/samsung/scsc_bt/scsc_bluez.c | 88 +++++++++++++++++++++--
+ 1 file changed, 84 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/misc/samsung/scsc_bt/scsc_bluez.c b/drivers/misc/samsung/scsc_bt/scsc_bluez.c
+index 1c837d3e2..f8bd1cf26 100644
+--- a/drivers/misc/samsung/scsc_bt/scsc_bluez.c
++++ b/drivers/misc/samsung/scsc_bt/scsc_bluez.c
+@@ -13,10 +13,20 @@
+  *   echo 1 > /sys/module/scsc_bt/parameters/enable
+  * The HCI core powers a new controller on at once, and a failed first power
+  * on would keep it from bluetoothd for good.
++ *
++ * A system sleep waits for a power off on its way: bluetoothd hears of
++ * the power off, and answers "bluetoothctl power off", before the HCI core
++ * calls close, which stops the BT service and, with Wi-Fi already down,
++ * the whole WLBT core; the HCI core's own sleep notifier skips a
++ * controller that is no longer up. So the stop ran into the freezer and
++ * the suspend of the core's devices (mxman_suspend() waiting for
++ * mxman_close()), and one such sleep never came back.
+  */
+ 
++#include <linux/delay.h>
+ #include <linux/kthread.h>
+ #include <linux/module.h>
++#include <linux/suspend.h>
+ #include <linux/workqueue.h>
+ #include <net/bluetooth/bluetooth.h>
+ #include <net/bluetooth/hci_core.h>
+@@ -40,6 +50,12 @@ static struct scsc_bluez {
+ 	struct task_struct *rx_thread;
+ 	bool stopping;
+ 
++	/* open or close running: a system sleep waits for it */
++	atomic_t power_busy;
++	struct mutex hdev_lock;		/* hdev against the sleep notifier */
++	struct notifier_block pm_nb;
++	bool pm_registered;
++
+ 	/* H4 reassembly */
+ 	struct sk_buff *rx_skb;
+ 	unsigned int rx_need;		/* bytes left of the header or payload */
+@@ -47,6 +63,8 @@ static struct scsc_bluez {
+ 	u8 rx_buf[HCI_MAX_FRAME_SIZE + 1];
+ } bz = {
+ 	.work = __WORK_INITIALIZER(bz.work, scsc_bluez_work),
++	.power_busy = ATOMIC_INIT(0),
++	.hdev_lock = __MUTEX_INITIALIZER(bz.hdev_lock),
+ };
+ 
+ static void scsc_bluez_recv(struct hci_dev *hdev, const u8 *data, size_t count)
+@@ -150,10 +168,11 @@ static int scsc_bluez_open(struct hci_dev *hdev)
+ {
+ 	int err;
+ 
++	atomic_inc(&bz.power_busy);
+ 	/* starts the BT service: firmware, shared memory, interrupts */
+ 	err = bz.fops->open(NULL, &bz.file);
+ 	if (err)
+-		return err;
++		goto out;
+ 
+ 	WRITE_ONCE(bz.stopping, false);
+ 	bz.rx_thread = kthread_run(scsc_bluez_rx_thread, hdev, "scsc_bluez");
+@@ -162,12 +181,16 @@ static int scsc_bluez_open(struct hci_dev *hdev)
+ 		bz.rx_thread = NULL;
+ 		bz.fops->release(NULL, &bz.file);
+ 	}
+-
++out:
++	atomic_dec(&bz.power_busy);
+ 	return err;
+ }
+ 
+ static int scsc_bluez_close(struct hci_dev *hdev)
+ {
++	int err;
++
++	atomic_inc(&bz.power_busy);
+ 	if (bz.rx_thread) {
+ 		/* the blocking read returns once an error is counted; release
+ 		 * clears the count
+@@ -182,7 +205,56 @@ static int scsc_bluez_close(struct hci_dev *hdev)
+ 	kfree_skb(bz.rx_skb);
+ 	bz.rx_skb = NULL;
+ 
+-	return bz.fops->release(NULL, &bz.file);
++	/* stops the BT service, and the WLBT core when it was the last user */
++	err = bz.fops->release(NULL, &bz.file);
++	atomic_dec(&bz.power_busy);
++	return err;
++}
++
++/*
++ * A power off on its way: the HCI core took the controller down (HCI_UP
++ * clear) but has yet to call close (HCI_RUNNING still set), or close
++ * runs. A power on, from open to the end of its setup, counts too.
++ */
++static bool scsc_bluez_powering(void)
++{
++	bool busy;
++
++	if (atomic_read(&bz.power_busy))
++		return true;
++	if (!mutex_trylock(&bz.hdev_lock))
++		return true;
++	busy = bz.hdev && test_bit(HCI_RUNNING, &bz.hdev->flags) &&
++	       !test_bit(HCI_UP, &bz.hdev->flags);
++	mutex_unlock(&bz.hdev_lock);
++	return busy;
++}
++
++#define SCSC_BLUEZ_SLEEP_WAIT_MS	10000
++
++static int scsc_bluez_pm_notifier(struct notifier_block *nb,
++				  unsigned long event, void *unused)
++{
++	unsigned int ms = 0;
++
++	if (event != PM_SUSPEND_PREPARE)
++		return NOTIFY_DONE;
++
++	while (scsc_bluez_powering() && ms < SCSC_BLUEZ_SLEEP_WAIT_MS) {
++		msleep(20);
++		ms += 20;
++	}
++	if (!ms)
++		return NOTIFY_DONE;
++
++	if (atomic_read(&bz.power_busy)) {
++		pr_warn("scsc_bluez: the Bluetooth power change still runs after %u ms, no sleep\n",
++			ms);
++		return notifier_from_errno(-EBUSY);
++	}
++	pr_info("scsc_bluez: the sleep waited %u ms for a Bluetooth power change%s\n",
++		ms, scsc_bluez_powering() ? " and goes on without its end" : "");
++	return NOTIFY_DONE;
+ }
+ 
+ static int scsc_bluez_send(struct hci_dev *hdev, struct sk_buff *skb)
+@@ -219,6 +291,7 @@ static void scsc_bluez_work(struct work_struct *work)
+ 	struct hci_dev *hdev;
+ 	int err;
+ 
++	mutex_lock(&bz.hdev_lock);
+ 	if (READ_ONCE(bz.enable) && dev && !bz.hdev) {
+ 		hdev = hci_alloc_dev();
+ 		if (!hdev)
+@@ -234,14 +307,21 @@ static void scsc_bluez_work(struct work_struct *work)
+ 		if (err < 0) {
+ 			dev_err(dev, "hci_register_dev failed (%d)\n", err);
+ 			hci_free_dev(hdev);
+-			return;
++			goto out;
+ 		}
+ 		bz.hdev = hdev;
++		if (!bz.pm_registered) {
++			bz.pm_nb.notifier_call = scsc_bluez_pm_notifier;
++			register_pm_notifier(&bz.pm_nb);
++			bz.pm_registered = true;
++		}
+ 	} else if (!READ_ONCE(bz.enable) && bz.hdev) {
+ 		hci_unregister_dev(bz.hdev);
+ 		hci_free_dev(bz.hdev);
+ 		bz.hdev = NULL;
+ 	}
++out:
++	mutex_unlock(&bz.hdev_lock);
+ }
+ 
+ /*
+-- 
+2.53.0
+

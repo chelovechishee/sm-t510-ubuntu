@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 80/81] drm/tiny: exynos7885-decon: no scan-out DMA while the
+Subject: [PATCH 080/123] drm/tiny: exynos7885-decon: no scan-out DMA while the
  display is off
 
 A disabled CRTC still had DMA channel G0 read the (black) bootloader

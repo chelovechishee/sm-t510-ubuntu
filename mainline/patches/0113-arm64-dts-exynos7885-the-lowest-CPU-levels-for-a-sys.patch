@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 113/123] arm64: dts: exynos7885: the lowest CPU levels for a
+ system sleep
+
+cpufreq-dt sets a policy to its suspend OPP for a system sleep. Without
+one each cluster stayed at the level it had when the sleep began, as a
+rule a high one, as the sleep's own work is the last load; in s2idle the
+clusters stay on all through the sleep. opp-suspend on the lowest level
+of each table: 936 MHz (A73), 449 MHz (A53).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/exynos/exynos7885.dtsi | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos7885.dtsi b/arch/arm64/boot/dts/exynos/exynos7885.dtsi
+index b59511660..3ca0a432d 100644
+--- a/arch/arm64/boot/dts/exynos/exynos7885.dtsi
++++ b/arch/arm64/boot/dts/exynos/exynos7885.dtsi
+@@ -278,9 +278,11 @@ cpucl0_opp_table: opp-table-cpucl0 {
+ 		compatible = "operating-points-v2";
+ 		opp-shared;
+ 
++		/* the lowest level for a system sleep: in s2idle the cluster stays on */
+ 		opp-936000000 {
+ 			opp-hz = /bits/ 64 <936000000>;
+ 			opp-microvolt = <700000>;
++			opp-suspend;
+ 		};
+ 
+ 		opp-1144000000 {
+@@ -321,6 +323,7 @@ cpucl1_opp_table: opp-table-cpucl1 {
+ 		opp-449000000 {
+ 			opp-hz = /bits/ 64 <449000000>;
+ 			opp-microvolt = <650000>;
++			opp-suspend;
+ 		};
+ 
+ 		opp-546000000 {
+-- 
+2.53.0
+

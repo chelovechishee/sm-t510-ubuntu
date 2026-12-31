@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 107/123] soc: samsung: exynos7885-sleep: no VT switch for a
+ system sleep
+
+printk.console_suspend=0, which a test sets to keep the console up over
+a sleep, also makes the kernel switch to a VT of its own at each sleep
+and back at resume: the screen lights up for a moment each time, the
+session turns inactive (WirePlumber dropped its Bluetooth endpoints in
+the 0.6 s between "Filesystems sync" and "Freezing user space processes"
+of each sleep of a deep sleep loop), and the switch waits, without a
+timeout, for the session's VT to be released. The DRM fbdev already says
+it needs no switch; pm_set_vt_switch(0) keeps it off whatever
+console_suspend says. exynos_pmu.vt_switch=1 gives it back.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/soc/samsung/exynos7885-sleep.c | 31 ++++++++++++++++++++++++++
+ 1 file changed, 31 insertions(+)
+
+diff --git a/drivers/soc/samsung/exynos7885-sleep.c b/drivers/soc/samsung/exynos7885-sleep.c
+index 157b81b2f..8c57f9246 100644
+--- a/drivers/soc/samsung/exynos7885-sleep.c
++++ b/drivers/soc/samsung/exynos7885-sleep.c
+@@ -285,6 +285,34 @@ static bool log_masters;
+ module_param(log_masters, bool, 0644);
+ MODULE_PARM_DESC(log_masters, "log GNSS and ABOX core state on resume (test, default off)");
+ 
++/*
++ * The kernel's VT switch at a system sleep (to a console of its own, and
++ * back at resume) is skipped when every framebuffer driver says it needs
++ * none, as the DRM one here does; printk.console_suspend=0 forces it. It
++ * then lights the screen up for a moment at each sleep, and it waits,
++ * without a timeout, for the session's VT to be released. Off here
++ * whatever console_suspend says; vt_switch=1 gives it back.
++ */
++static bool vt_switch;
++static bool vt_switch_ready;
++
++static int vt_switch_set(const char *val, const struct kernel_param *kp)
++{
++	int ret = param_set_bool(val, kp);
++
++	/* from the command line too early: init applies it */
++	if (!ret && READ_ONCE(vt_switch_ready))
++		pm_set_vt_switch(vt_switch);
++	return ret;
++}
++
++static const struct kernel_param_ops vt_switch_ops = {
++	.set = vt_switch_set,
++	.get = param_get_bool,
++};
++module_param_cb(vt_switch, &vt_switch_ops, &vt_switch, 0644);
++MODULE_PARM_DESC(vt_switch, "let a system sleep switch the VT (as console_suspend=0 asks; default off)");
++
+ static void __iomem *eint_pend;
+ static void __iomem *gicd_ispendr;
+ static unsigned int sleep_count;
+@@ -540,5 +568,8 @@ void exynos7885_sleep_init(void)
+ 	pr_info("exynos7885-sleep: %u of %zu downstream low-power settings differ\n",
+ 		differ, ARRAY_SIZE(lpm_settings));
+ 
++	pm_set_vt_switch(vt_switch);
++	WRITE_ONCE(vt_switch_ready, true);
++
+ 	suspend_set_ops(&exynos7885_sleep_ops);
+ }
+-- 
+2.53.0
+

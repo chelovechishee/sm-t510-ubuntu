@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 090/123] pinctrl: samsung: exynos7885: analog filter on the
+ wake-up EINTs in sleep
+
+The vendor kernel switches the alive banks' EINT filters to analog for
+system sleep and back to digital on resume. Without it, in SICD, the
+first press of the power key did not wake the tablet; the wake-up
+status showed no EINT.
+
+Do the same with the gs101 filter helper: the 7885 alive banks get
+their filter offsets (0x800 + 2 * EINT offset) and suspend and resume
+hooks around the generic ones.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../pinctrl/samsung/pinctrl-exynos-arm64.c    | 12 ++++++------
+ drivers/pinctrl/samsung/pinctrl-exynos.c      | 19 +++++++++++++++++++
+ drivers/pinctrl/samsung/pinctrl-exynos.h      |  2 ++
+ 3 files changed, 27 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/pinctrl/samsung/pinctrl-exynos-arm64.c b/drivers/pinctrl/samsung/pinctrl-exynos-arm64.c
+index 1aa977d2a..d59e085c8 100644
+--- a/drivers/pinctrl/samsung/pinctrl-exynos-arm64.c
++++ b/drivers/pinctrl/samsung/pinctrl-exynos-arm64.c
+@@ -770,10 +770,10 @@ const struct samsung_pinctrl_of_match_data exynos7870_of_data __initconst = {
+ static const struct samsung_pin_bank_data exynos7885_pin_banks0[] __initconst = {
+ 	EXYNOS_PIN_BANK_EINTN(3, 0x000, "etc0"),
+ 	EXYNOS_PIN_BANK_EINTN(3, 0x020, "etc1"),
+-	EXYNOS850_PIN_BANK_EINTW(8, 0x040, "gpa0", 0x00),
+-	EXYNOS850_PIN_BANK_EINTW(8, 0x060, "gpa1", 0x04),
+-	EXYNOS850_PIN_BANK_EINTW(8, 0x080, "gpa2", 0x08),
+-	EXYNOS850_PIN_BANK_EINTW(5, 0x0a0, "gpq0", 0x0c),
++	GS101_PIN_BANK_EINTW(8, 0x040, "gpa0", 0x00, 0x00),
++	GS101_PIN_BANK_EINTW(8, 0x060, "gpa1", 0x04, 0x08),
++	GS101_PIN_BANK_EINTW(8, 0x080, "gpa2", 0x08, 0x10),
++	GS101_PIN_BANK_EINTW(5, 0x0a0, "gpq0", 0x0c, 0x18),
+ };
+ 
+ /* pin banks of exynos7885 pin-controller 1 (DISPAUD) */
+@@ -819,8 +819,8 @@ static const struct samsung_pin_ctrl exynos7885_pin_ctrl[] __initconst = {
+ 		.nr_banks	= ARRAY_SIZE(exynos7885_pin_banks0),
+ 		.eint_gpio_init = exynos_eint_gpio_init,
+ 		.eint_wkup_init = exynos_eint_wkup_init,
+-		.suspend	= exynos_pinctrl_suspend,
+-		.resume		= exynos_pinctrl_resume,
++		.suspend	= exynos7885_pinctrl_suspend,
++		.resume		= exynos7885_pinctrl_resume,
+ 	}, {
+ 		/* pin-controller instance 1 DISPAUD data */
+ 		.pin_banks	= exynos7885_pin_banks1,
+diff --git a/drivers/pinctrl/samsung/pinctrl-exynos.c b/drivers/pinctrl/samsung/pinctrl-exynos.c
+index 5c01ed337..9ac9cbd44 100644
+--- a/drivers/pinctrl/samsung/pinctrl-exynos.c
++++ b/drivers/pinctrl/samsung/pinctrl-exynos.c
+@@ -948,6 +948,25 @@ void exynos_pinctrl_suspend(struct samsung_pin_bank *bank)
+ 	}
+ }
+ 
++/*
++ * Exynos7885: as the vendor kernel, the wake-up EINTs sleep with the analog
++ * filter and go back to the digital one on resume. The digital filter is
++ * clocked, and in system sleep (SICD) a key press behind it was missed.
++ */
++void exynos7885_pinctrl_suspend(struct samsung_pin_bank *bank)
++{
++	exynos_pinctrl_suspend(bank);
++	if (bank->eint_type == EINT_TYPE_WKUP)
++		exynos_eint_set_filter(bank, EXYNOS_FLTCON_ANALOG);
++}
++
++void exynos7885_pinctrl_resume(struct samsung_pin_bank *bank)
++{
++	if (bank->eint_type == EINT_TYPE_WKUP)
++		exynos_eint_set_filter(bank, EXYNOS_FLTCON_DIGITAL);
++	exynos_pinctrl_resume(bank);
++}
++
+ void gs101_pinctrl_suspend(struct samsung_pin_bank *bank)
+ {
+ 	struct exynos_eint_gpio_save *save = bank->soc_priv;
+diff --git a/drivers/pinctrl/samsung/pinctrl-exynos.h b/drivers/pinctrl/samsung/pinctrl-exynos.h
+index c9c38f898..26364e18f 100644
+--- a/drivers/pinctrl/samsung/pinctrl-exynos.h
++++ b/drivers/pinctrl/samsung/pinctrl-exynos.h
+@@ -274,6 +274,8 @@ void exynosautov920_pinctrl_resume(struct samsung_pin_bank *bank);
+ void exynosautov920_pinctrl_suspend(struct samsung_pin_bank *bank);
+ void exynos_pinctrl_suspend(struct samsung_pin_bank *bank);
+ void exynos_pinctrl_resume(struct samsung_pin_bank *bank);
++void exynos7885_pinctrl_suspend(struct samsung_pin_bank *bank);
++void exynos7885_pinctrl_resume(struct samsung_pin_bank *bank);
+ void gs101_pinctrl_suspend(struct samsung_pin_bank *bank);
+ void gs101_pinctrl_resume(struct samsung_pin_bank *bank);
+ struct samsung_retention_ctrl *
+-- 
+2.53.0
+

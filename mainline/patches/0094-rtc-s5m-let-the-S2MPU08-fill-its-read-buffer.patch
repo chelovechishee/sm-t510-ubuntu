@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 094/123] rtc: s5m: let the S2MPU08 fill its read buffer
+
+The S2MPU08 copies its counters into the read buffer some time after
+RUDR is set (its vendor driver waits 1 ms after every write of the
+update register). Read at once, the buffer still held the time of the
+previous read: the RTC ran as far behind as the gap between two reads,
+and rtcwake set its alarms that much too early. Wait 1 ms after RUDR,
+and 1 ms after a time or alarm update before polling: the AUDR bit
+polled there is already clear after a time write (WUDR).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/rtc/rtc-s5m.c | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/rtc/rtc-s5m.c b/drivers/rtc/rtc-s5m.c
+index defcbe394..8c584918d 100644
+--- a/drivers/rtc/rtc-s5m.c
++++ b/drivers/rtc/rtc-s5m.c
+@@ -11,6 +11,7 @@
+ #include <linux/i2c.h>
+ #include <linux/of.h>
+ #include <linux/bcd.h>
++#include <linux/delay.h>
+ #include <linux/reboot.h>
+ #include <linux/regmap.h>
+ #include <linux/rtc.h>
+@@ -255,9 +256,12 @@ static int s5m8767_wait_for_udr_update(struct s5m_rtc_info *info)
+ 
+ 	/*
+ 	 * The S2MPU08 takes longer than five reads over SPEEDY to move the
+-	 * written registers into the RTC (its vendor driver waits 1 ms)
++	 * written registers into the RTC (its vendor driver waits 1 ms); for
++	 * a time write (WUDR) the AUDR bit polled here is already clear, so
++	 * give it that millisecond first.
+ 	 */
+ 	if (info->device_type == S2MPU08) {
++		usleep_range(1000, 1200);
+ 		ret = regmap_read_poll_timeout(info->regmap,
+ 					       info->regs->udr_update, data,
+ 					       !(data & info->regs->autoclear_udr_mask),
+@@ -385,6 +389,13 @@ static int s5m_rtc_read_time(struct device *dev, struct rtc_time *tm)
+ 				ret);
+ 			return ret;
+ 		}
++		/*
++		 * The S2MPU08 copies the counters into its read buffer some
++		 * time after RUDR (its vendor driver waits 1 ms): read at once,
++		 * the buffer still holds the time of the previous read.
++		 */
++		if (info->device_type == S2MPU08)
++			usleep_range(1000, 1200);
+ 	}
+ 	ret = regmap_bulk_read(info->regmap, info->regs->time, data,
+ 			info->regs->regs_count);
+-- 
+2.53.0
+

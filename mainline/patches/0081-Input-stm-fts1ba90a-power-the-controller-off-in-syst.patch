@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 81/81] Input: stm-fts1ba90a: power the controller off in
+Subject: [PATCH 081/123] Input: stm-fts1ba90a: power the controller off in
  system sleep
 
 The touchscreen kept scanning, with both supplies on, through every

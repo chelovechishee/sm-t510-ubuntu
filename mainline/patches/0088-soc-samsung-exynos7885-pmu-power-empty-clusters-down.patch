@@ -1,0 +1,128 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 088/123] soc: samsung: exynos7885-pmu: power empty clusters
+ down in system sleep
+
+The clusters are kept powered because a core-level CPU_SUSPEND does not
+clean the L2. Samsung's kernel still powers a cluster down when its last
+CPU goes offline: it arms the cluster's power down in CPU_DYING, before
+that CPU's CPU_OFF, and keeps it powered again in CPU_STARTING. Its system
+modes always run with the A73 pair and the second A53 pair down that way.
+
+Do the same while system sleep takes the CPUs offline (cpuhp_tasks_frozen),
+so the SICD entry sees the PMU state downstream gives it, and the two
+clusters do not leak through the night. cluster_off=0 (module parameter of
+exynos_pmu) keeps them powered.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/soc/samsung/exynos7885-pmu.c | 55 ++++++++++++++++++++++++++++
+ 1 file changed, 55 insertions(+)
+
+diff --git a/drivers/soc/samsung/exynos7885-pmu.c b/drivers/soc/samsung/exynos7885-pmu.c
+index 11a144187..44e947a37 100644
+--- a/drivers/soc/samsung/exynos7885-pmu.c
++++ b/drivers/soc/samsung/exynos7885-pmu.c
+@@ -15,6 +15,11 @@
+  * power down armed: once both cores sleep, the PMU cuts the cluster with its
+  * L2, which nobody cleaned for a core-level PSCI request, and memory gets
+  * corrupted. Keep every cluster powered (downstream cluster_enable()).
++ * System sleep is the exception, as downstream does on every hotplug: when
++ * it takes the last CPU of a cluster offline, the cluster is armed to power
++ * down before that CPU's CPU_OFF, which cleans the L2 of a cluster about to
++ * lose power; the cluster is kept powered again when one of its CPUs comes
++ * back. The boot CPU's cluster never empties.
+  *
+  * INFORM2 tells S-Boot whether a reset is a reboot: the boot wrapper sets it
+  * to SEC_POWER_RESET on every boot, so a reboot starts the system again even
+@@ -28,9 +33,11 @@
+ 
+ #include <linux/array_size.h>
+ #include <linux/bits.h>
++#include <linux/cpu.h>
+ #include <linux/cpu_pm.h>
+ #include <linux/cpuhotplug.h>
+ #include <linux/cpumask.h>
++#include <linux/moduleparam.h>
+ #include <linux/notifier.h>
+ #include <linux/reboot.h>
+ #include <linux/smp.h>
+@@ -57,6 +64,15 @@
+  */
+ static const u16 exynos7885_cluster_cfg[] = { 0x2000, 0x2200, 0x2100 };
+ 
++static bool cluster_off = true;
++module_param(cluster_off, bool, 0644);
++MODULE_PARM_DESC(cluster_off, "power a cluster down when system sleep takes its last CPU offline");
++
++static unsigned int exynos7885_cpu_cluster(unsigned int cpu)
++{
++	return MPIDR_AFFINITY_LEVEL(cpu_logical_map(cpu), 1);
++}
++
+ static u32 exynos7885_cpu_cfg(unsigned int cpu)
+ {
+ 	u64 mpidr = cpu_logical_map(cpu);
+@@ -75,6 +91,35 @@ static void exynos7885_cpu_set_power(unsigned int cpu, bool on)
+ 	pmu_raw_writel(val, offset);
+ }
+ 
++/* downstream cluster_enable() and cluster_disable(), in their order */
++static void exynos7885_cluster_set_power(unsigned int cl, bool on)
++{
++	u32 offset = EXYNOS7885_CLUSTER_SEQ_OPTION(cl);
++	u32 val = pmu_raw_readl(offset);
++
++	if (on) {
++		val |= EXYNOS7885_CLUSTER_KEEP_ON;
++		pmu_raw_writel(val, offset);
++		val &= ~EXYNOS7885_CLUSTER_PWRDN_EN;
++	} else {
++		val |= EXYNOS7885_CLUSTER_PWRDN_EN;
++		pmu_raw_writel(val, offset);
++		val &= ~EXYNOS7885_CLUSTER_KEEP_ON;
++	}
++	pmu_raw_writel(val, offset);
++}
++
++static bool exynos7885_cluster_online(unsigned int cl)
++{
++	unsigned int cpu;
++
++	for_each_online_cpu(cpu)
++		if (exynos7885_cpu_cluster(cpu) == cl)
++			return true;
++
++	return false;
++}
++
+ /* called on the CPU itself with interrupts off; each CPU owns its register */
+ static int exynos7885_cpu_pm_notify(struct notifier_block *nb,
+ 				    unsigned long action, void *v)
+@@ -106,13 +151,23 @@ static struct notifier_block exynos7885_cpu_pm_nb = {
+  */
+ static int exynos7885_cpu_starting(unsigned int cpu)
+ {
++	unsigned int cl = exynos7885_cpu_cluster(cpu);
++
++	if (pmu_raw_readl(EXYNOS7885_CLUSTER_SEQ_OPTION(cl)) &
++	    EXYNOS7885_CLUSTER_PWRDN_EN)
++		exynos7885_cluster_set_power(cl, true);
+ 	exynos7885_cpu_set_power(cpu, true);
+ 	return 0;
+ }
+ 
++/* the dying CPU has already left cpu_online_mask */
+ static int exynos7885_cpu_dying(unsigned int cpu)
+ {
++	unsigned int cl = exynos7885_cpu_cluster(cpu);
++
+ 	exynos7885_cpu_set_power(cpu, false);
++	if (cluster_off && cpuhp_tasks_frozen && !exynos7885_cluster_online(cl))
++		exynos7885_cluster_set_power(cl, false);
+ 	return 0;
+ }
+ 
+-- 
+2.53.0
+

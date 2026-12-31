@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 122/123] drm/tiny: exynos7885-decon: a sleep waits for a
+ display change under way
+
+A nonblocking commit runs in a worker of an unbound workqueue, which the
+freezer does not stop. One that turns the screen on or off as a system sleep
+begins sleeps through the panel's own delays (170 ms to go off, 280 ms to
+come on) and sends it commands over the DSIM. Until now the link was there
+all the time; with sleep_stop it may be stopped under these commands, and
+the panel left in a state the backlight driver does not know.
+
+Wait for the last commit in the suspend phase, before anything is stopped.
+Usually it is long done and this costs nothing.
+
+Also say it as an error if DECON does not start after the sleep.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/gpu/drm/tiny/exynos7885-decon.c | 37 ++++++++++++++++++++++++-
+ 1 file changed, 36 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/tiny/exynos7885-decon.c b/drivers/gpu/drm/tiny/exynos7885-decon.c
+index 8ddd34244..9fa038ef3 100644
+--- a/drivers/gpu/drm/tiny/exynos7885-decon.c
++++ b/drivers/gpu/drm/tiny/exynos7885-decon.c
+@@ -31,6 +31,7 @@
+ 
+ #include <linux/aperture.h>
+ #include <linux/backlight.h>
++#include <linux/completion.h>
+ #include <linux/delay.h>
+ #include <linux/dma-mapping.h>
+ #include <linux/interrupt.h>
+@@ -45,6 +46,7 @@
+ #include <linux/regmap.h>
+ 
+ #include <drm/clients/drm_client_setup.h>
++#include <drm/drm_atomic.h>
+ #include <drm/drm_atomic_helper.h>
+ #include <drm/drm_connector.h>
+ #include <drm/drm_drv.h>
+@@ -56,6 +58,7 @@
+ #include <drm/drm_gem_framebuffer_helper.h>
+ #include <drm/drm_managed.h>
+ #include <drm/drm_modes.h>
++#include <drm/drm_modeset_lock.h>
+ #include <drm/drm_probe_helper.h>
+ #include <drm/drm_simple_kms_helper.h>
+ #include <drm/drm_vblank.h>
+@@ -606,6 +609,34 @@ static int decon_run(struct decon7885 *decon)
+ 				  val & GLOBAL_CONTROL_RUN_STATUS, 100, 50000);
+ }
+ 
++/*
++ * A commit that userspace did not wait for runs in a worker, which the
++ * freezer leaves alone: a screen that is just going on or off talks to the
++ * panel for some 200 ms. Let it end, the link may be stopped after this.
++ */
++static int decon_suspend(struct device *dev)
++{
++	struct decon7885 *decon = to_decon((struct drm_device *)dev_get_drvdata(dev));
++	struct drm_crtc *crtc = &decon->pipe.crtc;
++	struct drm_crtc_commit *commit;
++
++	drm_modeset_lock(&crtc->mutex, NULL);
++	commit = crtc->state->commit;
++	if (commit)
++		drm_crtc_commit_get(commit);
++	drm_modeset_unlock(&crtc->mutex);
++
++	if (commit) {
++		if (!wait_for_completion_timeout(&commit->hw_done, 2 * HZ))
++			dev_warn(dev, "sleep: a display change does not end\n");
++		/* and the frame that shows it; none to come is no reason to wait */
++		wait_for_completion_timeout(&commit->flip_done, HZ / 10);
++		drm_crtc_commit_put(commit);
++	}
++
++	return 0;
++}
++
+ /* A display that does not stop goes on; it never fails the sleep. */
+ static int decon_suspend_late(struct device *dev)
+ {
+@@ -658,7 +689,10 @@ static int decon_resume_early(struct device *dev)
+ 	}
+ 	if (decon->sleep_decon_off) {
+ 		ret = decon_run(decon);
+-		dev_info(dev, "sleep: DECON started: %d\n", ret);
++		if (ret)
++			dev_err(dev, "sleep: DECON does not start: %d\n", ret);
++		else
++			dev_info(dev, "sleep: DECON started\n");
+ 		decon->sleep_decon_off = false;
+ 	}
+ 
+@@ -666,6 +700,7 @@ static int decon_resume_early(struct device *dev)
+ }
+ 
+ static const struct dev_pm_ops decon_pm_ops = {
++	SYSTEM_SLEEP_PM_OPS(decon_suspend, NULL)
+ 	LATE_SYSTEM_SLEEP_PM_OPS(decon_suspend_late, decon_resume_early)
+ };
+ 
+-- 
+2.53.0
+

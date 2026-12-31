@@ -1,0 +1,169 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 112/123] power: supply: s2mu005-battery: the charge used in
+ each system sleep
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+For comparing sleep modes: RSOC, the gauge's state of charge, has 14
+fractional bits (1/16384 of a full battery, 0.37 mAh of 6000), finer
+than the capacity in per cent and steadier than a current reading.
+Suspend and resume log it with the voltage and the currents; the resume
+line adds the drop over the sleep, in µAh by the battery's design
+capacity (monitored-battery), and the average current it gives. The
+device attribute rsoc_raw reads it at any time.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/power/supply/s2mu005-battery.c | 99 ++++++++++++++++++++++++++
+ 1 file changed, 99 insertions(+)
+
+diff --git a/drivers/power/supply/s2mu005-battery.c b/drivers/power/supply/s2mu005-battery.c
+index 591a71987..3f257de40 100644
+--- a/drivers/power/supply/s2mu005-battery.c
++++ b/drivers/power/supply/s2mu005-battery.c
+@@ -9,6 +9,8 @@
+ 
+ #include <linux/delay.h>
+ #include <linux/i2c.h>
++#include <linux/math64.h>
++#include <linux/timekeeping.h>
+ #include <linux/interrupt.h>
+ #include <linux/mutex.h>
+ #include <linux/of.h>
+@@ -48,6 +50,12 @@ struct s2mu005_fg {
+ 	/* charge_control_{start,end}_threshold, in per cent */
+ 	int start_threshold;
+ 	int end_threshold;
++	/* the battery's design capacity (monitored-battery), 0 if unknown */
++	int full_design_uah;
++	/* RSOC (1/16384 of full) and the boot time at the last suspend */
++	u32 sleep_rsoc;
++	u64 sleep_ns;
++	bool sleep_valid;
+ };
+ 
+ static const struct regmap_config s2mu005_fg_regmap_config = {
+@@ -382,6 +390,7 @@ static int s2mu005_fg_i2c_probe(struct i2c_client *client)
+ 	struct device *dev = &client->dev;
+ 	struct s2mu005_fg *priv;
+ 	struct power_supply_config psy_cfg = {};
++	struct power_supply_battery_info *info;
+ 	const struct power_supply_desc *psy_desc;
+ 	struct device_node *zone;
+ 	int ret;
+@@ -423,6 +432,10 @@ static int s2mu005_fg_i2c_probe(struct i2c_client *client)
+ 		return dev_err_probe(dev, PTR_ERR(priv->psy),
+ 				     "failed to register power supply subsystem\n");
+ 
++	if (!power_supply_get_battery_info(priv->psy, &info) &&
++	    info->charge_full_design_uah > 0)
++		priv->full_design_uah = info->charge_full_design_uah;
++
+ 	ret = devm_request_threaded_irq(priv->dev, client->irq, NULL,
+ 					s2mu005_handle_irq, IRQF_ONESHOT,
+ 					psy_desc->name, priv);
+@@ -432,6 +445,90 @@ static int s2mu005_fg_i2c_probe(struct i2c_client *client)
+ 	return 0;
+ }
+ 
++/*
++ * The charge used in each system sleep, for comparing sleep modes: RSOC,
++ * the gauge's state of charge, has 14 fractional bits, 1/16384 of a full
++ * battery (0.37 mAh of 6000), finer than the capacity in per cent and
++ * than one current reading. Suspend and resume log it, with the voltage
++ * and the currents, and the resume line the average current over the
++ * sleep that its drop gives. The gauge's own estimate, not a coulomb
++ * count: compare sleeps of half an hour or more, at similar charge.
++ */
++static ssize_t rsoc_raw_show(struct device *dev, struct device_attribute *attr,
++			     char *buf)
++{
++	struct s2mu005_fg *priv = dev_get_drvdata(dev);
++	u32 val;
++	int ret;
++
++	ret = regmap_read(priv->regmap, S2MU005_FG_REG_RSOC, &val);
++	if (ret)
++		return ret;
++	return sysfs_emit(buf, "%u\n", val);
++}
++static DEVICE_ATTR_RO(rsoc_raw);
++
++static struct attribute *s2mu005_fg_attrs[] = {
++	&dev_attr_rsoc_raw.attr,
++	NULL
++};
++ATTRIBUTE_GROUPS(s2mu005_fg);
++
++static void s2mu005_fg_sleep_log(struct s2mu005_fg *priv, bool resume)
++{
++	int uv = 0, ua = 0, ua_avg = 0;
++	u32 rsoc;
++	u64 now = ktime_get_boottime_ns();
++
++	if (regmap_read(priv->regmap, S2MU005_FG_REG_RSOC, &rsoc)) {
++		priv->sleep_valid = false;
++		return;
++	}
++	s2mu005_fg_get_voltage_now(priv, &uv);
++	s2mu005_fg_get_current_now(priv, &ua);
++	s2mu005_fg_get_current_avg(priv, &ua_avg);
++
++	if (resume && priv->sleep_valid) {
++		u64 ms = div_u64(now - priv->sleep_ns, NSEC_PER_MSEC);
++		s32 drop = (s32)priv->sleep_rsoc - (s32)rsoc;
++		/* uAh = drop * design / 16384; mA = uAh * 3.6 / s = uAh * 3600 / ms */
++		s64 uah = div_s64((s64)drop * priv->full_design_uah, 16384);
++		s64 ma10 = ms ? div64_s64(uah * 36000, ms) : 0;
++
++		dev_info(priv->dev,
++			 "resume: rsoc %u -> %u (%d/16384, %lld uAh) in %llu.%03llu s: %s%lld.%lld mA average; now %d mV, %d mA, avg %d mA\n",
++			 priv->sleep_rsoc, rsoc, drop, uah,
++			 ms / 1000, ms % 1000, ma10 < 0 ? "-" : "",
++			 abs(ma10) / 10, abs(ma10) % 10,
++			 uv / 1000, ua / 1000, ua_avg / 1000);
++	} else if (resume) {
++		dev_info(priv->dev, "resume: rsoc %u; %d mV, %d mA, avg %d mA\n",
++			 rsoc, uv / 1000, ua / 1000, ua_avg / 1000);
++	} else {
++		dev_info(priv->dev, "suspend: rsoc %u; %d mV, %d mA, avg %d mA\n",
++			 rsoc, uv / 1000, ua / 1000, ua_avg / 1000);
++	}
++
++	priv->sleep_rsoc = rsoc;
++	priv->sleep_ns = now;
++	priv->sleep_valid = !resume;
++}
++
++static int s2mu005_fg_suspend(struct device *dev)
++{
++	s2mu005_fg_sleep_log(dev_get_drvdata(dev), false);
++	return 0;
++}
++
++static int s2mu005_fg_resume(struct device *dev)
++{
++	s2mu005_fg_sleep_log(dev_get_drvdata(dev), true);
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(s2mu005_fg_pm_ops, s2mu005_fg_suspend,
++				s2mu005_fg_resume);
++
+ static const struct of_device_id s2mu005_fg_of_match_table[] = {
+ 	{
+ 		.compatible = "samsung,s2mu005-fuel-gauge",
+@@ -446,6 +543,8 @@ static struct i2c_driver s2mu005_fg_i2c_driver = {
+ 	.driver = {
+ 		.name = "s2mu005-fuel-gauge",
+ 		.of_match_table = s2mu005_fg_of_match_table,
++		.pm = pm_sleep_ptr(&s2mu005_fg_pm_ops),
++		.dev_groups = s2mu005_fg_groups,
+ 	},
+ };
+ module_i2c_driver(s2mu005_fg_i2c_driver);
+-- 
+2.53.0
+

@@ -1,0 +1,267 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 118/123] ASoC: samsung: abox: give the DSP its clock for the
+ sleep's suspend
+
+With sleep_dsp_suspend the first try on the tablet got no answer to
+ABOX_SUSPEND within 2 ms ("DSP did not suspend (-5, status 00000001)").
+The last stream had closed, so gear 12 had set the audio PLL's rate to 0,
+and the DSP's core clock comes from that PLL. Samsung's driver raises the
+clock (gear 3) and waits for it before it sends this message; ours sent it
+as an atomic one, which skips even the check that other messages get.
+
+Set the PLL first, directly: the gear work is on a freezable workqueue,
+frozen by then. Take it down again before the sleep, as gear 12 leaves it.
+
+The firmware acknowledges from its idle loop, before it flushes the caches
+and enters WFI, and it stops its four timers on the way. So:
+- wait longer than the driver's 2 ms for these two messages, and drop the
+  DRAM request only once the core is seen in WFI and stays there;
+- start the timers before ABOX_RESUME, as Samsung's early wake-up does. The
+  message does not start them: after a real suspend the DSP would have
+  come back without its tick;
+- leave the DSP alone while a stream or FM holds it, as Samsung's kernel
+  never suspends it then.
+
+A DSP that does not suspend is resumed at once and the sleep goes on with
+the DRAM request held; one that does not answer that either gets the same
+again after the sleep. Still off by default.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ sound/soc/samsung/abox/abox.c | 179 ++++++++++++++++++++++++++++++----
+ 1 file changed, 162 insertions(+), 17 deletions(-)
+
+diff --git a/sound/soc/samsung/abox/abox.c b/sound/soc/samsung/abox/abox.c
+index 4b4dcd383..f58810c35 100644
+--- a/sound/soc/samsung/abox/abox.c
++++ b/sound/soc/samsung/abox/abox.c
+@@ -11,6 +11,7 @@
+ /* #define DEBUG */
+ #include <linux/clk.h>
+ #include <linux/io.h>
++#include <linux/iopoll.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/of_platform.h>
+@@ -5607,10 +5608,24 @@ static int abox_runtime_resume(struct device *dev)
+  * ABOX stays on here (see the probe), so in system sleep the DSP runs and
+  * keeps its DRAM request. Downstream suspends it first when the audio
+  * domain goes down: ABOX_SUSPEND, the core in WFI, the DRAM request
+- * dropped; a domain that did not power down comes back with ABOX_RESUME and
+- * the DSP's settings sent again ("early wake up"). With this switch system
+- * sleep does the same, after the PCMs (the children) are suspended.
++ * dropped; a domain that did not power down comes back with the timers
++ * started, ABOX_RESUME and the DSP's settings sent again ("early wake up").
++ * With this switch system sleep does the same, after the PCMs (the
++ * children) are suspended.
++ *
++ * The DSP needs its clock to answer. The PLL's rate is 0 once the last
++ * stream has closed (gear 12), so it is set first, and directly: the gear
++ * work sits on a freezable workqueue, which is frozen by now.
++ *
++ * The firmware answers ABOX_SUSPEND from its idle loop, after it has stopped
++ * its timers and before it flushes the caches and enters WFI. So the DRAM
++ * request may go only once WFI is seen, and the timers have to be started
++ * again from here: ABOX_RESUME does not do that.
+  */
++#define ABOX_SLEEP_ACK_TIMEOUT_US	50000
++#define ABOX_SLEEP_WFI_TIMEOUT_US	20000
++#define ABOX_SLEEP_RESUME_TRIES		3
++
+ static bool sleep_dsp_suspend;
+ module_param(sleep_dsp_suspend, bool, 0644);
+ MODULE_PARM_DESC(sleep_dsp_suspend,
+@@ -5619,45 +5634,175 @@ MODULE_PARM_DESC(sleep_dsp_suspend,
+ static bool abox_dram_requested(struct abox_data *data, void *id);
+ static void abox_restore_data(struct device *dev);
+ 
++/* a stream or FM holds the DSP; downstream never suspends it then */
++static bool abox_sleep_dsp_in_use(struct abox_data *data)
++{
++	unsigned int i;
++
++	for (i = 0; i < ARRAY_SIZE(data->ca7_gear_requests); i++) {
++		if (!data->ca7_gear_requests[i].id)
++			break;
++		if (data->ca7_gear_requests[i].value < CPU_GEAR_LOWER_LIMIT)
++			return true;
++	}
++
++	return abox_get_fm_status();
++}
++
++static int abox_sleep_dsp_clock_on(struct device *dev, struct abox_data *data)
++{
++	unsigned long rate = clk_get_rate(data->clk_pll);
++	int ret;
++
++	if (rate > AUD_PLL_RATE_HZ_BYPASS)
++		return 0;
++
++	ret = clk_set_rate(data->clk_pll, AUD_PLL_RATE_HZ_FOR_48000);
++	rate = clk_get_rate(data->clk_pll);
++	dev_info(dev, "sleep: pll clock: %lu (%d)\n", rate, ret);
++	if (!ret && rate <= AUD_PLL_RATE_HZ_BYPASS)
++		ret = -EIO;
++	if (!ret)
++		usleep_range(2000, 3000);	/* what piled up in the DSP */
++
++	return ret;
++}
++
++/* as gear 12 leaves it; the rails may go down later in this sleep */
++static void abox_sleep_dsp_clock_off(struct device *dev, struct abox_data *data)
++{
++	int ret = clk_set_rate(data->clk_pll, 0);
++
++	if (ret)
++		dev_warn(dev, "sleep: pll clock stays on: %d\n", ret);
++}
++
++/*
++ * The driver's own IPC gives up after 2 ms. The DSP answers these two only
++ * when it is idle or out of its WFI loop, so it gets longer. In failsafe the
++ * IPC reports success without an answer.
++ */
++static int abox_sleep_dsp_ipc(struct device *dev, struct abox_data *data,
++			      bool resume)
++{
++	u32 ack;
++	int ret;
++
++	ret = abox_cpu_pm_ipc(dev, resume);
++	if (data->failsafe)
++		return -EIO;
++	if (ret != -EIO)
++		return ret;
++
++	return readl_poll_timeout(data->sram_base + data->ipc_tx_ack_offset,
++				  ack, !ack, 100, ABOX_SLEEP_ACK_TIMEOUT_US);
++}
++
++/* Also for a DSP that has not suspended: every step is harmless to it. */
++static int abox_sleep_dsp_wake(struct device *dev, struct abox_data *data)
++{
++	int i, ret;
++
++	ret = abox_sleep_dsp_clock_on(dev, data);
++	if (ret)
++		dev_warn(dev, "sleep: no DSP clock: %d\n", ret);
++
++	if (data->sleep_dsp_dram_released) {
++		data->sleep_dsp_dram_released = false;
++		abox_request_dram_on(data->pdev, dev, true);
++	}
++	abox_start_timer(dev);
++
++	for (i = 0; i < ABOX_SLEEP_RESUME_TRIES; i++) {
++		ret = abox_sleep_dsp_ipc(dev, data, true);
++		if (!ret)
++			break;
++		dev_warn(dev, "sleep: DSP does not answer the resume: %d\n",
++			 ret);
++	}
++	if (ret)
++		return ret;
++
++	abox_restore_data(dev);
++	data->sleep_dsp_suspended = false;
++
++	return 0;
++}
++
+ static void abox_sleep_dsp_suspend(struct device *dev, struct abox_data *data)
+ {
+ 	unsigned int status = 0;
+-	int ret;
++	int ret, err;
+ 
+-	if (data->calliope_state != CALLIOPE_ENABLED) {
++	if (data->calliope_state != CALLIOPE_ENABLED || data->failsafe) {
+ 		dev_info(dev, "sleep: DSP not running (%d), left as it is\n",
+ 			 data->calliope_state);
+ 		return;
+ 	}
+-	ret = abox_cpu_pm_ipc(dev, false);
+-	exynos_pmu_read(ABOX_CA7_STATUS, &status);
+-	if (ret || !(status & ABOX_CA7_STATUS_STANDBYWFI_MASK)) {
++	flush_work(&data->boot_done_work);
++	flush_work(&data->l2c_work);
++	if (abox_sleep_dsp_in_use(data)) {
++		dev_info(dev, "sleep: DSP in use, left running\n");
++		return;
++	}
++	ret = abox_sleep_dsp_clock_on(dev, data);
++	if (ret) {
++		dev_warn(dev, "sleep: no DSP clock (%d), left as it is\n", ret);
++		return;
++	}
++
++	/* from here on the resume has to wake it, whatever it answers */
++	data->sleep_dsp_suspended = true;
++	ret = abox_sleep_dsp_ipc(dev, data, false);
++	if (!ret)
++		ret = read_poll_timeout(exynos_pmu_read, err,
++					status & ABOX_CA7_STATUS_STANDBYWFI_MASK,
++					100, ABOX_SLEEP_WFI_TIMEOUT_US, false,
++					ABOX_CA7_STATUS, &status);
++	if (!ret) {
++		/* it has to stay there */
++		usleep_range(1000, 1500);
++		exynos_pmu_read(ABOX_CA7_STATUS, &status);
++		if (!(status & ABOX_CA7_STATUS_STANDBYWFI_MASK))
++			ret = -EBUSY;
++	}
++	if (ret) {
++		exynos_pmu_read(ABOX_CA7_STATUS, &status);
+ 		dev_warn(dev, "sleep: DSP did not suspend (%d, status %08x), resuming it\n",
+ 			 ret, status);
+-		abox_cpu_pm_ipc(dev, true);
++		if (abox_sleep_dsp_wake(dev, data))
++			dev_warn(dev, "sleep: trying again after the sleep\n");
++		abox_sleep_dsp_clock_off(dev, data);
+ 		return;
+ 	}
+-	data->sleep_dsp_suspended = true;
++
+ 	if (abox_dram_requested(data, dev)) {
+ 		abox_request_dram_on(data->pdev, dev, false);
+ 		data->sleep_dsp_dram_released = true;
+ 	}
++	abox_sleep_dsp_clock_off(dev, data);
+ 	dev_info(dev, "sleep: DSP suspended (status %08x), DRAM request %s\n",
+ 		 status, data->sleep_dsp_dram_released ? "dropped" : "was off");
+ }
+ 
+ static void abox_sleep_dsp_resume(struct device *dev, struct abox_data *data)
+ {
++	int ret;
++
+ 	if (!data->sleep_dsp_suspended)
+ 		return;
+-	data->sleep_dsp_suspended = false;
+-	if (data->sleep_dsp_dram_released) {
+-		data->sleep_dsp_dram_released = false;
+-		abox_request_dram_on(data->pdev, dev, true);
++
++	ret = abox_sleep_dsp_wake(dev, data);
++	if (ret) {
++		data->sleep_dsp_suspended = false;
++		dev_err(dev, "sleep: DSP not resumed (%d), no sound until a restart\n",
++			ret);
++	} else {
++		dev_info(dev, "sleep: DSP resumed\n");
+ 	}
+-	abox_cpu_pm_ipc(dev, true);
+-	abox_restore_data(dev);
+-	dev_info(dev, "sleep: DSP resumed\n");
++	/* the work runs after the thaw and takes the PLL down if no one plays */
++	abox_request_cpu_gear(dev, data, DEFAULT_CPU_GEAR_ID,
++			      CPU_GEAR_LOWER_LIMIT);
+ }
+ 
+ static int abox_suspend(struct device *dev)
+-- 
+2.53.0
+

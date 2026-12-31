@@ -1,0 +1,222 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 105/123] net: wireless: scsc: no IGMP and no IGMP offload in
+ system sleep
+
+With the multicast groups off, the firmware still woke the sleeping
+host for other hosts' IGMPv3 membership reports (to 224.0.0.22), which
+the "all broadcast and multicast" filter should have dropped: 9 wakes in
+8 minutes on one network. The firmware's IGMP offload (on, per its MIB)
+is the likely path. For a system sleep without the groups, add a filter
+that drops IGMP and turn the offload off for the sleep (its MIB, and no
+multicast list), back on at resume; scsc_wlan.sleep_igmp_offload=1
+keeps the offload. One filter id moves from the registered groups (7
+left) to the IGMP filter.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/net/wireless/scsc/dev.c   | 34 +++++++++++++++++++--
+ drivers/net/wireless/scsc/dev.h   |  4 ++-
+ drivers/net/wireless/scsc/ioctl.c |  2 +-
+ drivers/net/wireless/scsc/mgt.c   | 50 +++++++++++++++++++++++++++++--
+ drivers/net/wireless/scsc/mgt.h   |  1 +
+ 5 files changed, 84 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/net/wireless/scsc/dev.c b/drivers/net/wireless/scsc/dev.c
+index ce9b14f2a..159bcaf79 100755
+--- a/drivers/net/wireless/scsc/dev.c
++++ b/drivers/net/wireless/scsc/dev.c
+@@ -318,6 +318,16 @@ static bool sleep_mc_groups;
+ module_param(sleep_mc_groups, bool, 0644);
+ MODULE_PARM_DESC(sleep_mc_groups, "pass the joined multicast groups in system sleep (default off)");
+ 
++/*
++ * Even so, other hosts' IGMP reports (224.0.0.22) came through, likely by
++ * the firmware's IGMP offload. With the groups off, system sleep also gets
++ * a filter that drops IGMP and, unless this is set, the offload goes off
++ * for the sleep (the router's queries then go unanswered while it sleeps).
++ */
++static bool sleep_igmp_offload;
++module_param(sleep_igmp_offload, bool, 0644);
++MODULE_PARM_DESC(sleep_igmp_offload, "keep the firmware's IGMP offload in system sleep (default off)");
++
+ static int slsi_dev_pm_notifier(struct notifier_block *nb, unsigned long event, void *arg)
+ {
+ 	struct slsi_dev   *sdev = container_of(nb, struct slsi_dev, pm_notifier);
+@@ -341,18 +351,36 @@ static int slsi_dev_pm_notifier(struct notifier_block *nb, unsigned long event,
+ 
+ 	if (event == PM_SUSPEND_PREPARE) {
+ 		sdev->sleep_mc_quiet = !sleep_mc_groups;
++		if (sdev->sleep_mc_quiet && !sleep_igmp_offload && sdev->igmp_offload_activated) {
++			ret = slsi_set_igmp_offload(sdev, dev, false);
++			sdev->sleep_igmp_off = !ret;
++			if (ret)
++				SLSI_INFO(sdev, "IGMP offload stays on for sleep: %d\n", ret);
++		}
+ 		ret = slsi_set_host_suspend_mode(sdev, dev, 1);
+-		if (!ret)
++		if (!ret) {
+ 			sdev->pm_host_suspend = true;
+-		else
++		} else {
+ 			sdev->sleep_mc_quiet = false;
++			if (sdev->sleep_igmp_off) {
++				sdev->sleep_igmp_off = false;
++				slsi_set_igmp_offload(sdev, dev, true);
++			}
++		}
+ 	} else {
+ 		ret = slsi_set_host_suspend_mode(sdev, dev, 0);
+ 		sdev->sleep_mc_quiet = false;
++		if (sdev->sleep_igmp_off) {
++			sdev->sleep_igmp_off = false;
++			if (slsi_set_igmp_offload(sdev, dev, true))
++				SLSI_WARN(sdev, "IGMP offload not turned on again\n");
++		}
+ 	}
+ 	SLSI_INFO(sdev, "host suspend mode %s for sleep: %d%s\n",
+ 		  event == PM_SUSPEND_PREPARE ? "on" : "off", ret,
+-		  sdev->sleep_mc_quiet ? ", without the multicast groups" : "");
++		  sdev->sleep_mc_quiet ? (sdev->sleep_igmp_off ?
++		  ", without the multicast groups, IGMP and its offload" :
++		  ", without the multicast groups and IGMP") : "");
+ 	return NOTIFY_DONE;
+ }
+ 
+diff --git a/drivers/net/wireless/scsc/dev.h b/drivers/net/wireless/scsc/dev.h
+index 19c6a01b8..d046f64e2 100755
+--- a/drivers/net/wireless/scsc/dev.h
++++ b/drivers/net/wireless/scsc/dev.h
+@@ -526,7 +526,8 @@ enum slsi_filter_id {
+ #endif
+ 	SLSI_ABNORMAL_MULTICAST_ID,						/* 0x86 / 0x89 */
+ 	SLSI_ALL_ARP_FILTER_ID,							/* 0x87 / 0x8a */
+-	SLSI_REGD_MC_FILTER_ID,							/* 0x88 / 0x8b */
++	SLSI_SLEEP_IGMP_FILTER_ID,						/* 0x88 / 0x8b */
++	SLSI_REGD_MC_FILTER_ID,							/* 0x89 / 0x8c */
+ };
+ 
+ #endif
+@@ -1182,6 +1183,7 @@ struct slsi_dev {
+ 	struct notifier_block      pm_notifier;
+ 	bool                       pm_host_suspend;
+ 	bool                       sleep_mc_quiet;
++	bool                       sleep_igmp_off;
+ #ifndef CONFIG_SCSC_WLAN_BLOCK_IPV6
+ 	struct notifier_block      inet6addr_notifier;
+ #endif
+diff --git a/drivers/net/wireless/scsc/ioctl.c b/drivers/net/wireless/scsc/ioctl.c
+index 416d0bb77..f88faf363 100755
+--- a/drivers/net/wireless/scsc/ioctl.c
++++ b/drivers/net/wireless/scsc/ioctl.c
+@@ -274,7 +274,7 @@ int slsi_set_host_suspend_mode(struct slsi_dev *sdev, struct net_device *dev,
+ 			    ndev_vif->sta.vif_status == SLSI_VIF_STATUS_CONNECTED) {
+ 				if (user_suspend_mode) {
+ 					ret = slsi_update_packet_filters(sdev, dev);
+-					if (sdev->igmp_offload_activated)
++					if (sdev->igmp_offload_activated && !sdev->sleep_igmp_off)
+ 						slsi_update_multicast_addr(sdev, dev);
+ 				} else {
+ 					ret = slsi_clear_packet_filters(sdev, dev);
+diff --git a/drivers/net/wireless/scsc/mgt.c b/drivers/net/wireless/scsc/mgt.c
+index 6682dfb0f..98a048491 100755
+--- a/drivers/net/wireless/scsc/mgt.c
++++ b/drivers/net/wireless/scsc/mgt.c
+@@ -3058,6 +3058,19 @@ int slsi_ps_port_control(struct slsi_dev *sdev, struct net_device *dev, struct s
+ 	return 0;
+ }
+ 
++int slsi_set_igmp_offload(struct slsi_dev *sdev, struct net_device *dev, bool enable)
++{
++	struct slsi_mib_data mib_data = { 0, NULL };
++	int r;
++
++	r = slsi_mib_encode_bool(&mib_data, SLSI_PSID_UNIFI_IGMP_OFFLOAD_ACTIVATED, enable, 0);
++	if (r != SLSI_MIB_STATUS_SUCCESS || !mib_data.dataLength)
++		return -EINVAL;
++	r = slsi_mlme_set(sdev, dev, mib_data.data, mib_data.dataLength);
++	kfree(mib_data.data);
++	return r;
++}
++
+ int slsi_set_uint_mib(struct slsi_dev *sdev, struct net_device *dev, u16 psid, int value)
+ {
+ 	struct slsi_mib_data mib_data = { 0, NULL };
+@@ -3693,8 +3706,10 @@ int  slsi_clear_packet_filters(struct slsi_dev *sdev, struct net_device *dev)
+ 
+ 	SLSI_NET_DBG2(dev, SLSI_MLME, "Clear filters on Screen on");
+ 
+-	/* calculate number of filters (regd_mc_addr_count + abnormal_multicast filter + SLSI_SCREEN_OFF_FILTERS_COUNT) */
+-	num_filters = ndev_vif->sta.regd_mc_addr_count + 1 + SLSI_SCREEN_OFF_FILTERS_COUNT;
++	/* calculate number of filters (regd_mc_addr_count + abnormal_multicast filter +
++	 * the sleep's IGMP filter + SLSI_SCREEN_OFF_FILTERS_COUNT)
++	 */
++	num_filters = ndev_vif->sta.regd_mc_addr_count + 2 + SLSI_SCREEN_OFF_FILTERS_COUNT;
+ 	if ((slsi_is_proxy_arp_supported_on_ap(peer->assoc_resp_ie)) == false) {
+ 		num_filters++;
+ 		num_filters++;
+@@ -3752,11 +3767,37 @@ int  slsi_clear_packet_filters(struct slsi_dev *sdev, struct net_device *dev)
+ 	slsi_create_packet_filter_element(SLSI_ABNORMAL_MULTICAST_ID, 0, 0, NULL,
+ 					  &pkt_filter_elem[num_filters], &pkt_filters_len);
+ 	num_filters++;
++	slsi_create_packet_filter_element(SLSI_SLEEP_IGMP_FILTER_ID, 0, 0, NULL,
++					  &pkt_filter_elem[num_filters], &pkt_filters_len);
++	num_filters++;
+ 	ret = slsi_mlme_set_packet_filter(sdev, dev, pkt_filters_len, num_filters, pkt_filter_elem);
+ 	kfree(pkt_filter_elem);
+ 	return ret;
+ }
+ 
++/*
++ * System sleep: drop IGMP (IPv4 protocol 2). The firmware passed other
++ * hosts' IGMPv3 reports (to 224.0.0.22) to the sleeping host despite the
++ * "all broadcast and multicast" filter, each one a full resume.
++ */
++static int slsi_set_sleep_igmp_filter(struct slsi_dev *sdev, struct net_device *dev)
++{
++	struct slsi_mlme_pattern_desc pattern_desc[2];
++	struct slsi_mlme_pkt_filter_elem pkt_filter_elem;
++	u8 pkt_filters_len = 0;
++
++	SET_ETHERTYPE_PATTERN_DESC(pattern_desc[0], ETH_P_IP);
++	pattern_desc[1].offset = sizeof(struct ethhdr) + offsetof(struct iphdr, protocol);
++	pattern_desc[1].mask_length = 1;
++	pattern_desc[1].mask[0] = 0xff;
++	pattern_desc[1].pattern[0] = IPPROTO_IGMP;
++
++	slsi_create_packet_filter_element(SLSI_SLEEP_IGMP_FILTER_ID,
++					  FAPI_PACKETFILTERMODE_OPT_OUT_SLEEP,
++					  2, pattern_desc, &pkt_filter_elem, &pkt_filters_len);
++	return slsi_mlme_set_packet_filter(sdev, dev, pkt_filters_len, 1, &pkt_filter_elem);
++}
++
+ int  slsi_update_packet_filters(struct slsi_dev *sdev, struct net_device *dev)
+ {
+ 	int ret = 0;
+@@ -3787,6 +3828,11 @@ int  slsi_update_packet_filters(struct slsi_dev *sdev, struct net_device *dev)
+ 			return ret;
+ 	}
+ #endif
++	if (sdev->sleep_mc_quiet) {
++		ret = slsi_set_sleep_igmp_filter(sdev, dev);
++		if (ret)
++			return ret;
++	}
+ 	return slsi_set_common_packet_filters(sdev, dev);
+ }
+ 
+diff --git a/drivers/net/wireless/scsc/mgt.h b/drivers/net/wireless/scsc/mgt.h
+index 3bbed5911..f4c0218e9 100755
+--- a/drivers/net/wireless/scsc/mgt.h
++++ b/drivers/net/wireless/scsc/mgt.h
+@@ -483,6 +483,7 @@ int slsi_ip_address_changed(struct slsi_dev *sdev, struct net_device *dev, __be3
+ int slsi_send_gratuitous_arp(struct slsi_dev *sdev, struct net_device *dev);
+ struct ieee80211_channel *slsi_find_scan_channel(struct slsi_dev *sdev, struct ieee80211_mgmt *mgmt, size_t mgmt_len, u16 freq);
+ int slsi_auto_chan_select_scan(struct slsi_dev *sdev, int chan_count, struct ieee80211_channel *channels[]);
++int slsi_set_igmp_offload(struct slsi_dev *sdev, struct net_device *dev, bool enable);
+ int slsi_set_uint_mib(struct slsi_dev *dev, struct net_device *ndev, u16 psid, int value);
+ int slsi_update_regd_rules(struct slsi_dev *sdev, bool country_check);
+ int slsi_set_boost(struct slsi_dev *sdev, struct net_device *dev);
+-- 
+2.53.0
+

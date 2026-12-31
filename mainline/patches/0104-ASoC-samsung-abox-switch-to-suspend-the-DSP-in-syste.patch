@@ -1,0 +1,126 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 104/123] ASoC: samsung: abox: switch to suspend the DSP in
+ system sleep
+
+ABOX stays on (no audio power domain here), so through system sleep
+the DSP runs and keeps its DRAM request, and the memory interface never
+powers down. Downstream suspends the DSP before its domain goes down:
+the ABOX_SUSPEND IPC, the core in WFI, the DRAM request dropped; when
+the domain did not power down it sends ABOX_RESUME and the DSP's
+settings again. With snd_soc_abox.sleep_dsp_suspend=1 the system sleep
+callbacks do the same (after the PCMs, ABOX's children, are suspended);
+a DSP that does not reach WFI is resumed at once and keeps its request.
+Off by default (test).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ sound/soc/samsung/abox/abox.c | 63 ++++++++++++++++++++++++++++++++++-
+ sound/soc/samsung/abox/abox.h |  2 ++
+ 2 files changed, 64 insertions(+), 1 deletion(-)
+
+diff --git a/sound/soc/samsung/abox/abox.c b/sound/soc/samsung/abox/abox.c
+index e9e02b652..4b4dcd383 100644
+--- a/sound/soc/samsung/abox/abox.c
++++ b/sound/soc/samsung/abox/abox.c
+@@ -5603,6 +5603,63 @@ static int abox_runtime_resume(struct device *dev)
+ 	return abox_enable(dev);
+ }
+ 
++/*
++ * ABOX stays on here (see the probe), so in system sleep the DSP runs and
++ * keeps its DRAM request. Downstream suspends it first when the audio
++ * domain goes down: ABOX_SUSPEND, the core in WFI, the DRAM request
++ * dropped; a domain that did not power down comes back with ABOX_RESUME and
++ * the DSP's settings sent again ("early wake up"). With this switch system
++ * sleep does the same, after the PCMs (the children) are suspended.
++ */
++static bool sleep_dsp_suspend;
++module_param(sleep_dsp_suspend, bool, 0644);
++MODULE_PARM_DESC(sleep_dsp_suspend,
++		 "suspend the DSP and drop its DRAM request in system sleep (test, default off)");
++
++static bool abox_dram_requested(struct abox_data *data, void *id);
++static void abox_restore_data(struct device *dev);
++
++static void abox_sleep_dsp_suspend(struct device *dev, struct abox_data *data)
++{
++	unsigned int status = 0;
++	int ret;
++
++	if (data->calliope_state != CALLIOPE_ENABLED) {
++		dev_info(dev, "sleep: DSP not running (%d), left as it is\n",
++			 data->calliope_state);
++		return;
++	}
++	ret = abox_cpu_pm_ipc(dev, false);
++	exynos_pmu_read(ABOX_CA7_STATUS, &status);
++	if (ret || !(status & ABOX_CA7_STATUS_STANDBYWFI_MASK)) {
++		dev_warn(dev, "sleep: DSP did not suspend (%d, status %08x), resuming it\n",
++			 ret, status);
++		abox_cpu_pm_ipc(dev, true);
++		return;
++	}
++	data->sleep_dsp_suspended = true;
++	if (abox_dram_requested(data, dev)) {
++		abox_request_dram_on(data->pdev, dev, false);
++		data->sleep_dsp_dram_released = true;
++	}
++	dev_info(dev, "sleep: DSP suspended (status %08x), DRAM request %s\n",
++		 status, data->sleep_dsp_dram_released ? "dropped" : "was off");
++}
++
++static void abox_sleep_dsp_resume(struct device *dev, struct abox_data *data)
++{
++	if (!data->sleep_dsp_suspended)
++		return;
++	data->sleep_dsp_suspended = false;
++	if (data->sleep_dsp_dram_released) {
++		data->sleep_dsp_dram_released = false;
++		abox_request_dram_on(data->pdev, dev, true);
++	}
++	abox_cpu_pm_ipc(dev, true);
++	abox_restore_data(dev);
++	dev_info(dev, "sleep: DSP resumed\n");
++}
++
+ static int abox_suspend(struct device *dev)
+ {
+ 	struct abox_data *data = dev_get_drvdata(dev);
+@@ -5613,6 +5670,8 @@ static int abox_suspend(struct device *dev)
+ 		dev_info(dev, "%s, SYSPOWERn_CTRL = 0x%x, SYSPOWERn_STATUS = 0x%x \n",
+ 				__func__, readl(data->sfr_base + ABOX_SYSPOWER_CTRL),
+ 				readl(data->sfr_base + ABOX_SYSPOWER_STATUS));
++		if (sleep_dsp_suspend)
++			abox_sleep_dsp_suspend(dev, data);
+ 		return 0;
+ 	}
+ 
+@@ -5625,8 +5684,10 @@ static int abox_resume(struct device *dev)
+ 
+ 	dev_info(dev, "%s\n", __func__);
+ 
+-	if (data->enabled)
++	if (data->enabled) {
++		abox_sleep_dsp_resume(dev, data);
+ 		return 0;
++	}
+ 
+ 	return abox_enable(dev);
+ }
+diff --git a/sound/soc/samsung/abox/abox.h b/sound/soc/samsung/abox/abox.h
+index c22c8ee0a..963e77bfe 100644
+--- a/sound/soc/samsung/abox/abox.h
++++ b/sound/soc/samsung/abox/abox.h
+@@ -654,6 +654,8 @@ struct abox_data {
+ 	struct work_struct l2c_work;
+ 	struct notifier_block pm_nb;
+ 	bool sleep_dram_released;
++	bool sleep_dsp_suspended;
++	bool sleep_dsp_dram_released;
+ 	struct notifier_block modem_nb;
+ 	struct notifier_block itmon_nb;
+ 	int pm_qos_int[5];
+-- 
+2.53.0
+

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Expatrocious <92207774+Expatrocious@users.noreply.github.com>
-Subject: [PATCH 82/83] i2c: exynos-speedy, firmware: exynos-acpm: let the APM
- firmware do the transfers
+Subject: [PATCH 082/123] i2c: exynos-speedy, firmware: exynos-acpm: let the
+ APM firmware do the transfers
 
 The S2MPU08 (RTC, regulators, codec) hangs on the SPEEDY bus, and that bus
 has two masters: this driver, and the APM firmware. It sets the DVFS
@@ -246,5 +246,5 @@ index 000000000..213357098
 +
 +#endif
 -- 
-2.56.1
+2.53.0
 

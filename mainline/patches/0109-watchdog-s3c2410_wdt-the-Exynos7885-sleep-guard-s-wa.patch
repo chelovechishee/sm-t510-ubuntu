@@ -1,0 +1,143 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 109/123] watchdog: s3c2410_wdt: the Exynos7885 sleep guard's
+ watchdog
+
+The Exynos7885 variant registers its watchdog with the system sleep guard
+(exynos7885-sleep.c): from the first PM notifier to the last one of a
+sleep it runs with reset enabled and the guard's timeout (as far as the
+counter goes, ~82 s), stopped for the sleep itself, and the driver's own
+suspend and resume stay out of the way. Not while userspace has the
+watchdog; the timeout userspace set comes back afterwards.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/watchdog/s3c2410_wdt.c | 77 ++++++++++++++++++++++++++++++++++
+ 1 file changed, 77 insertions(+)
+
+diff --git a/drivers/watchdog/s3c2410_wdt.c b/drivers/watchdog/s3c2410_wdt.c
+index 8ff3cdfea..fdc5e6ca5 100644
+--- a/drivers/watchdog/s3c2410_wdt.c
++++ b/drivers/watchdog/s3c2410_wdt.c
+@@ -28,6 +28,7 @@
+ #include <linux/regmap.h>
+ #include <linux/delay.h>
+ #include <linux/math64.h>
++#include <linux/soc/samsung/exynos-pmu.h>
+ 
+ #define S3C2410_WTCON		0x00
+ #define S3C2410_WTDAT		0x04
+@@ -206,6 +207,10 @@ struct s3c2410_wdt {
+ 	const struct s3c2410_wdt_variant *drv_data;
+ 	struct regmap *pmureg;
+ 	u32 max_cnt;
++	/* Exynos7885: the system sleep guard's watchdog (exynos7885-sleep.c) */
++	struct exynos_sleep_watchdog sleep_wdt;
++	unsigned int sleep_user_timeout;
++	bool sleep_armed;
+ };
+ 
+ static const struct s3c2410_wdt_variant drv_data_s3c6410 = {
+@@ -765,6 +770,60 @@ static void s3c2410wdt_wdt_disable_action(void *data)
+ 	s3c2410wdt_enable(data, false);
+ }
+ 
++/*
++ * The Exynos7885 sleep guard runs the watchdog, reset enabled, while a
++ * system sleep goes down and comes back, unless userspace has it; its own
++ * suspend and resume stay out of the way meanwhile, and the timeout
++ * userspace set comes back afterwards.
++ */
++static int s3c2410wdt_sleep_arm(struct exynos_sleep_watchdog *w,
++				unsigned int timeout)
++{
++	struct s3c2410_wdt *wdt = container_of(w, struct s3c2410_wdt, sleep_wdt);
++	struct watchdog_device *wdd = &wdt->wdt_device;
++	int ret;
++
++	if (watchdog_active(wdd) || watchdog_hw_running(wdd))
++		return -EBUSY;
++
++	wdt->sleep_user_timeout = wdd->timeout;
++	ret = s3c2410wdt_set_heartbeat(wdd, min(timeout, wdd->max_timeout));
++	if (ret)
++		return ret;
++	ret = wdd->timeout;
++	s3c2410wdt_start(wdd);
++	wdt->sleep_armed = true;
++	return ret;
++}
++
++static void s3c2410wdt_sleep_pause(struct exynos_sleep_watchdog *w)
++{
++	struct s3c2410_wdt *wdt = container_of(w, struct s3c2410_wdt, sleep_wdt);
++
++	s3c2410wdt_stop(&wdt->wdt_device);
++}
++
++static void s3c2410wdt_sleep_resume(struct exynos_sleep_watchdog *w)
++{
++	struct s3c2410_wdt *wdt = container_of(w, struct s3c2410_wdt, sleep_wdt);
++
++	s3c2410wdt_start(&wdt->wdt_device);
++}
++
++static void s3c2410wdt_sleep_disarm(struct exynos_sleep_watchdog *w)
++{
++	struct s3c2410_wdt *wdt = container_of(w, struct s3c2410_wdt, sleep_wdt);
++
++	s3c2410wdt_stop(&wdt->wdt_device);
++	s3c2410wdt_set_heartbeat(&wdt->wdt_device, wdt->sleep_user_timeout);
++	wdt->sleep_armed = false;
++}
++
++static void s3c2410wdt_sleep_unregister(void *data)
++{
++	exynos7885_sleep_set_watchdog(NULL);
++}
++
+ static int s3c2410wdt_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+@@ -882,6 +941,17 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
+ 
+ 	platform_set_drvdata(pdev, wdt);
+ 
++	if (wdt->drv_data == &drv_data_exynos7885) {
++		wdt->sleep_wdt.arm = s3c2410wdt_sleep_arm;
++		wdt->sleep_wdt.pause = s3c2410wdt_sleep_pause;
++		wdt->sleep_wdt.resume = s3c2410wdt_sleep_resume;
++		wdt->sleep_wdt.disarm = s3c2410wdt_sleep_disarm;
++		exynos7885_sleep_set_watchdog(&wdt->sleep_wdt);
++		ret = devm_add_action_or_reset(dev, s3c2410wdt_sleep_unregister, NULL);
++		if (ret)
++			return ret;
++	}
++
+ 	/* print out a statement of readiness */
+ 
+ 	wtcon = readl(wdt->reg_base + S3C2410_WTCON);
+@@ -907,6 +977,10 @@ static int s3c2410wdt_suspend(struct device *dev)
+ 	int ret;
+ 	struct s3c2410_wdt *wdt = dev_get_drvdata(dev);
+ 
++	/* the sleep guard runs it */
++	if (wdt->sleep_armed)
++		return 0;
++
+ 	/* Save watchdog state, and turn it off. */
+ 	wdt->wtcon_save = readl(wdt->reg_base + S3C2410_WTCON);
+ 	wdt->wtdat_save = readl(wdt->reg_base + S3C2410_WTDAT);
+@@ -926,6 +1000,9 @@ static int s3c2410wdt_resume(struct device *dev)
+ 	int ret;
+ 	struct s3c2410_wdt *wdt = dev_get_drvdata(dev);
+ 
++	if (wdt->sleep_armed)
++		return 0;
++
+ 	/* Restore watchdog state. */
+ 	writel(wdt->wtdat_save, wdt->reg_base + S3C2410_WTDAT);
+ 	writel(wdt->wtdat_save, wdt->reg_base + S3C2410_WTCNT);/* Reset count */
+-- 
+2.53.0
+

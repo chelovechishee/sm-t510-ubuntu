@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 100/123] ASoC: samsung: abox: keep the DSP's DRAM request over
+ sleep by default
+
+Releasing it lets the memory interface power down in SICD, a path that
+still lacks the downstream PMU settings and the DSP's own suspend.
+snd_soc_abox.sleep_dram_release=1 releases it for tests.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ sound/soc/samsung/abox/abox.c | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/sound/soc/samsung/abox/abox.c b/sound/soc/samsung/abox/abox.c
+index 03340e7f9..e9e02b652 100644
+--- a/sound/soc/samsung/abox/abox.c
++++ b/sound/soc/samsung/abox/abox.c
+@@ -5637,11 +5637,13 @@ static int abox_resume(struct device *dev)
+  * downstream kernel drops that request when ABOX runtime-suspends or, after
+  * an early wake-up, once the DSP is back. Kept on here, it holds the MIF up
+  * through system sleep. In SICD the DSP's own accesses wake the MIF.
++ * Off by default (test) until the downstream PMU settings for a MIF power
++ * down are applied and the DSP is suspended first, as downstream does.
+  */
+-static bool sleep_dram_release = true;
++static bool sleep_dram_release;
+ module_param(sleep_dram_release, bool, 0644);
+ MODULE_PARM_DESC(sleep_dram_release,
+-		 "drop the DSP's DRAM request over system sleep (default on)");
++		 "drop the DSP's DRAM request over system sleep (test, default off)");
+ 
+ static bool abox_dram_requested(struct abox_data *data, void *id)
+ {
+-- 
+2.53.0
+

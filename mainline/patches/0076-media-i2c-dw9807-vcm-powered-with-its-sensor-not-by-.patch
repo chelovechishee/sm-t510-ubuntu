@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
-Subject: [PATCH 76/81] media: i2c: dw9807-vcm: powered with its sensor, not by
- an open subdev
+Subject: [PATCH 076/123] media: i2c: dw9807-vcm: powered with its sensor, not
+ by an open subdev
 
 With supplies of its own the VCM is powered by its sensor's driver (the
 S5K4HA's holds it while the sensor is powered), and opening the subdev

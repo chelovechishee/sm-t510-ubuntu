@@ -1,0 +1,385 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 119/123] clk: samsung: acpm: restore the bus rates found
+ before the sleep
+
+sleep_rates set fixed rates on resume, MIF 1794 MHz among them, while the
+rail it was judged by fits 1539 MHz as well. A domain that had run lower
+would have come back higher after its first sleep.
+
+The firmware's table does name one boot rate: MIF 1794, FSYS 267, CAM 690
+MHz on every chip version, INT 533 (333 on one), DISP 267 or 333. But that
+is what should be. What is can be read: each level of the table comes with
+the values of the PLL, muxes and dividers behind it, and Samsung's kernel
+tells the current rate by comparing the registers with them. Do the same
+before the sleep and set that level again on resume. A domain that stands
+at no level of the table is left alone and its registers are logged; bit 8
+of sleep_rates takes the table's boot rate for it.
+
+The levels are logged before, in and after the sleep too: they show
+whether the firmware followed, which the shared rail could not.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/clk/samsung/clk-acpm.c | 236 +++++++++++++++++++++++++++++----
+ 1 file changed, 213 insertions(+), 23 deletions(-)
+
+diff --git a/drivers/clk/samsung/clk-acpm.c b/drivers/clk/samsung/clk-acpm.c
+index 69a85a24e..9bdae6149 100644
+--- a/drivers/clk/samsung/clk-acpm.c
++++ b/drivers/clk/samsung/clk-acpm.c
+@@ -13,10 +13,13 @@
+ #include <linux/device.h>
+ #include <linux/err.h>
+ #include <linux/firmware/samsung/exynos-acpm-protocol.h>
++#include <linux/io.h>
+ #include <linux/module.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm.h>
+ #include <linux/regulator/consumer.h>
++#include <linux/sizes.h>
++#include <linux/string.h>
+ #include <linux/types.h>
+ 
+ struct acpm_clk {
+@@ -33,12 +36,31 @@ struct acpm_clk_variant {
+ 	unsigned long boot_rate;
+ };
+ 
++#define ACPM_CLK_LEVEL_REGS	9
++
++/* a level of a domain, and what its clock registers hold then */
++struct acpm_clk_level {
++	unsigned long rate;
++	u32 val[ACPM_CLK_LEVEL_REGS];
++};
++
++struct acpm_clk_level_reg {
++	u16 offset;
++	u32 mask;
++};
++
+ /* a bus domain no driver scales, lowered for a system sleep */
+ struct acpm_clk_sleep_rate {
+ 	const char *name;
+ 	u32 id;
+ 	unsigned long sleep_rate;
+-	unsigned long run_rate;		/* set again on resume */
++	unsigned long boot_rate;	/* by the firmware's table */
++	/* read only, to tell the level: the firmware does not */
++	phys_addr_t cmu;
++	const struct acpm_clk_level_reg *regs;
++	unsigned int nr_regs;
++	const struct acpm_clk_level *levels;
++	unsigned int nr_levels;
+ };
+ 
+ struct acpm_clk_driver_data {
+@@ -55,6 +77,8 @@ struct acpm_clk_drvdata {
+ 	const struct acpm_clk_driver_data *data;
+ 	struct acpm_handle *handle;
+ 	u32 lowered;			/* bits of data->sleep_rates */
++	void __iomem **cmu;		/* by data->sleep_rates */
++	unsigned long *run_rate;	/* what the resume sets again */
+ };
+ 
+ #define to_acpm_clk(clk) container_of(clk, struct acpm_clk, hw)
+@@ -110,12 +134,16 @@ static const struct acpm_clk_variant exynos7885_acpm_clks[] = {
+ };
+ 
+ /*
+- * Nothing scales these domains here, so they keep the bootloader's rates,
+- * the highest ones, in system sleep too. The sleep rates are the ones
+- * Samsung's devfreq sets in its late suspend; the running ones are the boot
+- * rates of the firmware's own table (ECT; DISP boots at 267 or 333 MHz by
+- * chip version, the lower one is taken). Each is a level of that table, and
+- * the firmware picks the voltage.
++ * Nothing scales these domains here, so they keep the bootloader's rates in
++ * system sleep too. The sleep rates are the ones Samsung's devfreq sets in
++ * its late suspend. The firmware picks the voltage.
++ *
++ * The boot rates are those of the firmware's own table (ECT, MINMAX_*: the
++ * same for every chip version but for DISP, 267 or 333 MHz, and INT, 333 on
++ * version 28), which says what should be, not what is. So the level a domain
++ * runs at is read back before the sleep and set again after it: each level
++ * of the ECT comes with the values of the PLL, muxes and dividers behind it,
++ * and Samsung's kernel tells the rate by comparing them in the same way.
+  *
+  * MIF from 1539 MHz up needs INT at 333 MHz or more (the ECT's minimum
+  * lock), and the firmware knows this rule only from tables that Samsung's
+@@ -125,12 +153,103 @@ static const struct acpm_clk_variant exynos7885_acpm_clks[] = {
+ #define EXYNOS7885_SLEEP_MIF	0
+ #define EXYNOS7885_SLEEP_INT	1
+ 
++#define EXYNOS7885_CMU_MIF	0x10460000
++#define EXYNOS7885_CMU_TOP	0x12060000
++
++/* PLL_MIF's M, P and S; the muxes that go with it say nothing more */
++#define EXYNOS7885_PLL_MIF(m, p, s)	((m) << 16 | (p) << 8 | (s))
++
++static const struct acpm_clk_level_reg exynos7885_mif_regs[] = {
++	{ 0x0120, 0x03ff3f07 },
++};
++
++static const struct acpm_clk_level exynos7885_mif_levels[] = {
++	{ 2093000000, { EXYNOS7885_PLL_MIF(483, 3, 1) } },
++	{ 2002000000, { EXYNOS7885_PLL_MIF(231, 3, 0) } },
++	{ 1794000000, { EXYNOS7885_PLL_MIF(207, 3, 0) } },
++	{ 1539000000, { EXYNOS7885_PLL_MIF(296, 5, 0) } },
++	{ 1352000000, { EXYNOS7885_PLL_MIF(156, 3, 0) } },
++	{ 1014000000, { EXYNOS7885_PLL_MIF(234, 3, 1) } },
++	{  845000000, { EXYNOS7885_PLL_MIF(195, 3, 1) } },
++	{  676000000, { EXYNOS7885_PLL_MIF(156, 3, 1) } },
++	{  546000000, { EXYNOS7885_PLL_MIF(252, 3, 2) } },
++	{  420000000, { EXYNOS7885_PLL_MIF(259, 4, 2) } },
++};
++
++/* muxes and dividers of MFCMSCL's MSCL and MFC clocks */
++static const struct acpm_clk_level_reg exynos7885_int_regs[] = {
++	{ 0x104c, 0x1 }, { 0x1048, 0x1 }, { 0x186c, 0x7 }, { 0x1868, 0x7 },
++};
++
++static const struct acpm_clk_level exynos7885_int_levels[] = {
++	{ 533000000, { 0, 0, 0, 0 } },
++	{ 333000000, { 1, 1, 0, 0 } },
++	{ 267000000, { 0, 0, 1, 1 } },
++	{ 133000000, { 0, 0, 3, 3 } },
++	{ 107000000, { 0, 0, 5, 5 } },
++};
++
++/* mux and divider of the DISPAUD bus */
++static const struct acpm_clk_level_reg exynos7885_disp_regs[] = {
++	{ 0x1020, 0x1 }, { 0x183c, 0xf },
++};
++
++static const struct acpm_clk_level exynos7885_disp_levels[] = {
++	{ 333000000, { 1, 1 } },
++	{ 267000000, { 0, 2 } },
++	{ 222000000, { 1, 2 } },
++	{ 167000000, { 1, 3 } },
++	{  80000000, { 0, 9 } },
++};
++
++/* mux and divider of the FSYS bus */
++static const struct acpm_clk_level_reg exynos7885_fsys_regs[] = {
++	{ 0x1028, 0x1 }, { 0x1844, 0xf },
++};
++
++static const struct acpm_clk_level exynos7885_fsys_levels[] = {
++	{ 267000000, { 0, 2 } },
++	{ 200000000, { 0, 3 } },
++	{ 100000000, { 0, 7 } },
++	{  50000000, { 0, 15 } },
++};
++
++/* muxes (CAM, ISP bus, low frequency, GDC, VRA), then their dividers */
++static const struct acpm_clk_level_reg exynos7885_cam_regs[] = {
++	{ 0x1004, 0x3 }, { 0x103c, 0x3 }, { 0x1080, 0x1 }, { 0x1040, 0x3 },
++	{ 0x1044, 0x3 }, { 0x180c, 0x7 }, { 0x185c, 0x7 }, { 0x1860, 0x7 },
++	{ 0x1864, 0x7 },
++};
++
++static const struct acpm_clk_level exynos7885_cam_levels[] = {
++	{ 690000000, { 1, 0, 0, 0, 3, 0, 0, 0, 0 } },
++	{ 680000000, { 3, 2, 0, 2, 3, 0, 0, 0, 0 } },
++	{ 670000000, { 3, 3, 0, 2, 3, 0, 0, 1, 0 } },
++	{ 660000000, { 0, 2, 0, 2, 3, 2, 1, 1, 0 } },
++	{ 650000000, { 0, 0, 0, 0, 0, 7, 7, 7, 7 } },
++};
++
++#define EXYNOS7885_SLEEP_RATE(_name, _id, _cmu, _sleep, _boot)		\
++	{								\
++		.name		= #_name,				\
++		.id		= _id,					\
++		.sleep_rate	= _sleep,				\
++		.boot_rate	= _boot,				\
++		.cmu		= _cmu,					\
++		.regs		= exynos7885_##_name##_regs,		\
++		.nr_regs	= ARRAY_SIZE(exynos7885_##_name##_regs),	\
++		.levels		= exynos7885_##_name##_levels,		\
++		.nr_levels	= ARRAY_SIZE(exynos7885_##_name##_levels),	\
++	}
++
+ static const struct acpm_clk_sleep_rate exynos7885_sleep_rates[] = {
+-	[EXYNOS7885_SLEEP_MIF] = { "mif", 0, 420000000, 1794000000 },
+-	[EXYNOS7885_SLEEP_INT] = { "int", 1, 107000000, 533000000 },
+-	{ "disp", 7, 167000000, 267000000 },
+-	{ "fsys", 5, 100000000, 267000000 },
+-	{ "cam", 6, 650000000, 690000000 },
++	[EXYNOS7885_SLEEP_MIF] =
++	EXYNOS7885_SLEEP_RATE(mif, 0, EXYNOS7885_CMU_MIF, 420000000, 1794000000),
++	[EXYNOS7885_SLEEP_INT] =
++	EXYNOS7885_SLEEP_RATE(int, 1, EXYNOS7885_CMU_TOP, 107000000, 533000000),
++	EXYNOS7885_SLEEP_RATE(disp, 7, EXYNOS7885_CMU_TOP, 167000000, 267000000),
++	EXYNOS7885_SLEEP_RATE(fsys, 5, EXYNOS7885_CMU_TOP, 100000000, 267000000),
++	EXYNOS7885_SLEEP_RATE(cam, 6, EXYNOS7885_CMU_TOP, 650000000, 690000000),
+ };
+ 
+ /* the MIF's rail, and the one INT shares with DISP, FSYS and CAM */
+@@ -146,9 +265,12 @@ static const struct acpm_clk_driver_data acpm_clk_exynos7885 = {
+ 	.nr_sleep_rails = ARRAY_SIZE(exynos7885_sleep_rails),
+ };
+ 
++/* take the table's boot rate for a domain whose level is not recognised */
++#define ACPM_CLK_SLEEP_FORCE	BIT(8)
++
+ static uint sleep_rates;
+ module_param(sleep_rates, uint, 0644);
+-MODULE_PARM_DESC(sleep_rates, "Exynos 7885: lower bus domains in system sleep, bits 0 MIF, 1 INT (needs MIF), 2 DISP, 3 FSYS, 4 CAM (default 0: none)");
++MODULE_PARM_DESC(sleep_rates, "Exynos 7885: lower bus domains in system sleep, bits 0 MIF, 1 INT (needs MIF), 2 DISP, 3 FSYS, 4 CAM, 8 also those at an unknown level (default 0: none)");
+ 
+ static unsigned long acpm_clk_recalc_rate(struct clk_hw *hw,
+ 					  unsigned long parent_rate)
+@@ -189,11 +311,47 @@ static int acpm_clk_sleep_set(struct acpm_clk_drvdata *dd, unsigned int i,
+ 					      data->sleep_rates[i].id, rate);
+ }
+ 
+-/* the rails tell whether the firmware followed: it answers no rate query */
+-static void acpm_clk_show_rails(struct device *dev, const char *when)
++/* the rate of the level the domain's registers stand at, 0 if at none */
++static unsigned long acpm_clk_sleep_get(struct acpm_clk_drvdata *dd,
++					unsigned int i)
++{
++	const struct acpm_clk_sleep_rate *sr = &dd->data->sleep_rates[i];
++	u32 val[ACPM_CLK_LEVEL_REGS];
++	unsigned int l, r;
++
++	if (!dd->cmu[i])
++		return 0;
++	for (r = 0; r < sr->nr_regs; r++)
++		val[r] = readl(dd->cmu[i] + sr->regs[r].offset) &
++			 sr->regs[r].mask;
++	for (l = 0; l < sr->nr_levels; l++)
++		if (!memcmp(val, sr->levels[l].val, sr->nr_regs * sizeof(*val)))
++			return sr->levels[l].rate;
++
++	return 0;
++}
++
++/* the registers and the rails tell whether the firmware followed */
++static void acpm_clk_show(struct device *dev, const char *when)
+ {
+ 	struct acpm_clk_drvdata *dd = dev_get_drvdata(dev);
+-	unsigned int i;
++	unsigned int i, r;
++
++	for (i = 0; i < dd->data->nr_sleep_rates; i++) {
++		const struct acpm_clk_sleep_rate *sr = &dd->data->sleep_rates[i];
++		unsigned long rate = acpm_clk_sleep_get(dd, i);
++
++		if (rate) {
++			dev_info(dev, "%s: %s %lu MHz\n", when, sr->name,
++				 rate / 1000000);
++			continue;
++		}
++		dev_info(dev, "%s: %s at no known level\n", when, sr->name);
++		for (r = 0; dd->cmu[i] && r < sr->nr_regs; r++)
++			dev_info(dev, "  %s %#06x = %08x\n", sr->name,
++				 sr->regs[r].offset,
++				 readl(dd->cmu[i] + sr->regs[r].offset));
++	}
+ 
+ 	for (i = 0; i < dd->data->nr_sleep_rails; i++) {
+ 		struct regulator *reg;
+@@ -213,15 +371,18 @@ static int acpm_clk_suspend_late(struct device *dev)
+ 	struct acpm_clk_drvdata *dd = dev_get_drvdata(dev);
+ 	const struct acpm_clk_driver_data *data = dd->data;
+ 	u32 want = READ_ONCE(sleep_rates);
++	unsigned long rate;
+ 	unsigned int i;
++	bool force;
+ 	int ret;
+ 
+ 	/* dd->lowered still has what an earlier resume could not raise */
++	force = want & ACPM_CLK_SLEEP_FORCE;
+ 	want &= BIT(data->nr_sleep_rates) - 1;
+ 	if (!want)
+ 		return 0;
+ 
+-	acpm_clk_show_rails(dev, "before sleep");
++	acpm_clk_show(dev, "before sleep");
+ 	for (i = 0; i < data->nr_sleep_rates; i++) {
+ 		if (!(want & BIT(i)))
+ 			continue;
+@@ -230,18 +391,33 @@ static int acpm_clk_suspend_late(struct device *dev)
+ 			dev_warn(dev, "int stays up: mif is not lowered\n");
+ 			continue;
+ 		}
++		/* one still low from an earlier sleep keeps its old run rate */
++		if (!(dd->lowered & BIT(i))) {
++			rate = acpm_clk_sleep_get(dd, i);
++			if (!rate && !force) {
++				dev_warn(dev, "%s left alone: level not known\n",
++					 data->sleep_rates[i].name);
++				continue;
++			}
++			if (rate && rate <= data->sleep_rates[i].sleep_rate) {
++				dev_info(dev, "%s is as low already\n",
++					 data->sleep_rates[i].name);
++				continue;
++			}
++			dd->run_rate[i] = rate ?: data->sleep_rates[i].boot_rate;
++		}
+ 		ret = acpm_clk_sleep_set(dd, i, data->sleep_rates[i].sleep_rate);
+ 		if (ret) {
+ 			dev_warn(dev, "%s not lowered: %d\n",
+ 				 data->sleep_rates[i].name, ret);
+ 			/* the request may have been taken all the same */
+-			acpm_clk_sleep_set(dd, i, data->sleep_rates[i].run_rate);
++			acpm_clk_sleep_set(dd, i, dd->run_rate[i]);
+ 			continue;
+ 		}
+ 		dd->lowered |= BIT(i);
+ 	}
+ 	dev_info(dev, "sleep rates set: %#x of %#x\n", dd->lowered, want);
+-	acpm_clk_show_rails(dev, "in sleep");
++	acpm_clk_show(dev, "in sleep");
+ 
+ 	return 0;
+ }
+@@ -264,17 +440,16 @@ static int acpm_clk_resume_early(struct device *dev)
+ 			dev_err(dev, "mif stays at its sleep rate: int is not up\n");
+ 			continue;
+ 		}
+-		ret = acpm_clk_sleep_set(dd, i, data->sleep_rates[i].run_rate);
++		ret = acpm_clk_sleep_set(dd, i, dd->run_rate[i]);
+ 		if (ret)
+-			ret = acpm_clk_sleep_set(dd, i,
+-						 data->sleep_rates[i].run_rate);
++			ret = acpm_clk_sleep_set(dd, i, dd->run_rate[i]);
+ 		if (ret)
+ 			dev_err(dev, "%s not raised again: %d\n",
+ 				data->sleep_rates[i].name, ret);
+ 		else
+ 			dd->lowered &= ~BIT(i);
+ 	}
+-	acpm_clk_show_rails(dev, "after sleep");
++	acpm_clk_show(dev, "after sleep");
+ 
+ 	return 0;
+ }
+@@ -322,6 +497,21 @@ static int acpm_clk_probe(struct platform_device *pdev)
+ 		return -ENOMEM;
+ 	dd->data = data;
+ 	dd->handle = acpm_handle;
++	if (data->nr_sleep_rates) {
++		dd->cmu = devm_kcalloc(dev, data->nr_sleep_rates,
++				       sizeof(*dd->cmu), GFP_KERNEL);
++		dd->run_rate = devm_kcalloc(dev, data->nr_sleep_rates,
++					    sizeof(*dd->run_rate), GFP_KERNEL);
++		if (!dd->cmu || !dd->run_rate)
++			return -ENOMEM;
++	}
++	/* the clock drivers own these registers: mapped, not claimed */
++	for (i = 0; i < data->nr_sleep_rates; i++) {
++		dd->cmu[i] = devm_ioremap(dev, data->sleep_rates[i].cmu, SZ_8K);
++		if (!dd->cmu[i])
++			dev_warn(dev, "no level readout for %s\n",
++				 data->sleep_rates[i].name);
++	}
+ 	platform_set_drvdata(pdev, dd);
+ 
+ 	clk_data = devm_kzalloc(dev, struct_size(clk_data, hws, count),
+-- 
+2.53.0
+

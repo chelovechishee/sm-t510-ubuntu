@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 085/123] pinctrl: samsung: exynos7885: set the external
+ wake-up mask
+
+The Exynos 7885 wake-up EINTs used the Exynos 7 chip: its mask register is
+the Exynos 5433 one (0x60c), and it is written only through pin retention
+data, which the 7885 has none of, so every suspend logged "Wake-up mask
+will not be set" and the PMU kept whatever mask S-Boot left. Give the 7885
+its own chip: EINT_WAKEUP_MASK at 0x648 (one bit per alive pin, gpa0 0-7,
+gpa1 8-15, gpa2 16-23), written through the PMU regmap.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/pinctrl/samsung/pinctrl-exynos.c    | 42 +++++++++++++++++++++
+ include/linux/soc/samsung/exynos-regs-pmu.h |  1 +
+ 2 files changed, 43 insertions(+)
+
+diff --git a/drivers/pinctrl/samsung/pinctrl-exynos.c b/drivers/pinctrl/samsung/pinctrl-exynos.c
+index 81fe0b08a..5c01ed337 100644
+--- a/drivers/pinctrl/samsung/pinctrl-exynos.c
++++ b/drivers/pinctrl/samsung/pinctrl-exynos.c
+@@ -557,6 +557,27 @@ exynos_pinctrl_set_eint_wakeup_mask(struct samsung_pinctrl_drv_data *drvdata,
+ 		     eint_wake_mask_values[0]);
+ }
+ 
++/*
++ * Exynos 7885: the alive pins need no retention control, so there is no PMU
++ * regmap from retention data; take the PMU's own.
++ */
++static void
++exynos7885_pinctrl_set_eint_wakeup_mask(struct samsung_pinctrl_drv_data *drvdata,
++					struct exynos_irq_chip *irq_chip)
++{
++	struct regmap *pmu_regs = exynos_get_pmu_regmap();
++
++	if (IS_ERR(pmu_regs)) {
++		dev_warn(drvdata->dev, "no PMU: wake-up mask not set\n");
++		return;
++	}
++
++	dev_dbg(drvdata->dev, "external wakeup interrupt mask: 0x%x\n",
++		eint_wake_mask_values[0]);
++	regmap_write(pmu_regs, irq_chip->eint_wake_mask_reg,
++		     eint_wake_mask_values[0]);
++}
++
+ static void
+ s5pv210_pinctrl_set_eint_wakeup_mask(struct samsung_pinctrl_drv_data *drvdata,
+ 				    struct exynos_irq_chip *irq_chip)
+@@ -638,6 +659,25 @@ static const struct exynos_irq_chip exynos7_wkup_irq_chip __initconst = {
+ 	.set_eint_wakeup_mask = exynos_pinctrl_set_eint_wakeup_mask,
+ };
+ 
++static const struct exynos_irq_chip exynos7885_wkup_irq_chip __initconst = {
++	.chip = {
++		.name = "exynos7885_wkup_irq_chip",
++		.irq_unmask = exynos_irq_unmask,
++		.irq_mask = exynos_irq_mask,
++		.irq_ack = exynos_irq_ack,
++		.irq_set_type = exynos_irq_set_type,
++		.irq_set_wake = exynos_wkup_irq_set_wake,
++		.irq_request_resources = exynos_irq_request_resources,
++		.irq_release_resources = exynos_irq_release_resources,
++	},
++	.eint_con = EXYNOS7_WKUP_ECON_OFFSET,
++	.eint_mask = EXYNOS7_WKUP_EMASK_OFFSET,
++	.eint_pend = EXYNOS7_WKUP_EPEND_OFFSET,
++	.eint_num_wakeup_reg = 1,
++	.eint_wake_mask_reg = EXYNOS7885_EINT_WAKEUP_MASK,
++	.set_eint_wakeup_mask = exynos7885_pinctrl_set_eint_wakeup_mask,
++};
++
+ static const struct exynos_irq_chip exynosautov920_wkup_irq_chip __initconst = {
+ 	.chip = {
+ 		.name = "exynosautov920_wkup_irq_chip",
+@@ -683,6 +723,8 @@ static const struct of_device_id exynos_wkup_irq_ids[] = {
+ 			.data = &exynos4210_wkup_irq_chip },
+ 	{ .compatible = "samsung,exynos7-wakeup-eint",
+ 			.data = &exynos7_wkup_irq_chip },
++	{ .compatible = "samsung,exynos7885-wakeup-eint",
++			.data = &exynos7885_wkup_irq_chip },
+ 	{ .compatible = "samsung,exynos850-wakeup-eint",
+ 			.data = &exynos7_wkup_irq_chip },
+ 	{ .compatible = "samsung,exynosautov9-wakeup-eint",
+diff --git a/include/linux/soc/samsung/exynos-regs-pmu.h b/include/linux/soc/samsung/exynos-regs-pmu.h
+index 07c4220a0..968fd345d 100644
+--- a/include/linux/soc/samsung/exynos-regs-pmu.h
++++ b/include/linux/soc/samsung/exynos-regs-pmu.h
+@@ -666,6 +666,7 @@
+ #define EXYNOS990_PHY_CTRL_USB20				(0x72C)
+ 
+ /* For Exynos7885 */
++#define EXYNOS7885_EINT_WAKEUP_MASK				(0x0648)
+ #define EXYNOS7885_USBDRD_PHY_CONTROL				(0x0674)
+ 
+ /* For Exynos7870 */
+-- 
+2.53.0
+

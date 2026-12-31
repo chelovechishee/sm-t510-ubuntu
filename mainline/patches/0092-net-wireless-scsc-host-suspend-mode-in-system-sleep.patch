@@ -1,0 +1,196 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chelovechishee <261262090+chelovechishee@users.noreply.github.com>
+Subject: [PATCH 092/123] net: wireless: scsc: host suspend mode in system
+ sleep
+
+Android sends SETSUSPENDMODE 1 when the screen goes off: the firmware
+then takes the host for asleep and gets the packet filters for a
+sleeping host. Nothing sends it on Linux, so the firmware woke the
+host for a multicast SSDP frame seconds into system sleep.
+
+Factor the command out of the private ioctl and run it from a PM
+notifier: on for suspend, off after resume, only when it was set for
+the sleep. The sleep_host_suspend parameter turns it off.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/net/wireless/scsc/dev.c   | 43 ++++++++++++++++++++++++++++++
+ drivers/net/wireless/scsc/dev.h   |  3 +++
+ drivers/net/wireless/scsc/ioctl.c | 44 ++++++++++++++++++++-----------
+ drivers/net/wireless/scsc/ioctl.h |  3 +++
+ 4 files changed, 78 insertions(+), 15 deletions(-)
+
+diff --git a/drivers/net/wireless/scsc/dev.c b/drivers/net/wireless/scsc/dev.c
+index 21a28f653..2254e0934 100755
+--- a/drivers/net/wireless/scsc/dev.c
++++ b/drivers/net/wireless/scsc/dev.c
+@@ -15,6 +15,8 @@
+ #include "procfs.h"
+ #include "ba.h"
+ #include "nl80211_vendor.h"
++#include "ioctl.h"
++#include <linux/suspend.h>
+ 
+ #include "sap_mlme.h"
+ #include "sap_ma.h"
+@@ -294,6 +296,44 @@ void slsi_regd_init(struct slsi_dev *sdev)
+ 	slsi_regd_apply(sdev);
+ }
+ 
++/*
++ * System sleep: put the firmware in the host suspend mode, as Android does
++ * when the screen goes off, so that it filters the frames a sleeping host
++ * does not need. Each frame it passes on wakes the whole system.
++ */
++static bool sleep_host_suspend = true;
++module_param(sleep_host_suspend, bool, 0644);
++MODULE_PARM_DESC(sleep_host_suspend, "Host suspend mode (packet filters) in system sleep");
++
++static int slsi_dev_pm_notifier(struct notifier_block *nb, unsigned long event, void *arg)
++{
++	struct slsi_dev   *sdev = container_of(nb, struct slsi_dev, pm_notifier);
++	struct net_device *dev;
++
++	if (event != PM_SUSPEND_PREPARE && event != PM_POST_SUSPEND)
++		return NOTIFY_DONE;
++	if (event == PM_POST_SUSPEND && !sdev->pm_host_suspend)
++		return NOTIFY_DONE;
++	if (event == PM_SUSPEND_PREPARE &&
++	    (!sleep_host_suspend || sdev->device_config.user_suspend_mode))
++		return NOTIFY_DONE;
++
++	sdev->pm_host_suspend = false;
++	if (sdev->device_state != SLSI_DEVICE_STATE_STARTED)
++		return NOTIFY_DONE;
++	dev = slsi_get_netdev(sdev, SLSI_NET_INDEX_WLAN);
++	if (!dev)
++		return NOTIFY_DONE;
++
++	if (event == PM_SUSPEND_PREPARE) {
++		if (!slsi_set_host_suspend_mode(sdev, dev, 1))
++			sdev->pm_host_suspend = true;
++	} else {
++		slsi_set_host_suspend_mode(sdev, dev, 0);
++	}
++	return NOTIFY_DONE;
++}
++
+ struct slsi_dev *slsi_dev_attach(struct device *dev, struct scsc_mx *core, struct scsc_service_client *mx_wlan_client)
+ {
+ 	struct slsi_dev *sdev;
+@@ -487,6 +527,8 @@ struct slsi_dev *slsi_dev_attach(struct device *dev, struct scsc_mx *core, struc
+ #endif
+ 	}
+ 	INIT_WORK(&sdev->trigger_wlan_fail_work, slsi_trigger_service_failure);
++	sdev->pm_notifier.notifier_call = slsi_dev_pm_notifier;
++	register_pm_notifier(&sdev->pm_notifier);
+ 	return sdev;
+ 
+ #if CONFIG_SCSC_WLAN_MAX_INTERFACES >= 4
+@@ -540,6 +582,7 @@ void slsi_dev_detach(struct slsi_dev *sdev)
+ {
+ 	SLSI_DBG1(sdev, SLSI_INIT_DEINIT, "Remove Device\n");
+ 
++	unregister_pm_notifier(&sdev->pm_notifier);
+ 	slsi_stop(sdev);
+ 	cancel_work_sync(&sdev->regd_apply_work);
+ 
+diff --git a/drivers/net/wireless/scsc/dev.h b/drivers/net/wireless/scsc/dev.h
+index 16d8ebd6c..f47d5c8b2 100755
+--- a/drivers/net/wireless/scsc/dev.h
++++ b/drivers/net/wireless/scsc/dev.h
+@@ -1178,6 +1178,9 @@ struct slsi_dev {
+ 	struct slsi_dev_config     device_config;
+ 
+ 	struct notifier_block      inetaddr_notifier;
++	/* system sleep: the host suspend mode set for it (dev.c) */
++	struct notifier_block      pm_notifier;
++	bool                       pm_host_suspend;
+ #ifndef CONFIG_SCSC_WLAN_BLOCK_IPV6
+ 	struct notifier_block      inet6addr_notifier;
+ #endif
+diff --git a/drivers/net/wireless/scsc/ioctl.c b/drivers/net/wireless/scsc/ioctl.c
+index 41b1264c3..416d0bb77 100755
+--- a/drivers/net/wireless/scsc/ioctl.c
++++ b/drivers/net/wireless/scsc/ioctl.c
+@@ -242,27 +242,19 @@ void slsi_update_multicast_addr(struct slsi_dev *sdev, struct net_device *dev)
+ 	slsi_mlme_set_multicast_ip(sdev, dev, multicast_ip_list, size);
+ }
+ 
+-static int slsi_set_suspend_mode(struct net_device *dev, char *command, int cmd_len)
++/*
++ * Host suspend mode, as Android's SETSUSPENDMODE: with 1 the firmware takes
++ * the host for asleep and gets the packet filters for a sleeping host;
++ * 0 undoes it. Also used for system sleep (dev.c).
++ */
++int slsi_set_host_suspend_mode(struct slsi_dev *sdev, struct net_device *dev,
++			       int user_suspend_mode)
+ {
+-	struct netdev_vif *netdev_vif = netdev_priv(dev);
+-	struct slsi_dev   *sdev = netdev_vif->sdev;
+-	struct slsi_ioctl_args *ioctl_args = NULL;
+-	int               user_suspend_mode;
+ 	int               previous_suspend_mode;
+ 	u8                host_state;
+ 	int               ret = 0;
+ 	int vif;
+ 
+-	ioctl_args = slsi_get_private_command_args(command, cmd_len, 1);
+-	SLSI_VERIFY_IOCTL_ARGS(sdev, ioctl_args);
+-
+-	user_suspend_mode = *ioctl_args->args[0] - '0';
+-	if (user_suspend_mode != 0 && user_suspend_mode != 1) {
+-		SLSI_ERR(sdev, "Invalid value of user_suspend_mode %d\n", user_suspend_mode);
+-		kfree(ioctl_args);
+-		return -EINVAL;
+-	}
+-
+ 	SLSI_MUTEX_LOCK(sdev->device_config_mutex);
+ 	previous_suspend_mode = sdev->device_config.user_suspend_mode;
+ 	SLSI_MUTEX_UNLOCK(sdev->device_config_mutex);
+@@ -311,6 +303,28 @@ static int slsi_set_suspend_mode(struct net_device *dev, char *command, int cmd_
+ 		SLSI_NET_ERR(dev, "Error in setting the Host State, ret=%d", ret);
+ 
+ 	SLSI_MUTEX_UNLOCK(sdev->device_config_mutex);
++	return ret;
++}
++
++static int slsi_set_suspend_mode(struct net_device *dev, char *command, int cmd_len)
++{
++	struct netdev_vif *netdev_vif = netdev_priv(dev);
++	struct slsi_dev   *sdev = netdev_vif->sdev;
++	struct slsi_ioctl_args *ioctl_args = NULL;
++	int               user_suspend_mode;
++	int               ret;
++
++	ioctl_args = slsi_get_private_command_args(command, cmd_len, 1);
++	SLSI_VERIFY_IOCTL_ARGS(sdev, ioctl_args);
++
++	user_suspend_mode = *ioctl_args->args[0] - '0';
++	if (user_suspend_mode != 0 && user_suspend_mode != 1) {
++		SLSI_ERR(sdev, "Invalid value of user_suspend_mode %d\n", user_suspend_mode);
++		kfree(ioctl_args);
++		return -EINVAL;
++	}
++
++	ret = slsi_set_host_suspend_mode(sdev, dev, user_suspend_mode);
+ 	kfree(ioctl_args);
+ 	return ret;
+ }
+diff --git a/drivers/net/wireless/scsc/ioctl.h b/drivers/net/wireless/scsc/ioctl.h
+index 6543717bb..00a13ed96 100755
+--- a/drivers/net/wireless/scsc/ioctl.h
++++ b/drivers/net/wireless/scsc/ioctl.h
+@@ -17,6 +17,9 @@ struct android_wifi_priv_cmd {
+ };
+ 
+ int slsi_ioctl(struct net_device *dev, struct ifreq *rq, int cmd);
++struct slsi_dev;
++int slsi_set_host_suspend_mode(struct slsi_dev *sdev, struct net_device *dev,
++			       int user_suspend_mode);
+ int slsi_ioctl_country(struct net_device *dev, void __user *data);
+ int slsi_get_sta_info(struct net_device *dev, char *command, int buf_len);
+ struct slsi_ioctl_args *slsi_get_private_command_args(char *buffer, int buf_len, int max_arg_count);
+-- 
+2.53.0
+
