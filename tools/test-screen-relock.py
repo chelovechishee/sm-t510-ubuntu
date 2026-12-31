@@ -653,6 +653,103 @@ def unlocked(b):
     return b.stays_lit(50, 'unlocked')
 
 
+# ---- the power key with a finger on the glass
+
+QS = 'Main.panel.statusArea.quickSettings.menu'
+DOWN = 'touch.notify_touch_down(us(), 0, 400, 900); await wait(100);'
+UP = 'touch.notify_touch_up(us(), 0);'
+# the pull-down of the quick settings, the finger still on its way
+PULL = """touch.notify_touch_down(us(), 0, 900, 4);
+    for (let y = 4; y < 500; y += 25) { await wait(8); touch.notify_touch_motion(us(), 0, 900, y); }"""
+
+
+def dark_after_key(b, before, after, what, s=5):
+    """The power key between two pieces of touch: off once, and it stays off."""
+    b.changes.clear()
+    b.note(f'the power key, {what}')
+    b.js(f'{before} await key(Clutter.KEY_PowerOff); {after}')
+    b.run_for(s)
+    modes = [m for _t, m in b.changes]
+    if modes != [3]:
+        raise Fail(f'{what}: power-save modes {modes}, not [3]')
+    if not b.js('return Main.sessionMode.isLocked && Main.screenShield.active'):
+        raise Fail(f'{what}: GNOME was not told of the lock')
+    return f'{what}: dark'
+
+
+@scenario
+def key_menu(b):
+    """the power key with the quick settings opening, open, closing, over the overview; no finger"""
+    out = []
+    for what, before in (('opening', f'{QS}.open(true); await wait(80);'),
+                         ('open', f'{QS}.open(true); await wait(900);'),
+                         ('closing', f'{QS}.open(false); await wait(600); {QS}.close(true); await wait(40);')):
+        b.js('Main.overview.show(); await wait(900)')
+        out.append(dark_after_key(b, before, '', what))
+        b.power()
+        b.unlock()
+    return '; '.join(out)
+
+
+@scenario
+def key_pull(b):
+    """the power key while a finger pulls the quick settings down over the overview"""
+    b.js('Main.overview.show(); await wait(900)')
+    return dark_after_key(b, PULL, """for (let y = 500; y < 700; y += 25) {
+        await wait(16); touch.notify_touch_motion(us(), 0, 900, y); }""" + UP, 'a pull')
+
+
+@scenario
+def key_finger(b):
+    """the power key with a resting finger, lifted 0, 50 and 2000 ms after it"""
+    out = []
+    for ms in (0, 50, 2000):
+        out.append(dark_after_key(b, DOWN, f'await wait({ms}); {UP}', f'a finger up {ms} ms later'))
+        b.power()
+        b.unlock()
+    return '; '.join(out)
+
+
+@scenario
+def key_finger_wake(b):
+    """lit again with the finger still down: by the key, by a notification's wake; then the finger up"""
+    for what, wake in (('the key', 'await key(Clutter.KEY_PowerOff)'),
+                       ('a notification', "Main.screenShield._dialog.emit('wake-up-screen')")):
+        b.js(f'{DOWN} await key(Clutter.KEY_PowerOff)')
+        b.run_for(1)
+        if b.lit:
+            raise Fail(f'{what}: not dark before')
+        b.js(wake)
+        b.run_for(1)
+        if not b.js('return Main.screenShield.active && !Main.screenShield._shortLightbox.active'):
+            raise Fail(f'{what}: black, or GNOME not told')
+        b.stays_lit(1, what)
+        b.js(UP)
+        b.stays_lit(3, f'{what}, the finger up')
+        b.unlock()
+    return 'lit by the key and by a notification'
+
+
+@scenario
+def key_finger_sleep(b):
+    """a suspend with the finger still down: GNOME is told before it"""
+    b.js(f'{DOWN} await key(Clutter.KEY_PowerOff)')
+    b.run_for(1)
+    b.sys.emit_signal(None, '/org/freedesktop/login1', 'org.freedesktop.login1.Manager', 'PrepareForSleep',
+                      V('(b)', (True,)))
+    b.run_for(0.5)
+    if b.lit or not b.js('return Main.screenShield.active'):
+        raise Fail('lit, or GNOME not told')
+    b.js(UP)
+    return 'told'
+
+
+@start_scenario
+def start_finger(b):
+    """the power key with a finger on the glass in a session locked at its start"""
+    return dark_after_key(b, DOWN, f'await wait(300); {UP}', 'locked at the start')
+
+
 @start_scenario
 def start(b):
     """locked at the start, nobody comes: lit for the idle time, GNOME's dim, then off"""
