@@ -453,6 +453,11 @@ export class FaceUnlock {
         this._pad?.faceStatus('off');
     }
 
+    // a face is being looked for (relock.js)
+    get running() {
+        return this._running;
+    }
+
     // our face into the pad's slot, in place of its static icon
     _attachBadge() {
         const slot = findSlot();

@@ -10,6 +10,17 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
+## 1.0.3~rc1 — the locked screen goes dark again
+
+- After a start the locked screen really goes off. Until the first unlock it
+  only turned black: the panel stayed lit, the tablet did not sleep, and the
+  battery ran empty; the same after the charger's cable or the power key.
+  It is lit for the usual time after a start, as before, then off.
+- A locked screen lit by nobody (the charger's cable, a notification) goes
+  dark after 15 s, one that was used 45 s after the last touch or key at the
+  latest, also while an app keeps the session awake; not during
+  an alarm or face unlock.
+
 ## 1.0.2 — no black squares, a lighter sleep, a smoother unlock (build #104)
 
 Comes as an update, by itself on the charger or with `sudo apt
