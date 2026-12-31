@@ -1,0 +1,250 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Expatrocious <92207774+Expatrocious@users.noreply.github.com>
+Subject: [PATCH 82/83] i2c: exynos-speedy, firmware: exynos-acpm: let the APM
+ firmware do the transfers
+
+The S2MPU08 (RTC, regulators, codec) hangs on the SPEEDY bus, and that bus
+has two masters: this driver, and the APM firmware. It sets the DVFS
+voltages over the bus whenever the kernel asks for another frequency
+through ACPM, and by all signs it also uses it when the wireless chip goes
+up or down, of which the kernel hears nothing. The batcher's hardware
+semaphore is meant to keep the two apart, but it does not: a transfer in
+the middle of one of the firmware's stops the whole SoC. Nothing gets into
+the log, and the watchdog restarts the tablet.
+
+Samsung's 4.4 kernel never drives the bus itself: regmap-i2c.c sends every
+register of the PMIC and of the codec to the firmware (acpm_mfd.c, ACPM
+channel 2 in the device tree of this tablet). Do the same from the moment
+the ACPM driver is up, 2.2 s after the start. Before that, when the PMIC is
+needed for the first time, nobody else asks for anything on the bus.
+
+Measured on an SM-T510 (Linux 7.3 with this series):
+
+- RTC read in a loop while scaling_max_freq of both clusters goes up and
+  down in a loop. Before: frozen before the 10th read. With this: 39,790
+  reads in 60 s, no freeze and no error.
+- RTC read in a loop while Wi-Fi and Bluetooth go off and on. With a lock
+  around the transfers and the frequency requests: frozen in round 2, 2
+  and 6. With this: no freeze in 160 rounds.
+- Both at once: 120 rounds, 450,590 reads, no freeze and no error. Capture
+  opened 300 times and playback 200 times while the frequencies go up
+  and down: none refused.
+- s2idle with the display off, Wi-Fi and Bluetooth off before it. With the
+  lock about one in five froze. With this: 150 of 150 came back.
+
+A register takes 0.08 to 0.1 ms, 7 at once 0.2 ms. The mutex is never
+needed in atomic context: nothing on this tablet writes to the PMIC that
+late in a shutdown.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/firmware/samsung/exynos-acpm.c    | 17 ++++++
+ drivers/i2c/busses/i2c-exynos-speedy.c    | 64 +++++++++++++++++++++--
+ include/linux/soc/samsung/exynos-speedy.h | 24 +++++++++
+ 3 files changed, 100 insertions(+), 5 deletions(-)
+ create mode 100644 include/linux/soc/samsung/exynos-speedy.h
+
+diff --git a/drivers/firmware/samsung/exynos-acpm.c b/drivers/firmware/samsung/exynos-acpm.c
+index 71a0e75e1..5d16edbd1 100644
+--- a/drivers/firmware/samsung/exynos-acpm.c
++++ b/drivers/firmware/samsung/exynos-acpm.c
+@@ -28,6 +28,7 @@
+ #include <linux/of_platform.h>
+ #include <linux/platform_device.h>
+ #include <linux/slab.h>
++#include <linux/soc/samsung/exynos-speedy.h>
+ #include <linux/types.h>
+ #include <linux/unaligned.h>
+ 
+@@ -206,11 +207,13 @@ struct acpm_info {
+  * @acpm_clk_dev_name:	base name for the ACPM clocks device that we're registering.
+  * @plugin_chan:	channel of the framework to attach dynamic plugins on, or
+  *			0 when the firmware has none to attach.
++ * @pmic_chan:	channel for the registers of a PMIC on the SPEEDY bus, or 0.
+  */
+ struct acpm_match_data {
+ 	loff_t initdata_base;
+ 	const char *acpm_clk_dev_name;
+ 	unsigned int plugin_chan;
++	unsigned int pmic_chan;
+ };
+ 
+ #define client_to_acpm_chan(c) container_of(c, struct acpm_chan, cl)
+@@ -832,6 +835,11 @@ static int acpm_attach_plugins(struct acpm_info *acpm, unsigned int chan)
+ 	return 0;
+ }
+ 
++static void acpm_pmic_bus_release(void *data)
++{
++	exynos_speedy_hand_over(NULL, 0);
++}
++
+ static int acpm_probe(struct platform_device *pdev)
+ {
+ 	const struct acpm_match_data *match_data;
+@@ -882,6 +890,14 @@ static int acpm_probe(struct platform_device *pdev)
+ 
+ 	platform_set_drvdata(pdev, acpm);
+ 
++	/* before the first request that makes the firmware use the bus */
++	if (match_data->pmic_chan) {
++		exynos_speedy_hand_over(&acpm->handle, match_data->pmic_chan);
++		ret = devm_add_action_or_reset(dev, acpm_pmic_bus_release, NULL);
++		if (ret)
++			return ret;
++	}
++
+ 	if (match_data->plugin_chan) {
+ 		ret = acpm_attach_plugins(acpm, match_data->plugin_chan);
+ 		if (ret)
+@@ -1031,6 +1047,7 @@ static const struct acpm_match_data acpm_exynos7885 = {
+ 	.initdata_base = ACPM_EXYNOS7885_INITDATA_BASE,
+ 	.acpm_clk_dev_name = "exynos7885-acpm-clk",
+ 	.plugin_chan = 4,
++	.pmic_chan = 2,
+ };
+ 
+ static const struct of_device_id acpm_match[] = {
+diff --git a/drivers/i2c/busses/i2c-exynos-speedy.c b/drivers/i2c/busses/i2c-exynos-speedy.c
+index 6e9f4f75e..9f4edd183 100644
+--- a/drivers/i2c/busses/i2c-exynos-speedy.c
++++ b/drivers/i2c/busses/i2c-exynos-speedy.c
+@@ -4,9 +4,11 @@
+  *
+  * SPEEDY is a one-wire bus to the PMIC (and the audio codec inside it) on
+  * Exynos 7885/7904 and similar SoCs. The ACPM firmware on the APM core uses
+- * the same bus, so every transfer goes through the IP batcher: the AP writes a
+- * list of register writes into the batcher, the batcher takes the shared
+- * hardware semaphore, replays the list and releases the semaphore.
++ * the same bus, and does the transfers for this kernel as soon as it takes
++ * requests (linux/soc/samsung/exynos-speedy.h). Before that they go through the
++ * IP batcher: the AP writes a list of register writes into the batcher, the
++ * batcher takes the shared hardware semaphore, replays the list and releases
++ * the semaphore.
+  *
+  * A SPEEDY address is 12 bits: device id (bits 11:8) and register (7:0).
+  * Clients are I2C devices at the device id; the usual "write register number,
+@@ -17,13 +19,17 @@
+  */
+ 
+ #include <linux/clk.h>
++#include <linux/cleanup.h>
+ #include <linux/delay.h>
++#include <linux/firmware/samsung/exynos-acpm-protocol.h>
+ #include <linux/i2c.h>
+ #include <linux/io.h>
+ #include <linux/iopoll.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
++#include <linux/soc/samsung/exynos-speedy.h>
+ 
+ #define SPEEDY_CTRL			0x000
+ #define SPEEDY_FIFO_CTRL		0x004
+@@ -105,8 +111,8 @@
+ #define BATCHER_OPCODE_END		0xff
+ 
+ #define SPEEDY_TIMEOUT_US		500000
+-/* payload slots left for data after the per-transfer setup */
+-#define SPEEDY_MAX_BURST		16
++/* the batcher has slots for 16 bytes, a request to the firmware for 8 */
++#define SPEEDY_MAX_BURST		8
+ #define SPEEDY_SRP_COUNT		3
+ 
+ struct exynos_speedy {
+@@ -121,6 +127,50 @@ struct exynos_speedy {
+ 	u32 int_en;
+ };
+ 
++/*
++ * The bus has one master at a time: this driver until the APM firmware takes
++ * requests, from then on the firmware (linux/soc/samsung/exynos-speedy.h).
++ */
++static DEFINE_MUTEX(exynos_speedy_bus);
++static struct acpm_handle *exynos_speedy_apm;
++static unsigned int exynos_speedy_apm_chan;
++
++void exynos_speedy_hand_over(struct acpm_handle *handle,
++			     unsigned int acpm_chan_id)
++{
++	/* the last transfer of our own ends first */
++	guard(mutex)(&exynos_speedy_bus);
++	exynos_speedy_apm_chan = acpm_chan_id;
++	exynos_speedy_apm = handle;
++}
++
++/* Let the firmware do the transfer. @address: slave and register, as below. */
++static int speedy_transfer_by_apm(struct exynos_speedy *speedy, bool write,
++				  u16 address, u8 *buf, unsigned int len)
++{
++	const struct acpm_pmic_ops *pmic = &exynos_speedy_apm->ops->pmic;
++	struct acpm_handle *handle = exynos_speedy_apm;
++	unsigned int chan = exynos_speedy_apm_chan;
++	u8 slave = address >> 8, reg = address;
++	int ret;
++
++	if (write && len == 1)
++		ret = pmic->write_reg(handle, chan, slave, reg, 0, *buf);
++	else if (write)
++		ret = pmic->bulk_write(handle, chan, slave, reg, 0, len, buf);
++	else if (len == 1)
++		ret = pmic->read_reg(handle, chan, slave, reg, 0, buf);
++	else
++		ret = pmic->bulk_read(handle, chan, slave, reg, 0, len, buf);
++	if (!ret)
++		return 0;
++
++	dev_err_ratelimited(speedy->dev, "firmware: %s of %#05x failed: %d\n",
++			    write ? "write" : "read", address, ret);
++	/* the I2C core retries -EAGAIN adap->retries times */
++	return -EAGAIN;
++}
++
+ static void batcher_reset_program(struct exynos_speedy *speedy)
+ {
+ 	speedy->cmd_buffer = BATCHER_INIT_CMD;
+@@ -312,6 +362,10 @@ static int speedy_transfer(struct exynos_speedy *speedy, bool write,
+ 	unsigned int i, rx_slot;
+ 	int ret;
+ 
++	guard(mutex)(&exynos_speedy_bus);
++	if (exynos_speedy_apm)
++		return speedy_transfer_by_apm(speedy, write, address, buf, len);
++
+ 	batcher_begin(speedy);
+ 	batcher_write(speedy, SPEEDY_CTRL_RESET_VALUE | SPEEDY_ENABLE, SPEEDY_CTRL);
+ 	speedy_queue_cmd(speedy, write, address, len);
+diff --git a/include/linux/soc/samsung/exynos-speedy.h b/include/linux/soc/samsung/exynos-speedy.h
+new file mode 100644
+index 000000000..213357098
+--- /dev/null
++++ b/include/linux/soc/samsung/exynos-speedy.h
+@@ -0,0 +1,24 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef __LINUX_SOC_SAMSUNG_EXYNOS_SPEEDY_H
++#define __LINUX_SOC_SAMSUNG_EXYNOS_SPEEDY_H
++
++struct acpm_handle;
++
++/*
++ * The SPEEDY bus to the PMIC of the Exynos 7885/7904 has more than one user: the
++ * APM firmware sets the voltages on it, when this kernel asks for a frequency and
++ * by all signs also when the wireless chip goes up or down. The hardware does not
++ * keep them apart: a transfer of ours in the middle of one of the firmware's stops
++ * the whole SoC, until the watchdog resets it. The vendor kernel never drives the
++ * bus, it asks the firmware for every register. So do we, from the moment the
++ * firmware takes requests; the PMIC is needed before that.
++ */
++#if IS_REACHABLE(CONFIG_I2C_EXYNOS_SPEEDY)
++void exynos_speedy_hand_over(struct acpm_handle *handle,
++			     unsigned int acpm_chan_id);
++#else
++static inline void exynos_speedy_hand_over(struct acpm_handle *handle,
++					   unsigned int acpm_chan_id) { }
++#endif
++
++#endif
+-- 
+2.56.1
+

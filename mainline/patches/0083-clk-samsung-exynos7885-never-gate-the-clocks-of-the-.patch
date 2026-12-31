@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Expatrocious <92207774+Expatrocious@users.noreply.github.com>
+Subject: [PATCH 83/83] clk: samsung: exynos7885: never gate the clocks of the
+ ADC
+
+The ADC has two APB ports. S0 is the kernel's (thermistors, headset jack).
+S1 has another reader, by all signs the firmware of the wireless chip: with
+that chip off nothing happens. exynos_adc gates the clock of S0 when the
+system suspends. The next read through S1 then never ends and stops the
+whole SoC, and the watchdog restarts the tablet.
+
+Samsung's 4.4 kernel calls the block "Sharing ADC" and leaves both clocks
+to the hardware (HWACG_VCLK in its clk-exynos7885.c), which keeps them
+running as long as either side needs them. This kernel switches that off
+for every gate and drives them by hand (clk-exynos-arm64.c), so both have
+to stay on.
+
+Measured on an SM-T510, Wi-Fi connected and packets coming in, pm_test set
+to "devices", 5 seconds each:
+
+- before: 8 freezes in 27 rounds, whether or not the USB devices, the
+  wireless driver or the deep idle state of the CPUs were left out
+- the ADC left out of the suspend: 24 of 24 rounds good
+- the ADC suspended as usual, only its S0 clock left on: 24 of 24 good
+- with this change: 53 of 53 good, and 20 of 20 real s2idle sleeps with
+  Wi-Fi left on
+
+A system that switches the wireless chip off before every sleep does not
+run into this.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/clk/samsung/clk-exynos7885.c | 11 ++++++++---
+ 1 file changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/clk/samsung/clk-exynos7885.c b/drivers/clk/samsung/clk-exynos7885.c
+index ea9eb199d..75a382ccf 100644
+--- a/drivers/clk/samsung/clk-exynos7885.c
++++ b/drivers/clk/samsung/clk-exynos7885.c
+@@ -731,11 +731,16 @@ static const struct samsung_gate_clock core_gate_clks[] __initconst = {
+ 	GATE(CLK_GOUT_TREX_P_CORE_PCLK_P_CORE, "gout_trex_p_core_pclk_p_core",
+ 	     "dout_core_busp", CLK_CON_GAT_GOUT_CORE_TREX_P_CORE_PCLK_P_CORE, 21,
+ 	     CLK_IS_CRITICAL, 0),
+-	/* general purpose ADC (thermistors), two APB ports */
++	/*
++	 * General purpose ADC, shared: APB port S0 is this kernel's
++	 * (thermistors, headset jack), S1 is read by somebody else, by all
++	 * signs the firmware of the wireless chip. With S0 gated that read
++	 * never ends and takes the whole SoC with it: never gate either.
++	 */
+ 	GATE(CLK_GOUT_ADC_PCLK_S0, "gout_adc_pclk_s0", "dout_core_busp",
+-	     CLK_CON_GAT_GOUT_CORE_ADC_PCLK_S0, 21, 0, 0),
++	     CLK_CON_GAT_GOUT_CORE_ADC_PCLK_S0, 21, CLK_IS_CRITICAL, 0),
+ 	GATE(CLK_GOUT_ADC_PCLK_S1, "gout_adc_pclk_s1", "dout_core_busp",
+-	     CLK_CON_GAT_GOUT_CORE_ADC_PCLK_S1, 21, 0, 0),
++	     CLK_CON_GAT_GOUT_CORE_ADC_PCLK_S1, 21, CLK_IS_CRITICAL, 0),
+ };
+ 
+ static const struct samsung_cmu_info core_cmu_info __initconst = {
+-- 
+2.56.1
+

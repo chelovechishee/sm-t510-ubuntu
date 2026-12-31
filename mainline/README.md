@@ -139,6 +139,12 @@ ADC. An open thermistor reads −20 °C, a shorted one 90 °C: both stop
 charging. Without the zone the gauge's `temp_ambient` (its own die,
 `MONOUTSEL` `0x10`) stands in.
 
+The ADC is shared: port S0 is the kernel's, port S1 has another reader, by all
+signs the firmware of the wireless chip. With the clock of S0 gated, as the ADC
+driver does in system sleep, a read through S1 never ends and stops the whole
+SoC. So both port clocks are critical (patch 0083); Samsung's kernel leaves them
+to the hardware (`HWACG_VCLK`).
+
 The gauge also has `charge_control_start_threshold` /
 `charge_control_end_threshold` (per cent, default 0/100: off): charging stops
 at the end and starts again below the start (or 2 % below the end when the
@@ -206,18 +212,22 @@ that is `secure@e0000000` with `no-map`.
 ## SPEEDY, PMIC, clock, microSD
 
 SPEEDY is Samsung's one-wire bus to the S2MPU08 PMIC (and the codec inside it).
-The driver `drivers/i2c/busses/i2c-exynos-speedy.c` (after Samsung's) sends
-every transfer through the batcher IP, which takes a hardware semaphore shared
-with the ACPM firmware (it changes the DVFS voltages over the same bus). A
-SPEEDY address is 12 bits: block number (0 TOP, 1 PMIC, 2 RTC, 3/7 codec) and
-register; the adapter turns the usual pair of I2C messages "register + read"
-into one transfer, so regmap-i2c works without changes to the I2C core
-(Samsung patched i2c-core). Debugging: `tools/speedy-read.py BUS DEV REG [N]`
-(read-only).
-
-On 4.4 the PMIC was driven through the ACPM firmware (`exynos_acpm_read_reg`),
-and only the codec used SPEEDY directly; on mainline the PMIC goes directly
-through the batcher.
+It has a second master, the ACPM firmware: it sets the DVFS voltages there, and
+by all signs it also uses the bus when the wireless chip goes up or down, of
+which the kernel hears nothing. The batcher's hardware semaphore does not keep
+the two apart: a transfer in the middle of one of the firmware's stops the whole
+SoC, and the watchdog restarts it with nothing in the log. So the driver
+`drivers/i2c/busses/i2c-exynos-speedy.c` drives the bus itself (after Samsung's,
+through the batcher IP) only until the ACPM driver is up, 2.2 s after the start.
+From then on it hands every register to the firmware, over ACPM channel 2 (patch
+0082), as Samsung's 4.4 kernel does: its `regmap-i2c.c` sends the PMIC and the
+codec to `exynos_acpm_read_reg()`. (The name "speedy, COD3035X" reads like an
+exception for the codec, but the `strncmp` there compares seven characters and
+never matches.) A SPEEDY address is 12 bits: block number (0 TOP, 1 PMIC, 2 RTC,
+3/7 codec) and register; the adapter turns the usual pair of I2C messages
+"register + read" into one transfer, so regmap-i2c works without changes to the
+I2C core (Samsung patched i2c-core). Debugging:
+`tools/speedy-read.py BUS DEV REG [N]` (read-only).
 
 - MFD: S2MPU08 added to `sec-*` (`samsung,s2mpu08-pmic`, node `pmic@1`).
   Interrupts: one line, `gpa2-0` (active low, pulled up), for the PMIC and
