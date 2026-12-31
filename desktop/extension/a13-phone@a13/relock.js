@@ -10,12 +10,16 @@
 // - lit by nobody: dark ALONE_MS after the last wake;
 // - lit or used by a person (the power key, a lift, any key or touch):
 //   dark PERSON_MS after the last input, later than GNOME's own 30 s, so
-//   GNOME comes first whenever it works.
+//   GNOME comes first whenever it works;
+// - lit since it was locked (the start of the session): dark the idle time
+//   (idle-delay), GNOME's dim and a margin after the last input;
+// - black (GNOME's curtain fully drawn) with the panel still lit: off
+//   BLACK_MS later, whatever led there.
 // The screen goes off the way the power key does it (powerKey.js sleep()).
 // Never during a call or while one rings, an alarm rings, the SOS dialog
 // is open or a face is being looked for.
 //
-// One timer, only while locked and lit after a wake; nothing polls. An
+// One timer, only while locked and lit; nothing polls. An
 // input is told from the charger (mutter counts both as activity) by the
 // event being handled when the idle watch fires: there is none for the
 // charger.
@@ -26,10 +30,15 @@ import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import * as Calls from './calls.js';
+import {shieldOn} from './powerKey.js';
 import {sosOpen} from './sos.js';
 
 const ALONE_MS = 15000;        // gsd-power's own time for a wake (POWER_UP_TIME_ON_AC)
 const PERSON_MS = 45000;       // over screenOff.js's LIT_MS and gsd-power's 30 s
+const BLACK_MS = 2000;
+// after the idle time: GNOME's dim (10 s), then a margin
+const DIM_MS = 25000;
+const NEVER_MS = 180000;       // the idle time where the person set none
 // an input this long before the screen came on is what lit it
 const JUST_MS = 2000;
 
@@ -41,11 +50,15 @@ export class Relock {
         this._powerKey = powerKey;
         this._faceRunning = faceRunning;
         this._lit = true;
+        this._isLocked = false;
+        this._sinceLock = false;    // lit since it was locked, no wake yet
+        this._blackAt = 0;          // the curtain fully drawn since (0: not)
         this._timer = 0;
         this._wokeAt = 0;
         this._person = false;
         this._personAt = -Infinity;
         this._watchId = 0;
+        this._session = new Gio.Settings({schema_id: 'org.gnome.desktop.session'});
         this._idle = global.backend.get_core_idle_monitor();
         this._calls = Calls.acquire();
         this._calls.connectObject('changed', () => this._callsChanged(), this);
@@ -61,14 +74,19 @@ export class Relock {
                     return;
                 }
                 this._displayConfig.connectObject('g-properties-changed', () => this._sync(), this);
-                this._lit = this._isLit();
+                this._sync();
             });
         Main.sessionMode.connectObject('updated', () => this._locked(), this);
         Main.screenShield?.connectObject('wake-up-screen', () => this._woken(), this);
+        this._boxes = [Main.screenShield?._shortLightbox, Main.screenShield?._longLightbox].filter(b => b);
+        for (const box of this._boxes)
+            box.connectObject('notify::active', () => this._curtain(), this);
         this._locked();
     }
 
     destroy() {
+        for (const box of this._boxes)
+            box.disconnectObject(this);
         this._cancel.cancel();
         this._displayConfig?.disconnectObject(this);
         this._displayConfig = null;
@@ -94,6 +112,7 @@ export class Relock {
         if (!lit) {
             this._stop();
             this._person = false;
+            this._sinceLock = false;
             this._watch();
         } else {
             this._woken();
@@ -101,8 +120,16 @@ export class Relock {
     }
 
     _locked() {
-        if (Main.sessionMode.isLocked) {
+        const locked = Main.sessionMode.isLocked;
+        if (locked === this._isLocked)
+            return;
+        this._isLocked = locked;
+        if (locked) {
             this._watch();
+            this._sinceLock = this._lit;
+            this._wokeAt = now();
+            this._curtain();
+            this._start();
         } else {
             this._stop();
             this._unwatch();
@@ -141,10 +168,21 @@ export class Relock {
         if (!Main.sessionMode.isLocked)
             return;
         this._wokeAt = now();
+        this._sinceLock = false;
         const key = this._powerKey?.wokeAt ?? -Infinity;
         if (this._wokeAt - Math.max(key, this._personAt) < JUST_MS)
             this._person = true;
         this._start();
+    }
+
+    // GNOME's black curtain drawn or away
+    _curtain() {
+        const black = this._boxes.some(b => b.active);
+        if (black === !!this._blackAt)
+            return;
+        this._blackAt = black ? now() : 0;
+        if (this._isLocked && !this._waiting)
+            this._start();
     }
 
     _callsChanged() {
@@ -160,9 +198,12 @@ export class Relock {
     }
 
     _due() {
-        return this._person
-            ? Math.max(this._wokeAt, now() - this._idle.get_idletime()) + PERSON_MS
-            : this._wokeAt + ALONE_MS;
+        if (this._blackAt)
+            return Math.max(this._wokeAt, this._blackAt) + BLACK_MS;
+        const input = Math.max(this._wokeAt, now() - this._idle.get_idletime());
+        if (this._sinceLock)
+            return input + (this._session.get_uint('idle-delay') * 1000 || NEVER_MS) + DIM_MS;
+        return this._person ? input + PERSON_MS : this._wokeAt + ALONE_MS;
     }
 
     _start() {
@@ -200,7 +241,8 @@ export class Relock {
             this._start();              // used meanwhile
             return;
         }
-        console.log(`a13-phone: relock: the lock screen dark again (${this._person ? 'left alone' : 'lit by nobody'})`);
+        console.log(`a13-phone: relock: the lock screen dark again (${this._blackAt ? 'black, the panel lit'
+            : this._sinceLock ? 'lit since the lock' : this._person ? 'left alone' : 'lit by nobody'})`);
         this._off();
     }
 
@@ -211,6 +253,7 @@ export class Relock {
         }
         // (no powerKey.js: a13-powerkey has the key) as it does
         Main.screenShield?._maybeCancelDialog?.();
+        shieldOn();
         Gio.DBus.session.call('org.gnome.Mutter.DisplayConfig', '/org/gnome/Mutter/DisplayConfig',
             'org.freedesktop.DBus.Properties', 'Set',
             new GLib.Variant('(ssv)', ['org.gnome.Mutter.DisplayConfig', 'PowerSaveMode',

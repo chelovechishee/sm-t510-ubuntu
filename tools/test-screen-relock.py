@@ -99,7 +99,7 @@ class Fail(Exception):
 class Bed:
     """The buses, the stand-ins, the Shell and gsd-power."""
 
-    def __init__(self, ext, schemas, device, log, idle_delay=60):
+    def __init__(self, ext, schemas, device, log, idle_delay=60, locked=False):
         self.t0 = time.monotonic()
         self.procs = []
         self.tmp = tempfile.mkdtemp(prefix='relock.', dir=os.environ.get('RELOCK_TMP'))
@@ -109,6 +109,13 @@ class Bed:
         self.slow = 0              # s that gnome-session's Inhibit takes to answer
         self.cookie = 0
         self.fds = []
+        try:
+            self._start(ext, schemas, device, idle_delay, locked)
+        except BaseException:
+            self.close()
+            raise
+
+    def _start(self, ext, schemas, device, idle_delay, locked):
         d = {n: os.path.join(self.tmp, n) for n in ('home', 'run', 'config', 'cache', 'services', 'schemas')}
         for p in d.values():
             os.makedirs(p, mode=0o700)
@@ -190,8 +197,14 @@ class Bed:
         self.gsd = self.spawn(['/usr/libexec/gsd-power', '--verbose'])
         self.until(lambda: self.owned('org.gnome.SettingsDaemon.Power'), 15, 'gsd-power')
         self._presence(idle_delay)
+        self.idle_delay = idle_delay
+        # (the extension locks the session at its start, the lock screen lit)
+        if locked:
+            if not self.js('return Main.sessionMode.isLocked') or not self.lit:
+                raise Fail('not locked and lit at the start')
+            self.run_for(2)
+            return
         self.run_for(3)
-        # (the extension locks the session at its start)
         self.unlock()
 
     # ---- processes and the loop --------------------------------------------
@@ -435,11 +448,18 @@ class Bed:
 
 
 SCENARIOS = {}
+START_IDLE = 40     # idle-delay of the start scenarios (gsd-power dims at half of it)
 
 
 def scenario(f):
     SCENARIOS[f.__name__] = f
     return f
+
+
+def start_scenario(f):
+    """a scenario that begins in a session locked at its start and never unlocked"""
+    f.locked = True
+    return scenario(f)
 
 
 @scenario
@@ -633,6 +653,64 @@ def unlocked(b):
     return b.stays_lit(50, 'unlocked')
 
 
+@start_scenario
+def start(b):
+    """locked at the start, nobody comes: lit for the idle time, GNOME's dim, then off"""
+    return b.dark_in(START_IDLE - 8, START_IDLE + 13, 'since the start')
+
+
+@start_scenario
+def start_app(b):
+    """the same while an app inhibits: GNOME does nothing, relock.js does"""
+    b.app_inhibits()
+    return b.dark_in(START_IDLE - 8, START_IDLE + 30, 'since the start, an app inhibits')
+
+
+@start_scenario
+def start_cable(b):
+    """the cable pulled while still lit from the start: the idle time anew, then off"""
+    b.run_for(5)
+    b.cable(False)
+    return b.dark_in(START_IDLE - 8, START_IDLE + 13, 'since the cable')
+
+
+@start_scenario
+def start_key(b):
+    """off and on by the power key, never unlocked"""
+    b.power()
+    b.until(lambda: not b.lit, 3, 'dark by the key')
+    b.run_for(3)
+    b.power()
+    b.until(lambda: b.lit, 3, 'lit by the key')
+    if not b.js('return Main.screenShield.active'):
+        raise Fail('GNOME was not told that the lock screen is on')
+    return b.dark_in(25, 50, 'the power key')
+
+
+@start_scenario
+def start_night(b):
+    """the tablet's night: off by the power key, never unlocked, the cable pulled past gsd's dim"""
+    b.power()
+    b.until(lambda: not b.lit, 3, 'dark by the key')
+    b.run_for(START_IDLE / 2 + 4)
+    if b.lit:
+        raise Fail('lit by itself')
+    b.cable(False)
+    b.until(lambda: b.lit, 3, 'lit by the cable')
+    return b.dark_in(9, 20, 'cable out')
+
+
+@scenario
+def black(b):
+    """the net: a black locked picture with the panel lit is off in 2 s, but not in a call"""
+    lit_by_cable(b)
+    b.js("""Object.defineProperty(a13._relock._calls, 'inCall', {get: () => true, configurable: true});
+        Main.screenShield._longLightbox.lightOn(0)""")
+    out = b.stays_lit(6, 'black in a call')
+    b.js("const w = a13._relock._calls; delete w.inCall; w._changed()")
+    return f"{out}; {b.dark_in(0, 3.5, 'black')}"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--ext', default=next((e for e in EXTS if os.path.isdir(e)), None))
@@ -655,7 +733,9 @@ def main():
         name = names[0]
         bed = None
         try:
-            bed = Bed(a.ext, a.schemas, a.device, os.path.join(logs, f'{name}.log'))
+            locked = getattr(SCENARIOS[name], 'locked', False)
+            bed = Bed(a.ext, a.schemas, a.device, os.path.join(logs, f'{name}.log'),
+                      START_IDLE if locked else 60, locked)
             print(f'PASS {name}: {SCENARIOS[name](bed)}')
             return 0
         except Fail as e:

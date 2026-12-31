@@ -12,14 +12,14 @@ y a large feature update, z security and bug fixes
 
 ## 1.0.3~rc1 — the locked screen goes dark again
 
-- The locked screen no longer stays lit until the battery is empty after the
-  charger's cable is pulled or plugged. The extension keeps the lock screen
-  lit for 10 s with an idle inhibitor; when gnome-session took longer than
-  2 s to answer (busy after a sleep), the inhibitor could never be let go,
-  and GNOME turned the screen off no more. And whatever else keeps the
-  session from idling (an app that plays), a lock screen lit by nobody goes
-  dark after 15 s, one that was touched 45 s after the last touch or key;
-  not while an alarm rings or during face unlock.
+- After a start the locked screen really goes off. Until the first unlock it
+  only turned black: the panel stayed lit, the tablet did not sleep, and the
+  battery ran empty; the same after the charger's cable or the power key.
+  It is lit for the usual time after a start, as before, then off.
+- A locked screen lit by nobody (the charger's cable, a notification) goes
+  dark after 15 s, one that was used 45 s after the last touch or key at the
+  latest, also while an app keeps the session awake; not during
+  an alarm or face unlock.
 
 ## 1.0.2 — no black squares, a lighter sleep, a smoother unlock (build #104)
 

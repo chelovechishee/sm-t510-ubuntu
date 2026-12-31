@@ -45,7 +45,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
 
-import {PowerKey} from './powerKey.js';
+import {PowerKey, shieldOn} from './powerKey.js';
 
 // the squeeze on the power key and the idle timeout (off: GNOME's blank)
 const ENABLED = false;
@@ -85,6 +85,10 @@ export class ScreenOff {
         if (shield?._shortLightbox && shield._longLightbox) {
             this._lightOn(shield._shortLightbox, false);
             this._lightOn(shield._longLightbox, true);
+            // the idle timeout's dim done on a lock screen lit since the
+            // start: gsd-power blanks the panel now (after lockLit)
+            shield._longLightbox.connectObject('notify::active',
+                box => box.active && shieldOn(), this);
         }
         // the power key's power-save mode waits for the squeeze, and
         // squeezes the picture itself when the screen was locked already
@@ -126,6 +130,7 @@ export class ScreenOff {
         this._displayConfig = null;
         Main.sessionMode.disconnectObject(this);
         Main.screenShield?.disconnectObject(this);
+        Main.screenShield?._longLightbox?.disconnectObject(this);
         this._injections.clear();
         this._stopDim();
         this._finish(false);
@@ -318,7 +323,8 @@ export class ScreenOff {
     // the curtain's end tells gsd-power the screen saver is on, which
     // blanks the screen at once when touch has been still long enough
     // (at the start: always). Without the curtain the lock screen stays
-    // lit until the usual idle timeout (then GNOME's dim, the squeeze).
+    // lit until the usual idle timeout (then GNOME's dim, and "on" said
+    // late: shieldOn, powerKey.js).
     // (GNOME's own lock(true) has the same moment: locked, shown, and not
     // yet "on".)
     lockLit() {

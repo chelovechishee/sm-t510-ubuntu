@@ -79,6 +79,18 @@ function note(text) {
     console.log(`a13-phone: power key: ${text}`);
 }
 
+// The locked screen goes off: GNOME told that its screen saver is on.
+// A session locked with the lock screen lit (screenOff.js lockLit, at the
+// start) is locked but not "active", and GNOME never makes up for it: its
+// own activate() stops at a lock screen that is shown already. gsd-power
+// then blanks nothing (the picture black, the panel lit) until an unlock,
+// and a wake is no wake.
+export function shieldOn() {
+    const shield = Main.screenShield;
+    if (shield && Main.sessionMode.isLocked && !shield.active)
+        shield._setActive?.(true);
+}
+
 export class PowerKey {
     constructor() {
         // the power-off dialog: no countdown
@@ -337,6 +349,7 @@ export class PowerKey {
             note('screen off');
             // locked already: from the password prompt back to the clock
             shield._maybeCancelDialog?.();
+            shieldOn();
         }
         this._setPowerSave(POWER_SAVE_OFF);
     }
