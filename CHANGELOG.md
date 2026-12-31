@@ -42,8 +42,8 @@ kernel before it stays in RECOVERY as the spare.
   lights the screen at once.
 - Settings: `/etc/default/t510-sleepd` (`T510_SLEEP=off`: it sleeps only when
   asked; `T510_SLEEP_MODE=s2idle`: the lighter sleep); what it did:
-  `journalctl -u t510-sleepd`. Until the restart into the new kernel it uses
-  the lighter sleep.
+  `journalctl -u t510-sleepd`. Until the restart into the new kernel
+  the tablet sleeps as before: the lighter sleep, 5 minutes awake before each.
 - A sleep waits for Bluetooth to finish turning off or on. Should one hang on
   its way in or out, the watchdog restarts the tablet by itself within a
   minute and a half: a development kernel without the two patches above hung

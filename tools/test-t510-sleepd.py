@@ -174,6 +174,21 @@ said.clear()
 assert sm.word() == 's2idle' and sm.word() == 's2idle'
 assert len(said) == 1 and 'offers no deep sleep' in said[0], said
 assert m.SleepMode('s2idle', ms + '/mem_sleep').word() == 's2idle'
+# no deep sleep where it is wanted: 5 minutes awake before each sleep; not where
+# s2idle is the person's choice, nor where the kernel has it
+TIMES = ('OFF_DELAY', 'RESUME_GRACE', 'WIFI_GRACE', 'WIFI_MC_GRACE', 'SHORT_GRACE', 'SYNC_HOLD', 'WARN_AFTER')
+times = [getattr(m, n) for n in TIMES]
+m.sleep_seldom(m.SleepMode('s2idle', ms + '/mem_sleep'))
+open(ms + '/deep', 'w').write('[s2idle] deep\n')
+m.sleep_seldom(m.SleepMode('deep', ms + '/deep'))
+assert [getattr(m, n) for n in TIMES] == times
+said.clear()
+m.sleep_seldom(m.SleepMode('deep', ms + '/mem_sleep'))
+assert m.OFF_DELAY == 300 and m.WARN_AFTER == times[-1] + 300, m.OFF_DELAY
+assert {m.grace_for(k) for k in ('wifi', 'wifi-mc', 'cable', 'sync', 'rtc', None)} == {300}
+assert len(said) == 1 and '5 min awake' in said[0], said
+for n, v in zip(TIMES, times):
+    setattr(m, n, v)
 assert m.SleepMode('deep', ms + '/none').word() == 's2idle'
 assert sm.enter('s2idle', ms + '/nodir/state').startswith('the kernel refused: ')
 

@@ -225,6 +225,7 @@ READ_MAX = 1.5              # s to wait for the wakeup count (wlan_to: 1 s a fra
 REASONS_AGE = 2.0           # s: what holds the tablet awake is asked again after
 WATCH_EVERY = 0.02          # s between looks at the power key on the way in
 WARN_AFTER = 180            # s dark, not held and without a sleep: a warning
+NO_DEEP_DELAY = 300         # s awake before each sleep on a kernel without the deep one
 # names in /sys/class/wakeup. The radio's: the scsc driver's wakelocks for
 # its own work and for each frame. Not among them: wlan_roam_wl (DHCP after
 # roaming), wlbtd_wl and mxman_recovery (the firmware's recovery), which a
@@ -1191,6 +1192,21 @@ def grace_for(kind):
             'sync': SYNC_HOLD}.get(kind, RESUME_GRACE)
 
 
+def sleep_seldom(sleep_mode):
+    """Deep sleep is wanted and the kernel has none: an older kernel, after an
+    update until the restart (or gone back to). Each sleep is a chance of the
+    freeze those have, on the PMIC's bus: no more sleeps than under GNOME's
+    own idle suspend, 5 minutes awake before each."""
+    global OFF_DELAY, RESUME_GRACE, WIFI_GRACE, WIFI_MC_GRACE, SHORT_GRACE, SYNC_HOLD, WARN_AFTER
+    if sleep_mode.want != 'deep' or 'deep' in sleep_mode.offered()[0]:
+        return
+    OFF_DELAY, RESUME_GRACE, WIFI_GRACE, WIFI_MC_GRACE, SHORT_GRACE, SYNC_HOLD = (
+        max(s, NO_DEEP_DELAY) for s in (OFF_DELAY, RESUME_GRACE, WIFI_GRACE, WIFI_MC_GRACE,
+                                        SHORT_GRACE, SYNC_HOLD))
+    WARN_AFTER += NO_DEEP_DELAY
+    say(f'this kernel has no deep sleep: {NO_DEEP_DELAY / 60:.0f} min awake before each sleep')
+
+
 def hold_reason(users, alarms):
     """What holds the tablet awake, or None."""
     if alsa_playing():
@@ -1225,6 +1241,8 @@ def main():
         say('off (T510_SLEEP=off): the tablet sleeps only when asked')
         signal.pause()
         return
+    sleep_mode = SleepMode()
+    sleep_seldom(sleep_mode)
     say(f'on: {MODE} {OFF_DELAY:.0f} s after the screen goes off'
         f'{"" if ON_AC else ", on the battery only"}; back to sleep {RESUME_GRACE:.0f} s after'
         f' a wake nobody claims, {WIFI_GRACE:.0f} s after one by Wi-Fi'
@@ -1233,7 +1251,6 @@ def main():
         + (f'; a sync wake every {SYNC_MIN:.0f} min' if SYNC_MIN > 0 else '')
         + f'; the RTC {ALARM_EARLY:.0f} s before an alarm')
     timer = AlarmTimer()
-    sleep_mode = SleepMode()
     stats = Stats()
     traffic = Traffic()
     kmsg = Kmsg()
