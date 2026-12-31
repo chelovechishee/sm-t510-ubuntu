@@ -10,16 +10,39 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
-## 1.0.3~rc1 — the locked screen goes dark again
+## 1.0.3~rc1 — no more freezes on the shared bus, the locked screen goes dark (build #120)
 
-- After a start the locked screen really goes off. Until the first unlock it
-  only turned black: the panel stayed lit, the tablet did not sleep, and the
-  battery ran empty; the same after the charger's cable or the power key.
-  It is lit for the usual time after a start, as before, then off.
+The kernel is new (build #120): it starts with the next restart, and the
+kernel before it stays in RECOVERY as the spare.
+
+### Freezes
+
+- The tablet no longer freezes when the kernel and the power firmware use
+  the PMIC's bus at the same moment (a clock read while the processor
+  changes its speed, for one). Found and fixed by Expatrocious (pull
+  request #1): the firmware now does all transfers on that bus (patch
+  0082), and the clocks of the ADC, which it reads too, stay on (0083).
+  On the owner's tablet a development kernel froze within 5 seconds of
+  such reads; with the two patches it did 24,605 of them in a minute.
+
+### Lock screen
+
+- After a start the locked screen really goes off, after the time set in
+  Settings › Power. Until the first unlock it only turned black: the panel
+  stayed lit, the tablet did not sleep, and the battery ran down; the same
+  after the charger's cable or the power key.
 - A locked screen lit by nobody (the charger's cable, a notification) goes
   dark after 15 s, one that was used 45 s after the last touch or key at the
   latest, also while an app keeps the session awake; not during
   an alarm or face unlock.
+
+### Overview
+
+- The overview no longer stays half open and deaf to swipes and the power
+  key: after a swipe home during which a window opened, and after a swipe
+  down begun while the overview was still moving.
+- A window or an app's icon being dragged goes back to its place when a
+  system dialog or the lock comes over it; touches and keys go on working.
 
 ## 1.0.2 — no black squares, a lighter sleep, a smoother unlock (build #104)
 
