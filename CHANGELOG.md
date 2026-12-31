@@ -47,8 +47,7 @@ kernel before it stays in RECOVERY as the spare.
 - A sleep waits for Bluetooth to finish turning off or on. Should one hang on
   its way in or out, the watchdog restarts the tablet by itself within a
   minute and a half: a development kernel without the two patches above hung
-  3 times in about 190 deep sleeps, the one with them not once in the first
-  270 of a test.
+  3 times in about 190 deep sleeps, the one with them not once in 430.
 - Clocks' alarms do not wake a sleeping tablet, as before.
 
 ### Lock screen

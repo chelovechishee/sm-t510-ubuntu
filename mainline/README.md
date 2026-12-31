@@ -791,7 +791,7 @@ both apply here: the driver of `clk_acpm.sleep_rates` reads the PMIC's rails
 right after it asked the firmware for other rates, in every sleep, and the
 ADC driver gated its clock in every sleep. Build #119 is #116 with the two.
 A run of 400 deep sleeps on it, Bluetooth turned off before every other one,
-was clean for its first 270 when this was written. That the two are the cause
+ended without a hang (12-31). That the two are the cause
 of the three hangs fits, but is not shown.
 
 Build #121 is the one of the release: the source of #119 and
