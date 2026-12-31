@@ -10,10 +10,13 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
-## 1.0.3~rc2 — no more freezes on the shared bus, the locked screen goes dark, deep sleep (build #121)
+## 1.0.3 — no more freezes on the shared bus, the locked screen goes dark, deep sleep (build #121)
 
-The kernel is new (build #121): it starts with the next restart, and the
-kernel before it stays in RECOVERY as the spare.
+Comes as an update, by itself on the charger or with `sudo apt
+full-upgrade`; the image stays that of 1.0.0. The kernel is new (build
+#121): it starts with the next restart, and the kernel before it stays in
+RECOVERY as the spare. The lock screen and the overview change with that
+restart too.
 
 ### Freezes
 
@@ -71,6 +74,17 @@ kernel before it stays in RECOVERY as the spare.
   down begun while the overview was still moving.
 - A window or an app's icon being dragged goes back to its place when a
   system dialog or the lock comes over it; touches and keys go on working.
+
+### Packages
+
+- `t510-kernel` `7.3.0+121`; `t510-support`, `t510-desktop`, `t510-shell`,
+  `t510-battery`, `t510-updates` and `t510-face` `1.0.3`. The other packages
+  stay those of 1.0.2.
+
+Builds: #105–#119 (development: deep sleep, the freezes), #120 (1.0.2's
+kernel with patches 0082 and 0083, never run on a tablet), #121 (patches
+0082–0123 and `CONFIG_UNIX_DIAG`; tested on the owner's tablet as
+`7.3.0+121~rc1`).
 
 ## 1.0.2 — no black squares, a lighter sleep, a smoother unlock (build #104)
 

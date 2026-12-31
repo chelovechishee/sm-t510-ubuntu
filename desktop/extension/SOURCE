@@ -3,6 +3,6 @@
 # this commit but the tablet's own metadata.json (its name and description, as
 # the script writes them) and android.js, apps.js, lockNotes.js and rotate.js
 # (one older comment line each); the script would overwrite those)
-commit eec920872a4d907500080a39207f788aec940bb8
-branch unlock-smooth
+commit d866e025e65550a214906c3f500ef76f4763f10c
+branch next-1.0.3
 changed no
