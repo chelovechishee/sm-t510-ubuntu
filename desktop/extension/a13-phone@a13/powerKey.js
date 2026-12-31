@@ -31,6 +31,7 @@
 // The screen's state is mutter's power-save mode (PowerSaveMode of
 // org.gnome.Mutter.DisplayConfig: 0 on, 3 off), the one gsd-power sets
 // when it blanks the screen for idleness.
+import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
@@ -91,8 +92,77 @@ export function shieldOn() {
         shield._setActive?.(true);
 }
 
+// a finger on the glass (the stage has a sprite for each)
+function touched() {
+    let found = false;
+    global.stage.foreach_sprite((_stage, sprite) => {
+        found = sprite.get_role() === Clutter.SpriteRole.TOUCHPOINT;
+        return !found;
+    });
+    return found;
+}
+
+// The screen turned off with a finger on the glass (a swipe under way, the
+// hand that holds the device): told that the screen saver is on, gsd-power
+// blanks and lights the screen again at the next input, and the finger's
+// next move, or its end, is one. So GNOME is told once the last finger is
+// up; until then the screen is dark by our power-save mode alone, which no
+// input ends. A wake or a sleep before that tells it at once.
+class FingersUp {
+    // before the lock: its _setActive(true) waits
+    hold(shield) {
+        if (this._shield || (shield.active && !unlocking(shield)) || !touched())
+            return;
+        note('a finger on the glass: GNOME told of the lock once it is up');
+        this._shield = shield;
+        const {_setActive: setActive} = shield;
+        shield._setActive = active => {
+            if (!active)
+                setActive.call(shield, active);
+        };
+        // (it does nothing on a shield that is not "active")
+        shield._wakeUpScreen = () => {
+            this.end();
+            shield._wakeUpScreen();
+        };
+        this._watch();
+    }
+
+    // the next input, then whether a finger is left (from an idle: the
+    // finger's end is still being handled when the watch fires)
+    _watch() {
+        const monitor = global.backend.get_core_idle_monitor();
+        this._watchId = monitor.add_user_active_watch(() => {
+            this._watchId = 0;
+            this._idleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                this._idleId = 0;
+                if (touched())
+                    this._watch();
+                else
+                    this.end();
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+    }
+
+    end() {
+        if (!this._shield)
+            return;
+        if (this._watchId)
+            global.backend.get_core_idle_monitor().remove_watch(this._watchId);
+        if (this._idleId)
+            GLib.source_remove(this._idleId);
+        this._watchId = this._idleId = 0;
+        delete this._shield._setActive;
+        delete this._shield._wakeUpScreen;
+        this._shield = null;
+        shieldOn();
+    }
+}
+
 export class PowerKey {
     constructor() {
+        this._fingers = new FingersUp();
         // the power-off dialog: no countdown
         this._injections = new InjectionManager();
         const proto = EndSessionDialog.EndSessionDialog.prototype;
@@ -173,6 +243,7 @@ export class PowerKey {
         if (label)
             label.visible = true;
         this._cancelLongPress();
+        this._fingers.end();
         destroyPowerMenu();
         destroySos();
         if (this._action && this._action !== Meta.KeyBindingAction.NONE) {
@@ -230,6 +301,7 @@ export class PowerKey {
         this._down = false;
         this._sleeping = aboutToSuspend;
         if (aboutToSuspend) {
+            this._fingers.end();
             this._resumedAt = 0;
             this._panelOnAt = 0;
         } else {
@@ -336,6 +408,8 @@ export class PowerKey {
     _sleep(by = 'key') {
         this.turned = {by, at: now()};
         const shield = Main.screenShield;
+        if (shield && !Main.sessionMode.isGreeter)
+            this._fingers.hold(shield);
         if (Main.sessionMode.isGreeter || !shield) {
             note('screen off');
         } else if (!Main.sessionMode.isLocked || unlocking(shield)) {
