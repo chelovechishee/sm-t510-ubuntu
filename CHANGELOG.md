@@ -10,6 +10,17 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
+## 1.0.3~rc1 — the locked screen goes dark again
+
+- The locked screen no longer stays lit until the battery is empty after the
+  charger's cable is pulled or plugged. The extension keeps the lock screen
+  lit for 10 s with an idle inhibitor; when gnome-session took longer than
+  2 s to answer (busy after a sleep), the inhibitor could never be let go,
+  and GNOME turned the screen off no more. And whatever else keeps the
+  session from idling (an app that plays), a lock screen lit by nobody goes
+  dark after 15 s, one that was touched 45 s after the last touch or key;
+  not while an alarm rings or during face unlock.
+
 ## 1.0.2 — no black squares, a lighter sleep, a smoother unlock (build #104)
 
 Comes as an update, by itself on the charger or with `sudo apt

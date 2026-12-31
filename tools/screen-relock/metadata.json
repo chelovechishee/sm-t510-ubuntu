@@ -1,0 +1,1 @@
+{"uuid":"relocktest@test","name":"relocktest","description":"the driver of tools/test-screen-relock.py","shell-version":["50"],"version":1,"session-modes":["user","unlock-dialog"]}

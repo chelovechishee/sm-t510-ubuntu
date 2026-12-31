@@ -108,6 +108,7 @@ export class PowerKey {
         this._panelOnAt = 0;
         this._powerSave = POWER_SAVE_ON;
         this.turned = null;
+        this.wokeAt = -Infinity;     // when the key or a lift last lit the screen (relock.js)
         // (no SOS on a device without calls: the tablet)
         this._sosPresses = has('sos') ? new PressCounter() : null;
 
@@ -309,6 +310,7 @@ export class PowerKey {
     _wake(by = 'key') {
         note(by === 'key' ? 'screen on' : `screen on (${by})`);
         this.turned = {by, at: now()};
+        this.wokeAt = this.turned.at;
         this._setPowerSave(POWER_SAVE_ON);
         // the lock screen's curtain away, and gsd-power's blank timer anew
         // (WakeUpScreen on org.gnome.ScreenSaver)

@@ -372,7 +372,11 @@ export class ScreenOff {
         Gio.DBus.session.call('org.gnome.SessionManager', '/org/gnome/SessionManager',
             'org.gnome.SessionManager', 'Inhibit',
             new GLib.Variant('(susu)', ['org.a13.Phone', 0, 'lock screen lit after a wake', INHIBIT_IDLE]),
-            new GLib.VariantType('(u)'), Gio.DBusCallFlags.NONE, 2000, null, (c, result) => {
+            // no time limit: gnome-session holds the inhibitor even when its
+            // answer is late (busy after a resume), and without the cookie
+            // nobody could ever let it go: the screen lit until the battery
+            // was empty
+            new GLib.VariantType('(u)'), Gio.DBusCallFlags.NONE, GLib.MAXINT32, null, (c, result) => {
                 this._inhibiting = false;
                 try {
                     [this._cookie] = c.call_finish(result).deepUnpack();

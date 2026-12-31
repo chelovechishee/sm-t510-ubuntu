@@ -57,6 +57,8 @@
 // - the screen goes off sooner while the phone lies still, and stays on
 //   while someone looks at it (smartStay.js, stayLogic.js, stillness.js);
 // - picking the phone up lights the screen, with a13-lift (lift.js);
+// - a lock screen lit by nobody (the charger's cable) goes dark again
+//   (relock.js);
 // - the dark style from sunset to sunrise (darkStyle.js);
 // - the screen's events (on, off, the app in front, the brightness) for
 //   «Батарея»'s battery use by app (battery.js);
@@ -105,6 +107,7 @@ import * as Timings from './timings.js';
 import {Unfold} from './unfold.js';
 import {Wallpaper} from './wallpaper.js';
 import {ScreenOff} from './screenOff.js';
+import {Relock} from './relock.js';
 import {SmartStay} from './smartStay.js';
 import {Lift} from './lift.js';
 import {Warmup} from './warmup.js';
@@ -279,6 +282,12 @@ export default class A13Phone extends Extension {
             this._wallpaper = new Wallpaper();
             this._dateHeader();
             this._screenOff = new ScreenOff();
+            // (a new module: a failure leaves the rest working)
+            try {
+                this._relock = new Relock(this._powerKey, () => this._faceUnlock?.running ?? false);
+            } catch (e) {
+                console.error(`a13-phone: relock: ${e.message}\n${e.stack}`);
+            }
             this._lockAtStart();
             this._warmup = new Warmup();
             this._touchBoost = new TouchBoost();
@@ -331,6 +340,8 @@ export default class A13Phone extends Extension {
         this._touchBoost = null;
         this._warmup?.destroy();
         this._warmup = null;
+        this._relock?.destroy();
+        this._relock = null;
         this._screenOff?.destroy();
         this._screenOff = null;
         this._noDateHeader();
