@@ -11,6 +11,13 @@ Author: [chelovechishee](https://github.com/chelovechishee), co-author: Claude (
 > with stock firmware **T510XXU5CWA1** (Android 11); with other bootloader
 > versions something may not work. You do this at your own risk.
 
+**More people use this port now, and every tablet is a little different.**
+Something does not work, or could work better? Please do not hesitate to
+[open an issue](https://github.com/chelovechishee/sm-t510-ubuntu/issues/new), even
+for a small thing or a question, and send a pull request if you have a fix
+or an improvement: [Problems and suggestions](#problems-and-suggestions). I follow the
+notifications and read them all.
+
 ## Quick install
 
 On a Linux PC, with the tablet's bootloader unlocked (step 1 of
@@ -386,6 +393,27 @@ What the version numbers mean and how updates are made:
   the initramfs: RNDIS + telnet without a password, the Ubuntu root at
   `/newroot`. To force it, create `/rescue` in the root. The kernel can be
   rewritten right from there: `dd` to `/dev/mmcblk0p15`.
+
+## Problems and suggestions
+
+- **A problem or a question:** [open an
+  issue](https://github.com/chelovechishee/sm-t510-ubuntu/issues/new). It need not
+  be perfect: a short note about a small fault helps too. Without a fix at
+  hand an issue is the right place, not a pull request.
+- **An idea:** an issue as well, so that we can talk it over before you put
+  work into it.
+- **A fix or an improvement you have made:** a [pull
+  request](https://github.com/chelovechishee/sm-t510-ubuntu/pulls), one change in
+  each, saying what it is for and on which device you tried it. The base
+  system stays plain Ubuntu, so an addition that not everybody needs is
+  best made optional.
+
+For a problem, give the model, the version (`dpkg-query -W t510-support
+t510-kernel`), what you did and what the tablet showed. The journal of the
+start it happened in often helps: `journalctl -b > log.txt` (`-b -1` for the
+start before). Look through the file before you attach it, it can hold your
+name, the names of your Wi-Fi networks and the tablet's serial number. For a tablet that does not start
+Ubuntu, a photo of the screen.
 
 ## Directories
 
