@@ -33,11 +33,12 @@ SETUP = """const G = await mod('gestures.js'), {mm} = await mod('unfold.js');
         ? +Main.overview._overview.controls._stateAdjustment.value.toFixed(2) : 0;
     const go = async to => {
         if (to === 0) Main.overview.hide();
-        else if (to === 2) Main.overview.showApps();
-        else if (Main.overview.visible) Main.overview.dash.showAppsButton.checked = false;
-        else Main.overview.show();
+        // (GNOME's show() does nothing in a shown overview)
+        else if (Main.overview.visible) Main.overview.dash.showAppsButton.checked = to === 2;
+        else Main.overview.show(to);
         wm.get_workspace_by_index(1).activate(global.get_current_time());
         await wait(600);
+        if (state() !== to) throw new Error(`at ${state()}, not ${to}`);
     };
     // [lit at once, lit on the way, the state after, still lit, the screen]
     const finger = async (x, y, dx, dy, ms, n = 1) => {
