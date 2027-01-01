@@ -181,6 +181,9 @@ class GridReady {
     }
 }
 
+// how many items each page has, to see whether any moved
+const perPage = layout => layout._pages.map(page => page.children.length).join();
+
 export class AppGridFit {
     constructor() {
         this._dash = new FixedDash();
@@ -262,7 +265,15 @@ export class AppGridFit {
         };
         const update = layout._updatePages;
         layout._updatePages = function () {
+            // This runs after the layout that changed the counts, and GNOME
+            // moves the surplus on without asking for another: unless
+            // something else did (new icon sizes, the dots coming), the
+            // icons stayed drawn where they were, upright's 30 over the
+            // turned page's 24 places, a fourth row cut off at its bottom.
+            const before = perPage(this);
             update.call(this);
+            if (perPage(this) !== before)
+                this.layout_changed();
             fill();
         };
         const redisplay = view._redisplay;
@@ -286,10 +297,10 @@ export class AppGridFit {
         const pages = layout?._pages;
         if (!pages || pages.length < 2)
             return;
-        const before = pages.map(page => page.children.length).join();
+        const before = perPage(layout);
         for (let i = 0; i < layout._pages.length - 1; i++)
             layout._fillItemVacancies(i);
-        if (layout._pages.map(page => page.children.length).join() !== before) {
+        if (perPage(layout) !== before) {
             layout.layout_changed();
             // (on a page that is gone)
             const view = this._view;
