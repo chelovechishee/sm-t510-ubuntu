@@ -98,6 +98,8 @@ const HOME_START_MM = 1.5;    // the swipe up starts after this much,
 const APP_START_MM = 2;       // the sideways one after this much: a
                               // diagonal start goes home
 const APP_STEP_MM = 41;       // the way to the neighbouring screen
+const SLIP_MM = 4;            // a touch on the handle that moved no more than
+const SLIP_MS = 500;          // this, and was let go within this, is a tap
 const RUBBER_MM = 4;          // past the first or the last screen
 // the tablet: the bar's buttons at its ends, their marks' centres MARK_MM
 // in from the side edges (the owner, 12-14: 6 mm sat too close to the
@@ -107,6 +109,7 @@ const SIDE_MM = MARK_MM + 6;
 const HANDLE_SHIFT_MM = 6;    // the handle follows a quarter of the finger
 const PRESS_MS = 80;          // the handle's reaction to a touch
 const RELEASE_MS = 200;
+const SLIP_END_MS = 250;      // a slipped tap's end, at least (GNOME's own)
 const STEP_MIN_MS = 100;      // a step back's end, at least (as GNOME's)
 const PRESS_SCALE = [1.25, 1.6];
 const NUDGE_MS = 400;
@@ -502,20 +505,26 @@ export class Gestures {
                 return false;
             const [x, y] = event.get_coords();
             this._edgeStart = inBottomZone(x, y, true);
+            this._touchFrom(x, y);
             return this._edgeStart || (Main.overview.visible && onOverviewBackground(x, y));
         });
-        // the handle answers the touch at once, before any move
+        // the handle answers a touch on it at once, before any move; a touch
+        // on the edge beside it once it is a swipe (a tap does nothing
+        // there), one elsewhere in the overview never
         pan.connect('notify::state', () => {
             const state = pan.state;
             if (state === Clutter.GestureState.POSSIBLE)
-                this._pressHandle(true);
-            else if (state !== Clutter.GestureState.RECOGNIZING)
+                this._pressHandle(this._onHandle);
+            else if (state === Clutter.GestureState.RECOGNIZING)
+                this._pressHandle(this._edgeStart);
+            else
                 this._pressHandle(false);
         });
         this._tracker.connect('begin', (tracker, monitor) => this._swipeBegin(tracker, monitor));
         this._tracker.connect('update', (tracker, progress) => {
             if (!this._swiping)
                 return;
+            this._touchMoved(pan);
             if (this._downOnly)
                 progress = Math.min(progress, this._startProgress);
             this._finishForeignEase('update');
@@ -561,6 +570,12 @@ export class Gestures {
                         endProgress !== this._lastProgress)
                         duration = Math.max(duration, STEP_MIN_MS);
                 }
+                // a tap whose finger slipped: the next state, as the tap's
+                else if (this._slippedTap()) {
+                    endProgress = Math.min(this._restProgress + 1,
+                        OverviewControls.ControlsState.APP_GRID);
+                    duration = Math.max(duration, SLIP_END_MS);
+                }
                 // the tablet: let go past a whole way (50 mm) from the app,
                 // the app grid
                 else if (TABLET && this._startProgress < 0.5 && this._lastProgress >= 1 &&
@@ -581,6 +596,28 @@ export class Gestures {
                 this._watch();
             }
         });
+    }
+
+    // where and when the touch began, and the farthest it has been since
+    _touchFrom(x, y) {
+        const monitor = Main.layoutManager.bottomMonitor;
+        const [, [from, to]] = monitor ? barZones(monitor) : [null, [0, 0]];
+        this._onHandle = inBottomZone(x, y) && x >= from && x < to;
+        this._touch = {x, y, at: now(), far: 0};
+    }
+
+    _touchMoved(pan) {
+        const {x, y} = pan.get_centroid_abs();
+        this._touch.far = Math.max(this._touch.far,
+            Math.hypot(x - this._touch.x, y - this._touch.y));
+    }
+
+    // a tap on the handle whose finger slipped a little: a swipe to the
+    // trackers (they start after HOME_START_MM, APP_START_MM) that went
+    // nowhere, and the handle did nothing (the owner, 2027-01-02)
+    _slippedTap() {
+        return this._onHandle && this._touch.far <= mm(SLIP_MM) &&
+            now() - this._touch.at <= SLIP_MS;
     }
 
     // calls of GNOME's overview from here, not someone else's
@@ -735,6 +772,7 @@ export class Gestures {
         Main.overview._gestureBegin(tracker);
         this._startProgress = adjustment?.value ?? 0;
         this._lastProgress = this._startProgress;
+        this._touchMoved(tracker._panGesture);
         this._snapTarget = Math.round(this._startProgress);
         // GNOME's whole height is too long a way for one thumb
         tracker.distance = Math.min(mm(HOME_MM), global.screen_height * HOME_MAX_SHARE);
@@ -916,22 +954,26 @@ export class Gestures {
                 Main.overview.visible || Main.actionMode !== Shell.ActionMode.NORMAL)
                 return false;
             const [x, y] = event.get_coords();
+            this._touchFrom(x, y);
             return inBottomZone(x, y);
         });
         const animation = () => Main.wm._workspaceAnimation;
         this._appTracker.connect('begin', (tracker, monitor) => {
             this._hideHint();
             this._app = {startX: pan.get_centroid_abs().x, edgeX: null};
+            this._touchMoved(pan);
             // the keyboard was for the app being left
             if (Main.keyboard.visible)
                 Main.keyboard._keyboard?.close(true);
             Frames.begin('app switch swipe');
             animation()._switchWorkspaceBegin(tracker, monitor);
+            this._app.from = animation()._switchData?.baseMonitorGroup?.progress;
             tracker.distance = mm(APP_STEP_MM);
         });
         this._appTracker.connect('update', (tracker, progress) => {
             if (!this._app)
                 return;
+            this._touchMoved(pan);
             const x = pan.get_centroid_abs().x;
             this._handle.translation_x = Math.clamp((x - this._app.startX) / 4,
                 -mm(HANDLE_SHIFT_MM), mm(HANDLE_SHIFT_MM));
@@ -940,9 +982,16 @@ export class Gestures {
         this._appTracker.connect('end', (tracker, duration, endProgress) => {
             if (!this._app)
                 return;
+            const {from} = this._app;
             this._app = null;
+            // (a slipped tap: this screen again, at once, then home)
+            const tap = from !== undefined && this._slippedTap();
+            if (tap)
+                [duration, endProgress] = [0, from];
             animation()._switchWorkspaceEnd(tracker, duration, endProgress);
             Frames.end('app switch swipe');
+            if (tap)
+                this._home();
             this._handle.ease({
                 translation_x: 0,
                 duration: RELEASE_MS,
