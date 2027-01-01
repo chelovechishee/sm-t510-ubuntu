@@ -378,6 +378,25 @@ sudo apt install /tmp/t510-archive-keyring.deb
 sudo apt update && sudo apt install t510-support t510-kernel
 ```
 
+### Coming next: two branches of updates
+
+Until now every tablet got every update at once. From the next feature
+update (1.1.0) on there will be two branches in the same repository:
+
+- **stable**: what has run on the maintainer's tablet for at least five days
+  of ordinary use without trouble. Every tablet is on it and stays on it;
+  there is nothing to do.
+- **experimental**: new functions as they are made, as betas
+  (`1.1.0~beta1`), for those who want to try them early and report what does
+  not work. It is a choice you make yourself, and it will not be made for
+  you by an update.
+
+A fix that cannot wait goes to the stable branch at once, as an urgent
+update with nothing else in it. Every update keeps its own version number
+and its section in [CHANGELOG.md](CHANGELOG.md).
+
+### Version numbers
+
 What the version numbers mean and how updates are made:
 [docs/maintenance.md](docs/maintenance.md).
 

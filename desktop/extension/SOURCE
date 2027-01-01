@@ -2,7 +2,8 @@
 # (since 1.0.2 copied by hand, not by the script: every file is the phone's at
 # this commit but the tablet's own metadata.json (its name and description, as
 # the script writes them) and android.js, apps.js, lockNotes.js and rotate.js
-# (one older comment line each); the script would overwrite those)
+# (one older comment line each), and appGrid.js and gestures.js (1.0.4's fixes,
+# on the phone with its next feature update); the script would overwrite those)
 commit d866e025e65550a214906c3f500ef76f4763f10c
 branch next-1.0.3
 changed no

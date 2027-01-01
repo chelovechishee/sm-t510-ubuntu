@@ -10,6 +10,34 @@ Versions are x.y.z: x a very large update (a new Ubuntu base, a reinstall),
 y a large feature update, z security and bug fixes
 ([docs/maintenance.md](docs/maintenance.md)).
 
+## 1.0.4 — the app grid whole again, the home handle answers every tap
+
+Comes as an update, by itself on the charger or with `sudo apt
+full-upgrade`; the image stays that of 1.0.0. The kernel stays build #121.
+The tablet's interface changes with the next restart.
+
+### Apps
+
+- The app grid no longer shows a cut fourth row after the tablet was
+  turned: icons that had moved to the next page stayed drawn where they
+  were. The same happened after a change of the text size.
+
+### The home handle (the bar at the bottom)
+
+- A tap counts also when the finger slips a little (up to 4 mm, within half
+  a second): from 1.5 mm up or 2 mm sideways it did nothing.
+- A tap while the overview is closing opens it again; it was lost.
+- The handle lights up only for a touch on it or a swipe from the bottom
+  edge, no longer for every touch in the overview, a swipe with three
+  fingers, or a tap on the edge beside it, which does nothing.
+
+### Updates
+
+- After this version there will be two branches of updates: stable, which
+  every tablet stays on by itself, and experimental, for those who want to
+  try new functions early. Nothing changes unless you choose it (README.md,
+  "Updates").
+
 ## 1.0.3 — no more freezes on the shared bus, the locked screen goes dark, deep sleep (build #121)
 
 Comes as an update, by itself on the charger or with `sudo apt
