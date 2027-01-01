@@ -5,7 +5,8 @@
 A headless GNOME Shell with the a13-phone extension (the bed of
 test-app-grid.py: nothing here reaches the PC's session) and its virtual
 touchscreen. What is asked: a tap on the handle goes a step home, also when
-the finger slipped up to 4 mm (1.0.3: lost from 1.5 mm up, 2 mm sideways);
+the finger slipped up to 4 mm (1.0.3: lost from 1.5 mm up, 2 mm sideways),
+and while the overview closes (1.0.3: lost);
 real swipes, up and sideways, do what they did; the handle lights up for its
 own touches only (1.0.3: for any touch in the overview).
 
@@ -80,6 +81,9 @@ OTHERS = [(f'{n} finger(s) on the background, {what}, from {s}', s, f'm.x + mm(5
            False, False, None, None)
           for s in (1, 2) for n, what, move in ((1, 'a tap', '0, 0, 80'), (1, 'down', '0, mm(20), 200'),
                                                 (3, 'up', '0, -mm(25), 200'))]
+# two taps: from the state, ms between them, the state after (the second
+# lands while the overview opens, closes or is closed)
+AGAIN = [(0, 60, 2), (0, 400, 2), (2, 20, 1), (2, 100, 1), (2, 160, 1), (2, 400, 1)]
 TABLET = [
     ('a tap beside the handle', 0, f'{BESIDE}, 0, 0, 80', False, False, 0, 1),
     ('a swipe up beside the handle', 0, f'{BESIDE}, 0, -mm(34), 500', False, True, 1, 1),
@@ -102,6 +106,12 @@ def main():
         bed.js("""new Gio.Settings({schema_id: 'org.gnome.mutter'}).set_boolean('dynamic-workspaces', false);
             new Gio.Settings({schema_id: 'org.gnome.desktop.wm.preferences'}).set_int('num-workspaces', 3);
             await wait(300)""")
+        for start, pause, state in AGAIN:
+            got = bed.js(f'{SETUP} await go({start}); await tap(x, y); await wait({pause}); await tap(x, y);'
+                         ' await wait(900); return state()')
+            if got != state:
+                failed += 1
+                print(f'FAIL two taps from {start}, {pause} ms apart: {got}, wanted {state}')
         for what, start, touch, lit, way, state, screen in cases:
             got = bed.js(f'{SETUP} await go({start}); return await finger({touch})')
             want = [lit, way, got[2] if state is None else state, False, got[4] if screen is None else screen]
@@ -111,7 +121,8 @@ def main():
     finally:
         bed.close()
     errors = sum('JS ERROR' in x or 'overview: the swipe' in x for x in open(log, errors='replace'))
-    print(f'{len(cases) - failed} of {len(cases)} as wanted, {errors} JS errors; log {log}')
+    total = len(cases) + len(AGAIN)
+    print(f'{total - failed} of {total} as wanted, {errors} JS errors; log {log}')
     return 1 if failed or errors else 0
 
 

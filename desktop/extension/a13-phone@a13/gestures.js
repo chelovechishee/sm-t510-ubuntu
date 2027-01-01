@@ -313,11 +313,16 @@ export class Gestures {
                 this._watch();
             },
             'shown', () => this._watch(),
-            'hiding', () => this._watch(),
+            'hiding', () => {
+                this._homeWhenHidden = false;
+                this._watch();
+            },
             'hidden', () => {
                 this._syncWorkspaceSwipe();
                 this._syncSafeArea();
                 this._watch();
+                if (this._homeWhenHidden)
+                    this._homeSoon();
             }, this);
         this._noteOverviewCalls();
         this._noteSwitches();
@@ -362,6 +367,9 @@ export class Gestures {
         if (this._settleId)
             GLib.source_remove(this._settleId);
         this._settleId = 0;
+        if (this._homeId)
+            GLib.source_remove(this._homeId);
+        this._homeId = 0;
         if (this._watchId)
             GLib.source_remove(this._watchId);
         this._watchId = 0;
@@ -1089,10 +1097,30 @@ export class Gestures {
             this._bar.remove_style_pseudo_class('active');
     }
 
+    // a tap that came while the overview closed (not from inside GNOME's
+    // own end of it)
+    _homeSoon() {
+        this._homeWhenHidden = false;
+        if (this._homeId)
+            return;
+        this._homeId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            this._homeId = 0;
+            if (inSession() && Main.overview._shownState === 'HIDDEN')
+                this._home();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     // the handle's tap: a step home at once
     _home() {
         this._hideHint();
         this._watch();
+        // (GNOME takes no show() while it hides: a tap then was lost; it
+        // opens the overview once it is hidden)
+        if (Main.overview._shownState === 'HIDING' && Main.overview.animationInProgress) {
+            this._homeWhenHidden = true;
+            return;
+        }
         if (!Main.overview.visible) {
             // not visible, and yet not quite hidden: GNOME's show() would
             // throw (or do nothing), from the state it is in
